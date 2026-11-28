@@ -208,7 +208,11 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
    // routing input. This is only a model hint; selection still requires an
    // accepted decision and an authorized state read.
    const lastKnownId=previous.rows.find(m=>m.investigation_id&&visibleIds.has(m.investigation_id))?.investigation_id??null;
-   const interpreted:SemanticTurnResult=await interpret({message:userMessage,subjects,activeId,lastKnownId,history:recentForRouting},budget);
+   const subjectContext=subjects.flatMap(s=>{
+     const last=previous.rows.find(m=>m.investigation_id===s.id&&m.role==='user');
+     return last?[{id:s.id,lastUserMessage:String(last.content).slice(0,400)}]:[];
+   });
+   const interpreted:SemanticTurnResult=await interpret({message:userMessage,subjects,activeId,lastKnownId,history:recentForRouting,subjectContext},budget);
    const semantic=interpreted.status==='accepted'?interpreted.decision:undefined;
    // The legacy classifier is only the local/offline compatibility path.
    // Do not silently choose a subject by regex after a failed model review.

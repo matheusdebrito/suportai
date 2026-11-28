@@ -22,7 +22,7 @@ import {investigationContextMessage} from './investigation-dialogue.js';
 import type {InvestigationDraft} from './investigation-state.js';
 import {proposedProgress,pendingMatchesReply,type InvestigationProgress} from './investigation-progress.js';
 import {knowledgeSelectionTool,parseKnowledgeSelection,type KnowledgeSelection} from './knowledge-selection.js';
-import {semanticContext,semanticPreference,type SemanticTurn,type SemanticTurnResult} from './semantic-turn.js';
+import {semanticContext,semanticPreference,responseGoalOf,type SemanticTurn,type SemanticTurnResult} from './semantic-turn.js';
 import {reviewDialogueReply,neutralQuestionCandidate} from './dialogue-review.js';
 import {TurnEvidenceIndex,composeGroundedAnswerTool,resolveResponsePlanDetailed,PLANNING_POLICY,type PlanResolution,type ResponsePlan,type EvidenceSnapshot} from './response-plan.js';
 export const AGENT_GENERATION_TEMPERATURE=0.2;
@@ -42,6 +42,18 @@ const tools:OpenAI.Chat.Completions.ChatCompletionTool[]=[
  {type:'function',function:{name:'list_writable_spaces',description:'Lista espaços autorizados para preparar propostas de conhecimento; não altera nada.',parameters:{type:'object',properties:{},additionalProperties:false}}},
  {type:'function',function:{name:'prepare_article',description:'Prepara prévia de artigo solicitado explicitamente pelo usuário; requer confirmação humana posterior antes de criar rascunho.',parameters:{type:'object',properties:{spaceId:{type:'string'},title:{type:'string'},content:{type:'string'},documentId:{type:'string',description:'Documento a atualizar se aplicável'}},required:['spaceId','title','content'],additionalProperties:false}}}
 ];
+/** Recovery uses categorical failures, never invents source references. */
+export function plannedRecoveryInstruction(reason:GroundingFailure,issue?:GroundingReviewIssue):string{
+ const end=' Faça somente leitura ou esclarecimento; não execute escrita.';
+ if(reason==='mixed_terminal_calls')return 'Use apenas uma chamada terminal isolada; não misture composição com outras ferramentas.'+end;
+ if(reason==='invalid_plan_shape'||reason==='invalid_plan_unit'||reason==='invalid_json'||reason==='plan_required')return 'Refaça a proposta no schema da ferramenta, com unidades de uma linha e campos obrigatórios; use progress null se não houver relato elegível.'+end;
+ if(reason==='invalid_reference'||reason==='missing_reference'||reason==='fabricated_citation')return 'Use somente IDs reais do catálogo atual em cada unidade factual. Não escreva números de citação nem invente referências.'+end;
+ if(reason==='invalid_question')return 'Formule no máximo uma pergunta final neutra, pertinente e separada, sem solicitar dados secretos nem apresentar instruções como pergunta.'+end;
+ if(issue==='wrong_scope'||reason==='conflicting_evidence')return 'Reavalie objetivo, modo e aplicabilidade. Se alternativas forem incompatíveis e faltar contexto, pergunte somente o detalhe discriminante; não repita procedimentos de alternativas.'+end;
+ if(reason==='incomplete_procedure')return 'Verifique se a operação solicitada está delimitada e todos os passos e pré-condições pertinentes estão documentados. Abra a fonte vigente integral se necessário ou informe uma lacuna real.'+end;
+ if(reason==='entailment_rejected'||reason==='unsupported_literal'||issue==='unsupported_content')return 'Remova as inferências não sustentadas e preserve os valores e condições exatos. Use somente fatos demonstrados pelos spans; ficha de acesso não autoriza ações.'+end;
+ return 'Reavalie escopo e evidências atuais, produza outra proposta materialmente melhor ou esclareça a dúvida indispensável.'+end;
+}
 export type AgentOutput={answer:string;sources:Source[];progress?:InvestigationProgress;pendingActions:{id:string;title:string;content:string;spaceName:string;documentId?:string;beforeContent?:string}[];metrics?:AgentMetrics&InvestigationMetrics};
 export type EvaluationReview={candidate:string;verdict:'supported'|'unsupported'|'uncertain'|'conflict';reason?:GroundingFailure;issue?:GroundingReviewIssue;diagnostic?:VerificationTrace;proposedVersionIds?:string[];durationMs:number;promptTokens:number;completionTokens:number;usageObserved:boolean};
 export type EvaluationPlan={phase:'local_rejected'|'review_ready';reason?:GroundingFailure;unit?:number;memoryIssue?:'malformed_progress'|'invalid_progress_relation';plan?:ResponsePlan;versionIds?:string[];evidence?:EvidenceSnapshot['catalog']};
@@ -84,7 +96,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  const contextInvestigation=options.investigation?{...options.investigation,progress:previousProgress}:undefined;
  const priorProgress=priorAssistant&&!hasSecrets(priorAssistant)&&!hasInfrastructureSecrets(priorAssistant)?lastProgressQuestion(priorAssistant):undefined;
  const verificationContext=semantic?JSON.stringify({message:userMessage,query:contextualQuery,decision:semanticContext(semantic),
-   supportMode:preference,focused,previousProgressQuestion:priorProgress??null,
+   supportMode:preference,focused,responseGoal:responseGoalOf(semantic),previousProgressQuestion:priorProgress??null,
    previousAssistant:priorAssistant&&!hasSecrets(priorAssistant)&&!hasInfrastructureSecrets(priorAssistant)?priorAssistant.slice(0,1400):null,
    reportedHistory:history.filter(m=>m.role==='user'&&!hasSecrets(m.content)&&!hasInfrastructureSecrets(m.content)).slice(-6).map(m=>m.content.slice(0,400)),
    investigation:contextInvestigation?investigationContextMessage(contextInvestigation):null,subjects:options.subjectCandidates??[]}):undefined;
@@ -115,7 +127,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  };
  const done=(result:AgentOutput,reason:AgentStopReason):AgentOutput=>({
    ...result,metrics:{...budget.metrics(reason),...plan.metrics(),verifierChecks,verifierRejections,verifierRepairs,sourceAlignedReviews,entailmentChecks,entailmentRejections,plannedResponses,plannedResponseRejections,plannedResponseAccepted,interpretedLookups,memoryProposalsDiscarded,completeProcedureVerified,recoverySearches,literalFallbacks,adaptiveRewrites,nonclaimsRemoved,unsupportedUnits,supportPreference:preference,
-     ...(options.semanticTurnStatus?{semanticTurnStatus:options.semanticTurnStatus}:{}),...(semantic?{semanticRoute:semantic.route,semanticIntent:semantic.intent,semanticObservations:semantic.observations.length}:{}),
+     ...(options.semanticTurnStatus?{semanticTurnStatus:options.semanticTurnStatus}:{}),...(semantic?{semanticRoute:semantic.route,semanticIntent:semantic.intent,semanticObservations:semantic.observations.length,semanticResponseGoal:responseGoalOf(semantic)}:{}),
      selectionRequired,conflictRecoveries,clarificationChecks,
      knowledgeSelectionAttempts,knowledgeSelections,knowledgeSelectionRejections,knowledgeSelectionInvalidations,
      selectedKnowledgeVersions:selection?.versionIds.length??0,...(selection?{knowledgeSufficiency:selection.sufficiency}:{}),
@@ -446,7 +458,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      if(!synthesisRecoveryAttempted&&budget.steps+3<=budget.limits.maxSteps&&!budget.stopCause()){
        synthesisRecoveryAttempted=true;recoveryReadOnly=true;selection=undefined;
        for(const call of message.tool_calls??[])messages.push({role:'tool',tool_call_id:call.id,content:JSON.stringify({
-         error:'Proposta não aprovada',reason:failure,...(issue?{issue}:{}),note:'Reavalie escopo e evidências atuais. Componha outra proposta ou esclareça dúvida indispensável. Não execute escrita.'})});
+         error:'Proposta não aprovada',reason:failure,...(issue?{issue}:{}),note:plannedRecoveryInstruction(failure,issue)})});
        finalAnswerNext=budget.steps+3===budget.limits.maxSteps;continue;
      }
      return failure==='conflicting_evidence'?done({answer:'Encontrei orientações divergentes. Qual é o ambiente ou a versão em uso?',sources:[],pendingActions},'source_conflict'):fallbackReply();

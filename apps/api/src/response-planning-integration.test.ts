@@ -169,3 +169,31 @@ test('a stale pending step cannot be confirmed after switching subjects; a new v
  ]),async()=>[doc],{semantic:decision({mode:'guided'}),investigation,continuesActiveSubject:false,executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(out.metrics?.memoryProposalsDiscarded,1);assert.equal(out.progress?.reports.length,0);assert.equal(out.progress?.pending?.question,'A luz está acesa?');
 });
+
+test('independent applicability rejection permits a reviewed question, not conditional procedures for unresolved alternatives',async()=>{
+ const blue=source('Bancada Azul','No modelo Azul, abra a proteção.'),green=source('Bancada Verde','No modelo Verde, mantenha a proteção fechada.');
+ const calls:any[]=[];
+ const model=scripted([
+  req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'partial',progress:null,units:[
+   {kind:'current',text:blue.content,refs:[catalog(req)[0].spans[0].id]},
+   {kind:'current',text:green.content,refs:[catalog(req)[1].spans[0].id]}]}),
+  ()=>review('wrong_scope'),
+  req=>{assert.match(JSON.stringify(req.messages),/detalhe discriminante/);return tool('ask_clarification',{question:'Qual é o modelo da bancada, Azul ou Verde?'});},
+  ()=>assistant({accepted:true})
+ ],calls);
+ const out=await respond(actor,randomUUID(),'Me ajude na bancada',[],model,async()=>[blue,green],
+  {semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'clarified');assert.deepEqual(out.sources,[]);assert.match(out.answer,/Qual é o modelo/);
+ assert.equal(out.metrics?.literalFallbacks,0);
+});
+test('a valid complete decision uses full evidence even after a previous guided preference',async()=>{
+ const doc=source('Rotina','Abra o painel.\nConfira a luz.',true);
+ const investigation={topic:'Inspeção',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[doc.versionId],supportPreference:'guided' as const};
+ const out=await respond(actor,randomUUID(),'Quero a sequência inteira de uma vez',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',progress:null,units:[
+   {kind:'current',text:'Abra o painel.',refs:[catalog(req)[0].spans[0].id]},
+   {kind:'current',text:'Confira a luz.',refs:[catalog(req)[0].spans[1].id]}]}),
+  req=>{const data=JSON.parse(req.messages[1].content);assert.equal(data.requireComplete,true);assert.equal(data.evidence[0].fullText,doc.content);return review();}
+ ]),async()=>[doc],{semantic:decision({mode:'complete'}),investigation,executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.completeProcedureVerified,true);assert.equal(out.metrics?.semanticResponseGoal,'complete');assert.equal(out.sources[0].ordinal,-1);
+});

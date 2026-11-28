@@ -5,7 +5,7 @@ import type OpenAI from 'openai';
 import type {Actor} from './security.js';
 import type {Source} from './retrieval.js';
 import {AgentBudget,DEFAULT_AGENT_LIMITS} from './agent-budget.js';
-import {applySemanticMemory,interpretSemanticTurn,parseSemanticTurn,semanticPreference,SEMANTIC_TURN_FORMAT,type SemanticTurn,type SemanticTurnInput} from './semantic-turn.js';
+import {applySemanticMemory,interpretSemanticTurn,parseSemanticTurn,parseProviderSemanticTurn,responseGoalOf,semanticPreference,SEMANTIC_TURN_FORMAT,type SemanticTurn,type SemanticTurnInput} from './semantic-turn.js';
 import {neutralQuestionCandidate,reviewDialogueReply} from './dialogue-review.js';
 import {respond} from './agent.js';
 import {verifyGroundedAnswer,verifySourceAlignedProcedure} from './agent-verifier.js';
@@ -19,6 +19,7 @@ const semantic=(changes:Partial<SemanticTurn>={}):SemanticTurn=>({
  route:'existing',investigationId:caseId,topic:null,intent:'knowledge',mode:'adaptive',focused:false,
  query:'emitir acesso temporário rede Verde',equipment:null,environment:null,observations:[],...changes
 });
+const providerTurn=(decision:SemanticTurn)=>{const {mode,focused,...rest}=decision;return {...rest,responseGoal:responseGoalOf(decision)};};
 const assistant=(content:string)=>({role:'assistant',content});
 const tool=(name:string,args:unknown,id=name)=>({role:'assistant',content:null,tool_calls:[{id,type:'function',function:{name,arguments:JSON.stringify(args)}}]});
 function scripted(messages:unknown[],requests:any[]=[]):OpenAI{
@@ -73,7 +74,7 @@ test('semantic interpreter repairs a conflicting named resume instead of the bac
  const wrong=semantic({investigationId:erp,query:'RIS de laboratório'}),correct=semantic({investigationId:ris,query:'RIS de laboratório'});
  assert.equal(parseSemanticTurn(wrong,resumeInput),null);
  const budget=new AgentBudget();
- assert.deepEqual(await interpretSemanticTurn(scripted([assistant(JSON.stringify(wrong)),assistant(JSON.stringify(correct))]),resumeInput,budget),{status:'accepted',decision:correct});
+ assert.deepEqual(await interpretSemanticTurn(scripted([assistant(JSON.stringify(providerTurn(wrong))),assistant(JSON.stringify(providerTurn(correct)))]),resumeInput,budget),{status:'accepted',decision:correct});
  assert.equal(budget.steps,2);
 });
 test('semantic turn isolates an explicit additional incident and resumes a uniquely named subject',()=>{
@@ -95,7 +96,7 @@ test('semantic interpreter uses strict structured outputs and charges the shared
  const calls:any[]=[];
  const budget=new AgentBudget();
  const decision=semantic();
- const result=await interpretSemanticTurn(scripted([assistant(JSON.stringify(decision))],calls),input,budget);
+ const result=await interpretSemanticTurn(scripted([assistant(JSON.stringify(providerTurn(decision)))],calls),input,budget);
  assert.deepEqual(result,{status:'accepted',decision});
  assert.equal(budget.steps,1);
  assert.equal(budget.promptTokens,100);
@@ -262,11 +263,11 @@ test('semantic interpreter repairs an invalid decision within the shared budget 
  const calls:any[]=[];
  const budget=new AgentBudget();
  const invalid=semantic({investigationId:randomUUID()});
- const result=await interpretSemanticTurn(scripted([assistant(JSON.stringify(invalid)),assistant(JSON.stringify(semantic()))],calls),input,budget);
+ const result=await interpretSemanticTurn(scripted([assistant(JSON.stringify(providerTurn(invalid))),assistant(JSON.stringify(providerTurn(semantic())))],calls),input,budget);
  assert.deepEqual(result,{status:'accepted',decision:semantic()});
  assert.equal(budget.steps,2);
  assert.match(calls[1].messages[0].content,/rejeitada pelo contrato/);
- const rejected=await interpretSemanticTurn(scripted([assistant(JSON.stringify(invalid)),assistant(JSON.stringify(invalid))]),input,new AgentBudget());
+ const rejected=await interpretSemanticTurn(scripted([assistant(JSON.stringify(providerTurn(invalid))),assistant(JSON.stringify(providerTurn(invalid)))]),input,new AgentBudget());
  assert.deepEqual(rejected,{status:'invalid'});
 });
 
@@ -460,4 +461,28 @@ test('last available verification call uses exact-document review, not an unaudi
  assert.equal(result.metrics?.entailmentChecks,0);
  assert.equal(result.metrics?.completeProcedureVerified,true);
  assert.equal(result.answer,'Procedimento documentado:\n\n'+doc.content+' [1]');
+});
+
+test('provider current-response goal is independent of persisted preference and has no contradictory mode pair',()=>{
+ const guided={topic:'Inspeção',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[],supportPreference:'guided' as const};
+ const direct=parseProviderSemanticTurn({...providerTurn(semantic()),responseGoal:'direct'},input)!;
+ assert.equal(direct.focused,true);assert.equal(semanticPreference(direct,guided),'guided');
+ const complete=parseProviderSemanticTurn({...providerTurn(semantic()),responseGoal:'complete'},input)!;
+ assert.equal(complete.focused,false);assert.equal(semanticPreference(complete,guided),'complete');
+ const ongoing=parseProviderSemanticTurn({...providerTurn(semantic()),responseGoal:'continue'},input)!;
+ assert.equal(semanticPreference(ongoing,guided),'guided');
+ assert.equal(parseProviderSemanticTurn({...providerTurn(semantic()),responseGoal:'complete',focused:true},input),null);
+ assert.equal(parseProviderSemanticTurn({...providerTurn(semantic()),responseGoal:'both'},input),null);
+});
+test('the interpreter receives only bounded context for visible subjects and the current goal contract',async()=>{
+ const calls:any[]=[];
+ const x={...input,subjectContext:[{id:caseId,lastUserMessage:'Emitir autorização de visita'},{id:randomUUID(),lastUserMessage:'Outro assunto inacessível'}]};
+ const decision=semantic({mode:'inherit',focused:true});
+ const result=await interpretSemanticTurn(scripted([assistant(JSON.stringify(providerTurn(decision)))],calls),x,new AgentBudget());
+ assert.equal(result.status,'accepted');
+ const data=JSON.parse(calls[0].messages[1].content);
+ assert.equal(data.subjects[0].lastUserMessage,'Emitir autorização de visita');
+ assert.doesNotMatch(JSON.stringify(data),/inacessível/);
+ assert.equal(calls[0].response_format.json_schema.name,'semantic_turn_v2');
+ assert.equal(calls[0].response_format.json_schema.schema.required.includes('focused'),false);
 });

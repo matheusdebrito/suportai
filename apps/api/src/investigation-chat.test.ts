@@ -11,7 +11,7 @@ import {randomUUID} from 'node:crypto';
 import type OpenAI from 'openai';
 import {respond} from './agent.js';
 import {client,embedText} from './llm.js';
-import {interpretSemanticTurn,type SemanticTurn} from './semantic-turn.js';
+import {interpretSemanticTurn,responseGoalOf,type SemanticTurn} from './semantic-turn.js';
 import {searchKnowledge} from './retrieval.js';
 import {completeProcedureChecks,episodeQuality,retrievalMetrics} from './episode-quality.js';
 import {writeFileSync} from 'node:fs';
@@ -329,7 +329,8 @@ if(!process.env.TEST_DATABASE_URL){
           decision.query='diagnosticar fila de impressão travada';decision.mode='inherit';
           decision.observations=[{kind:'hypothesis',quote:'acho que ela travou',result:null}];
         }
-        const fake={chat:{completions:{create:async()=>({choices:[{message:{content:JSON.stringify(decision)},finish_reason:'stop'}]})}}} as unknown as OpenAI;
+        const {mode,focused,...rest}=decision;
+        const fake={chat:{completions:{create:async()=>({choices:[{message:{content:JSON.stringify({...rest,responseGoal:responseGoalOf(decision)})},finish_reason:'stop'}]})}}} as unknown as OpenAI;
         return interpretSemanticTurn(fake,input,budget);
       },
       agentResponder:async(_actor,_conversation,_message,history,_provider,_search,options)=>{
