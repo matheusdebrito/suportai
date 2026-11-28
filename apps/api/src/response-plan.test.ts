@@ -1,0 +1,51 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import type OpenAI from 'openai';
+import type {Source} from './retrieval.js';
+import {TurnEvidenceIndex,resolveResponsePlan,parsePlannedReview} from './response-plan.js';
+import {validatePlannedGrounding,verifyPlannedGrounding} from './agent-verifier.js';
+const source=(title:string,content:string,completeDocument=false):Source=>({documentId:randomUUID(),versionId:randomUUID(),versionNumber:1,title,ordinal:completeDocument?-1:0,content,score:1,completeDocument});
+const proposal=(text:string,refs:string[],coverage:'sufficient'|'partial'='sufficient')=>({operation:'Inspeção',coverage,units:[{kind:'current',text,refs}]});
+const provider=(value:unknown,calls:any[]=[])=>({chat:{completions:{create:async(req:any)=>{calls.push(req);return {choices:[{message:{content:JSON.stringify(value)},finish_reason:'stop'}]};}}}}) as unknown as OpenAI;
+test('evidence identifiers survive reordering but never grant access to evicted or replaced passages',()=>{
+ const index=new TurnEvidenceIndex(),a=source('A','Abra o painel.'),b=source('B','Confira a proteção.');
+ const first=index.snapshot([a,b]),id=first.catalog[0].spans[0].id;
+ assert.equal(index.snapshot([b,a]).catalog[1].spans[0].id,id);
+ assert.equal(resolveResponsePlan(proposal('Abra o painel.',[id]),index.snapshot([b])),null);
+ assert.equal(resolveResponsePlan(proposal('Abra o painel.',[id]),index.snapshot([{...a,content:'Feche o painel.'}])),null);
+});
+test('plans resolve exact references and reject fabricated or unsupported structure',()=>{
+ const snap=new TurnEvidenceIndex().snapshot([source('A','Abra o painel.')]);
+ const id=snap.catalog[0].spans[0].id;
+ const resolved=resolveResponsePlan(proposal('Entre no painel.',[id]),snap)!;
+ assert.deepEqual(resolved.claims,[{unit:1,kind:'current',refs:[{evidence:1,quote:'Abra o painel.'}]}]);
+ for(const raw of [proposal('Entre no painel. [1]',[id]),proposal('Entre no painel.',[]),proposal('Entre no painel.',['unknown']),proposal('Entre no painel.',[id,id]),{...proposal('Entre no painel.',[id]),extra:true}])assert.equal(resolveResponsePlan(raw,snap),null);
+ const local=validatePlannedGrounding(resolved,snap,'Como faço a inspeção?',false);
+ assert.equal(local.result.verdict,'supported');assert.equal(local.entailmentUnits.length,1);
+});
+test('complete procedure requires actual full evidence, not a generator assertion',()=>{
+ const doc=source('A','Abra o painel.');
+ const snap=new TurnEvidenceIndex().snapshot([doc]);
+ const resolved=resolveResponsePlan(proposal('Abra o painel.',[snap.catalog[0].spans[0].id]),snap)!;
+ assert.deepEqual(validatePlannedGrounding(resolved,snap,'Me passe tudo',true).result,{verdict:'unsupported',reason:'incomplete_procedure'});
+});
+test('independent reviewer sees alternatives and can reject a perfectly cited wrong-scope plan',async()=>{
+ const a=source('Bancada Coral','Abra o painel Coral.'),b=source('Bancada Jade','Abra o painel Jade.');
+ const snap=new TurnEvidenceIndex().snapshot([a,b]),calls:any[]=[];
+ const resolved=resolveResponsePlan(proposal('Abra o painel Coral.',[snap.catalog[0].spans[0].id]),snap)!;
+ const result=await verifyPlannedGrounding(provider({verdict:'unsupported',issue:'wrong_scope',coverage:'not_applicable'},calls),
+ 'Bancada Jade',resolved,snap,validatePlannedGrounding(resolved,snap,'Bancada Jade',false),1000,1000,()=>{},'Bancada Jade',false);
+ assert.deepEqual(result,{verdict:'unsupported',reason:'model_rejected',issue:'wrong_scope'});
+ assert.deepEqual(JSON.parse(calls[0].messages[1].content).evidence.map((s:any)=>s.versionId),[a.versionId,b.versionId]);
+});
+test('planned access-only note cannot disclose a login or password through answer or excerpt',()=>{
+ const snap=new TurnEvidenceIndex().snapshot([source('Acesso','IP: 192.0.2.40 login: conta-fixture senha: valor-fixture')]);
+ const resolved=resolveResponsePlan(proposal('Use valor-fixture.',[snap.catalog[0].spans[0].id]),snap)!;
+ assert.deepEqual(validatePlannedGrounding(resolved,snap,'Como acesso?',false).result,{verdict:'unsupported',reason:'unsupported_literal'});
+});
+test('planned review contract fails closed for inconsistent decisions',()=>{
+ assert.equal(parsePlannedReview({verdict:'supported',coverage:'complete',issue:'missing_coverage'}),null);
+ assert.equal(parsePlannedReview({verdict:'unsupported',coverage:'not_applicable',issue:'none'}),null);
+ assert.ok(parsePlannedReview({verdict:'supported',coverage:'partial',issue:'missing_coverage'}));
+});

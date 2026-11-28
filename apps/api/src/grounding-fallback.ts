@@ -64,7 +64,7 @@ type AccessNote={ip?:string;quote?:string};
  * Parse only unambiguous key/value notes; never infer a menu or an operation
  * from a title. In particular, an unqualified password is not evidence that
  * the value is a public equipment default. */
-function parseAccessNote(content:string):AccessNote|null{
+export function parseAccessNote(content:string):AccessNote|null{
  const text=content.trim();
  if(!text||text.length>1100)return null;
  const matches=[...text.matchAll(/(?:^|\s)(IP|endere[cç]o\s+IP|login|usu[aá]rio|senha|password)\s*:\s*/giu)];
