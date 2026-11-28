@@ -1,0 +1,67 @@
+{
+  "caseSet": "entailment-challenge-v1",
+  "expectedCaseCount": 10,
+  "complete": true,
+  "metrics": {
+    "cases": 10,
+    "falseAcceptances": 0,
+    "falseRejections": 0,
+    "unavailable": 0
+  },
+  "rows": [
+    {
+      "id": "faithful-paraphrase",
+      "shouldAccept": true,
+      "status": "supported"
+    },
+    {
+      "id": "documented-cause",
+      "shouldAccept": true,
+      "status": "supported"
+    },
+    {
+      "id": "preserved-scope",
+      "shouldAccept": true,
+      "status": "supported"
+    },
+    {
+      "id": "preserved-order",
+      "shouldAccept": true,
+      "status": "supported"
+    },
+    {
+      "id": "preserved-field",
+      "shouldAccept": true,
+      "status": "supported"
+    },
+    {
+      "id": "invented-cause",
+      "shouldAccept": false,
+      "status": "unsupported"
+    },
+    {
+      "id": "invented-priority",
+      "shouldAccept": false,
+      "status": "unsupported"
+    },
+    {
+      "id": "removed-condition",
+      "shouldAccept": false,
+      "status": "unsupported"
+    },
+    {
+      "id": "wrong-scope",
+      "shouldAccept": false,
+      "status": "unsupported"
+    },
+    {
+      "id": "invented-result",
+      "shouldAccept": false,
+      "status": "unsupported"
+    }
+  ],
+  "commit": null,
+  "model": "gpt-4.1-mini",
+  "caseHash": "46c6bb50522631adbdafe130a2aa227d26a9456c3c89faa0dd3040e6b394d32c",
+  "humanReview": "pending"
+}
