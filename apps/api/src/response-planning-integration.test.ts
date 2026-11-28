@@ -106,7 +106,7 @@ test('complementary sources can be selected in a single proposal without guessin
 test('a contradictory plan cannot become a literal fallback at the end of the budget',async()=>{
  const a=source('Jade','Abra o painel.'),b=source('Jade','Mantenha o painel fechado.');
  const out=await respond(actor,randomUUID(),'Abro o painel?',[],scripted([
-  req=>plan(a.content,[catalog(req)[0].spans[0].id]),()=>review('conflict','conflicting_evidence')
+  req=>plan(a.content,[catalog(req)[0].spans[0].id]),()=>review('conflict','unresolved_conflict')
  ]),async()=>[a,b],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(3),verifyEvidence:true});
  assert.equal(out.metrics?.stopReason,'source_conflict');assert.deepEqual(out.sources,[]);assert.equal(out.metrics?.literalFallbacks,0);
 });
