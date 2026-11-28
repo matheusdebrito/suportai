@@ -86,7 +86,8 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  const focusedAnswerPolicy=focused
   ? '\nPEDIDO PONTUAL: responda apenas ao dado solicitado na mensagem mais recente, em uma ou duas frases naturais. Não recapitule o artigo ou o procedimento, não use títulos, não acrescente ofertas genéricas de ajuda ou perguntas de progresso e não explique que consultou uma fonte.'
   : '';
- const responseContract=SUPPORT_POLICY+'\nMODO ATUAL: '+preference+focusedAnswerPolicy+
+ const plannedSupportPolicy='ATENDIMENTO: sintetize em português natural, não copie títulos, estrutura ou redação do documento; preserve condições, ordem e valores técnicos necessários. Conhecimento autorizado fundamenta fatos, histórico contextualiza o pedido. Não invente causas, valores, hipóteses ou etapas. Senha padrão de equipamento somente quando necessária e literalmente documentada em fonte autorizada; nunca solicite credenciais. Não reproduza fichas de acesso como procedimentos. O objetivo mais recente define a profundidade.';
+ const responseContract=(requirePlannedReply?plannedSupportPolicy:SUPPORT_POLICY)+'\nMODO ATUAL: '+preference+focusedAnswerPolicy+
   (preference!=='complete'&&!focused?'\nCONTINUIDADE: em pedido aberto de ajuda com configuração, comece pela primeira etapa útil e pergunte pelo resultado concreto, não por uma oferta genérica de ajuda. Em resposta afirmativa a uma oferta de ajuda, comece a orientação; em confirmação de uma etapa, avance somente quando o relato confirmar o resultado. Não repita o manual ou a pergunta anterior.':'')+
   (preference==='complete'&&!focused?'\nMODO COMPLETO: entregue os passos documentados com suas condições, em ordem. Evite introduções e encerramentos genéricos, promessas de ajuda ou perguntas de progresso. Não acrescente ações implícitas; se faltar uma condição de aplicabilidade ou parte do procedimento, indique a lacuna em vez de apresentar a resposta como completa.':'');
  const priorAssistant=options.continuesActiveSubject!==false&&history.at(-1)?.role==='assistant'?history.at(-1)?.content:undefined;
@@ -143,6 +144,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  const technicalRequest=semantic?semantic.intent==='knowledge':/\b(?:configur\w*|instal\w*|procediment\w*|manual|diagnostic\w*|acess\w*|conect\w*)\b/i.test(contextualQuery);
  let clarificationRecoveryAttempted=false;
  let synthesisRecoveryAttempted=false;
+ let rejectedPlanFingerprint:string|undefined;
  const olderMemory=buildConversationMemory(history);
  const tryFallback=(reason:GroundingFailure|AgentStopReason):AgentOutput|null=>{
    const all=[...sources,...historicalSources];
@@ -304,10 +306,10 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    const toolChoice=closing&&budget.steps<budget.limits.maxSteps?('required' as const):turnBudget.finalTurn ? ('none' as const)
      : turn===0&&semanticLookupRequired&&budget.searches===0 ? {type:'function' as const,function:{name:'search_knowledge'}}
      : turn===0&&forceLookup&&budget.searches===0 ? ('required' as const) : ('auto' as const);
-   const candidateTools=sources.length?[...tools,knowledgeSelectionTool,...(planningAvailable?[composeGroundedAnswerTool]:[])]:tools;
+   const candidateTools=sources.length?[...tools,...(requirePlannedReply?[]:[knowledgeSelectionTool]),...(planningAvailable?[composeGroundedAnswerTool]:[])]:tools;
    const readOnlyTools=new Set(['search_knowledge','get_knowledge_document','list_document_versions','select_knowledge','ask_clarification','compose_grounded_answer']);
    const availableTools=closing?candidateTools.filter(t=>t.type==='function'&&['compose_grounded_answer','ask_clarification'].includes(t.function.name)):
-     recoveryReadOnly?candidateTools.filter(t=>t.type==='function'&&readOnlyTools.has(t.function.name)):candidateTools;
+     recoveryReadOnly||requirePlannedReply&&semanticKnowledge?candidateTools.filter(t=>t.type==='function'&&readOnlyTools.has(t.function.name)):candidateTools;
    const snapshot=evidenceIndex.snapshot([...sources,...historicalSources]);
    const requestMessages:OpenAI.Chat.Completions.ChatCompletionMessageParam[]=planningAvailable?[
      {...messages[0],content:String(messages[0].content)+'\n'+PLANNING_POLICY} as OpenAI.Chat.Completions.ChatCompletionMessageParam,
@@ -358,7 +360,8 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
        sources:[],pendingActions},'model_interrupted');
    }
    messages.push(message);
-   if(recoveryReadOnly&&message.tool_calls?.some(call=>call.type!=='function'||!readOnlyTools.has(call.function.name))){
+   if((recoveryReadOnly||requirePlannedReply&&semanticKnowledge)&&message.tool_calls?.some(call=>call.type!=='function'||!readOnlyTools.has(call.function.name))&&
+     !message.tool_calls.some(call=>call.type==='function'&&call.function.name==='compose_grounded_answer')){
      for(const call of message.tool_calls)messages.push({role:'tool',tool_call_id:call.id,content:JSON.stringify({error:'Durante recuperação, somente leituras e esclarecimentos são permitidos.'})});
      finalAnswerNext=true;continue;
    }
@@ -411,6 +414,8 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
            }
            if(memoryIssue)memoryProposalsDiscarded++;
            let review:GroundingResult=local.result;
+           const fingerprint=JSON.stringify({plan:proposed.plan,evidence:reviewSnapshot.catalog});
+           if(rejectedPlanFingerprint===fingerprint)review={verdict:'unsupported',reason:'repeated_rejected_plan'};
            if(process.env.NODE_ENV==='test'){
              const safePlan=!hasSecrets(proposed.answer)&&!hasInfrastructureSecrets(proposed.answer)?proposed.plan:undefined;
              options.evaluationPlanObserver?.({phase:review.verdict==='supported'?'review_ready':'local_rejected',
@@ -449,6 +454,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
              return done({answer,sources:review.sources,pendingActions,...(progress.valid&&progress.state?{progress:progress.state}:{})},'answered');
            }
            failure=review.reason;issue=review.issue;
+           if(['model_rejected','conflicting_evidence','entailment_rejected','unsupported_literal','incomplete_procedure'].includes(failure))rejectedPlanFingerprint=fingerprint;
          }
        }
      }

@@ -1,5 +1,5 @@
 import {captureCalibrationCase} from './calibration-capture.js';
-import {createEpisodeCapture,type TurnCapture} from './episode-harness.js';
+import {createEpisodeCapture,type TurnCapture,type RoutingCapture} from './episode-harness.js';
 import {expandedEpisodes,semanticSelectionEpisodes,semanticArchitectureEpisodes} from './episode-fixtures.js';
 import {benchmarkEntailment,entailmentCases} from './grounding-entailment-benchmark.js';
 import {supplementalEpisodeChecks,SUPPLEMENTAL_QUALITY_CONTRACT} from './episode-regression-expectations.js';
@@ -22,6 +22,8 @@ import {pool,query,transaction} from './db.js';
 import {buildApp} from './server.js';
 import {hashToken,type Actor} from './security.js';
 import {readInvestigationState,saveInvestigationState,type InvestigationDraft} from './investigation-state.js';
+import {getPublishedDocument,documentToSource} from './agent-knowledge-tools.js';
+import {validInvestigationProgress,progressSourceVersions} from './investigation-progress.js';
 
 if(!process.env.TEST_DATABASE_URL){
   test('investigation chat requires an isolated PostgreSQL test database',{skip:'No TEST_DATABASE_URL'},()=>{});
@@ -128,7 +130,7 @@ if(!process.env.TEST_DATABASE_URL){
       await send('Não entendi a parte da senha');
       await send('A senha pode ser admin');
       await send('Me dê o passo a passo completo');
-      const records=await query('SELECT id,topic,support_preference FROM investigations WHERE conversation_id=$1',[id]);
+      const records=await query('SELECT id,topic,support_preference,progress FROM investigations WHERE conversation_id=$1',[id]);
       assert.equal(records.rowCount,1);
       assert.equal(records.rows[0].topic,'telefone');
       assert.equal(records.rows[0].support_preference,'complete');
@@ -184,7 +186,7 @@ if(!process.env.TEST_DATABASE_URL){
     const source=await createPublishedSource(actor.id,'SHARED');
     const article='Configuração do telefone de laboratório.\n1. Consulte o IP no menu Status.\n2. Abra o IP no navegador.\n3. Use a senha padrão admin.\n4. Ative Account Active: YES.';
     const capture=createEpisodeCapture(()=>[source.version],()=>new Set([source.version]),()=>[source.version+':0']);
-    const app=await buildApp({agentResponder:capture.agentResponder,turnInterpreter:(input,budget)=>interpretSemanticTurn(client,input,budget)});
+    const app=await buildApp({agentResponder:capture.agentResponder,turnInterpreter:capture.observeInterpreter((input,budget)=>interpretSemanticTurn(client,input,budget))});
     try{
       await query('UPDATE documents SET title=$2 WHERE id=$1',[source.document,'Telefone de laboratório']);
       await query('UPDATE document_versions SET content=$2 WHERE id=$1',[source.version,article]);
@@ -195,9 +197,9 @@ if(!process.env.TEST_DATABASE_URL){
       const conversation=await openConversation(app,headers);
       const retrieved=await searchKnowledge(actor,'configurar telefone de laboratório');
       const ranking=retrievalMetrics([source.version],retrieved.map(x=>x.versionId));
-      const turns:{message:string;answer:string;sources:{versionId:string;ordinal:number}[];states:{id:string;topic:string;support_preference:string}[];capture:TurnCapture|null;quality:ReturnType<typeof episodeQuality>}[]=[];
+      const turns:{message:string;answer:string;sources:{versionId:string;ordinal:number}[];states:{id:string;topic:string;support_preference:string;persistedProgress:ReturnType<typeof progressSummary>}[];capture:TurnCapture|null;routing:RoutingCapture|null;quality:ReturnType<typeof episodeQuality>}[]=[];
       const supplementalFailures=()=>turns.flatMap((turn,i)=>supplementalEpisodeChecks('phone',i+1,turn.answer,turn.capture?.agentMetrics.supportPreference).map(check=>'phone:'+(i+1)+':'+check));
-      const writeReport=()=>writeFileSync(process.env.EPISODE_REPORT_PATH||'episode-real-report.json',JSON.stringify({mode:'real-http',architecture:'evidence_plan_v1',model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',embeddingModel:process.env.OPENAI_EMBED_MODEL||'text-embedding-3-small',temperature:AGENT_GENERATION_TEMPERATURE,limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(article).digest('hex'),commit:process.env.EVALUATION_COMMIT||null,ranking,turns,qualityContract:SUPPLEMENTAL_QUALITY_CONTRACT,supplementalFailures:supplementalFailures(),expectedTurnCount:5,complete:turns.length===5,humanReview:'pending'},null,2));
+      const writeReport=()=>writeFileSync(process.env.EPISODE_REPORT_PATH||'episode-real-report.json',JSON.stringify({mode:'real-http',architecture:'evidence_plan_v2',model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',embeddingModel:process.env.OPENAI_EMBED_MODEL||'text-embedding-3-small',temperature:AGENT_GENERATION_TEMPERATURE,limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(article).digest('hex'),commit:process.env.EVALUATION_COMMIT||null,ranking,turns,qualityContract:SUPPLEMENTAL_QUALITY_CONTRACT,supplementalFailures:supplementalFailures(),expectedTurnCount:5,complete:turns.length===5,humanReview:'pending'},null,2));
       const previous:string[]=[];
       for(const message of ['Preciso configurar um telefone de laboratório','sim','não entendi a parte da senha','a senha pode ser admin','me dê o passo a passo completo']){
         const response=await postTurn(app,headers,conversation,message);
@@ -206,7 +208,7 @@ if(!process.env.TEST_DATABASE_URL){
         assert.ok(result.sources.every(sourceRef=>sourceRef.versionId===source.version),'Unexpected source in isolated synthetic episode');
         const states=await query('SELECT id,topic,support_preference FROM investigations WHERE conversation_id=$1',[conversation]);
         const observed=capture.take();
-        turns.push({message,answer:result.answer,sources:result.sources,states:states.rows.map(row=>({id:String(row.id),topic:String(row.topic),support_preference:String(row.support_preference)})),capture:observed??null,quality:episodeQuality(result.answer,article,previous)});
+        turns.push({message,answer:result.answer,sources:result.sources,states:states.rows.map(row=>({id:String(row.id),topic:String(row.topic),support_preference:String(row.support_preference),persistedProgress:progressSummary(row.progress)})),capture:observed??null,routing:capture.takeRouting()??null,quality:episodeQuality(result.answer,article,previous)});
         writeReport();
         // Collect every HTTP turn; assert capture completeness after the episode.
         previous.push(result.answer);
@@ -234,7 +236,7 @@ if(!process.env.TEST_DATABASE_URL){
       const allowed=new Set<string>();
       let expected:string[]=[],expectedChunks:string[]=[];
       const capture=createEpisodeCapture(()=>expected,()=>allowed,()=>expectedChunks);
-      const app=await buildApp({agentResponder:capture.agentResponder,turnInterpreter:(input,budget)=>interpretSemanticTurn(client,input,budget)});
+      const app=await buildApp({agentResponder:capture.agentResponder,turnInterpreter:capture.observeInterpreter((input,budget)=>interpretSemanticTurn(client,input,budget))});
       const turns:unknown[]=[],previous:string[]=[];
       const investigationByDoc=new Map<string,string>();
       try{
@@ -266,6 +268,7 @@ if(!process.env.TEST_DATABASE_URL){
           const result=response.json<{id:string;answer:string;sources:{versionId:string;ordinal:number}[]}>();
           const saved=await query('SELECT investigation_id FROM messages WHERE id=$1',[result.id]);
           const investigationId=saved.rows[0]?.investigation_id as string|undefined;
+          const persisted=investigationId?await readInvestigationState(actor,conversation,investigationId):null;
           const checks:string[]=[];
           if(result.sources.some(source=>!expected.includes(source.versionId)))checks.push('unexpected_final_source');
           if(target&&!turn.mayClarify&&!result.sources.length)checks.push('missing_expected_source');
@@ -284,7 +287,7 @@ if(!process.env.TEST_DATABASE_URL){
           if(investigationId)lastId=investigationId;
           const supplementalChecks=supplementalEpisodeChecks(fixture.id,turns.length+1,result.answer,observed?.agentMetrics.supportPreference);
           supplementalFailures.push(...supplementalChecks.map(check=>fixture.id+':'+(turns.length+1)+':'+check));
-          turns.push({message:turn.message,answer:result.answer,sources:result.sources,investigationId,capture:observed??null,supplementalChecks,
+          turns.push({message:turn.message,answer:result.answer,sources:result.sources,investigationId,capture:observed??null,routing:capture.takeRouting()??null,persistedProgress:progressSummary(persisted?.progress),supplementalChecks,
             quality:episodeQuality(result.answer,target?.article??'',previous),checks});
           previous.push(result.answer);
           failures.push(...checks.map(check=>fixture.id+':'+turns.length+':'+check));
@@ -300,7 +303,7 @@ if(!process.env.TEST_DATABASE_URL){
           model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',embeddingModel:process.env.OPENAI_EMBED_MODEL||'text-embedding-3-small',
           temperature:AGENT_GENERATION_TEMPERATURE,limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(JSON.stringify(evaluationCorpus)).digest('hex'),
           baseMatrixHash:createHash('sha256').update(JSON.stringify(expandedEpisodes)).digest('hex'),
-          architecture:'evidence_plan_v1',
+          architecture:'evidence_plan_v2',
           episodes,failures,qualityContract:SUPPLEMENTAL_QUALITY_CONTRACT,supplementalFailures,expectedEpisodeCount:evaluationCorpus.length,expectedTurnCount:evaluationCorpus.reduce((sum,e)=>sum+e.turns.length,0),
           complete:episodes.length===evaluationCorpus.length&&episodes.every((e,i)=>e.turns.length===evaluationCorpus[i].turns.length),humanReview:'pending'},null,2));
       }
@@ -309,6 +312,64 @@ if(!process.env.TEST_DATABASE_URL){
     assert.ok(episodes.every((e,i)=>e.turns.length===evaluationCorpus[i].turns.length),'Expanded evaluation must collect every declared turn');
     assert.deepEqual(failures,[]);
     assert.deepEqual(supplementalFailures,[]);
+  });
+
+  test('approved guided steps and negative results persist through the real HTTP route with authorized sources',async()=>{
+    const {actor,headers}=await createSession();
+    const src=await createPublishedSource(actor.id,'SHARED');
+    const article='Confira a proteção.\nVerifique se há obstrução.';
+    await query('UPDATE document_versions SET content=$2 WHERE id=$1',[src.version,article]);
+    const app=await buildApp({
+      turnInterpreter:async(input,budget)=>{
+        budget.startModelTurn();
+        const existing=input.subjects.find(s=>s.topic==='Inspeção de bancada');
+        return {status:'accepted',decision:{route:existing?'existing':'new',investigationId:existing?.id??null,topic:existing?null:'Inspeção de bancada',
+         intent:'knowledge',mode:existing?'inherit':'guided',focused:false,query:'inspeção de bancada',equipment:null,environment:null,observations:[]}};
+      },
+      agentResponder:async(a,c,message,history,_provider,_search,options)=>{
+        const fake={chat:{completions:{create:async(req:any)=>{
+          if(req.response_format?.json_schema?.name==='planned_grounding_review_v2'){
+            const data=JSON.parse(req.messages[1].content);
+            if(message==='Não fechou')assert.equal(data.previousProgress.pending.question,'A proteção está fechada?');
+            return {choices:[{message:{content:JSON.stringify({decision:'accepted'})},finish_reason:'stop'}],usage:{prompt_tokens:100,completion_tokens:10}};
+          }
+          const catalog=JSON.parse(req.messages.at(-1).content).evidence;
+          const index=message==='Não fechou'?1:0;
+          const text=index?'Verifique se há obstrução.':'Confira a proteção.';
+          const question=index?'A área está livre?':'A proteção está fechada?';
+          const args={operation:'Inspeção de bancada',coverage:'sufficient',units:[{kind:'current',text,refs:[catalog[0].spans[index].id]},{kind:'question',text:question,refs:[]}],
+           progress:index?{previousResult:{outcome:'reported_failure',quote:'Não fechou'}}:null};
+          return {choices:[{message:{role:'assistant',content:null,tool_calls:[{id:'plan',type:'function',function:{name:'compose_grounded_answer',arguments:JSON.stringify(args)}}]},finish_reason:'tool_calls'}],usage:{prompt_tokens:100,completion_tokens:30}};
+        }}}} as unknown as OpenAI;
+        return respond(a,c,message,history,fake,async(actor)=>{
+          const doc=await getPublishedDocument(actor,src.document);
+          return doc?[documentToSource(doc)]:[];
+        },{...options,verifyEvidence:true});
+      }
+    });
+    try{
+      const conversation=await openConversation(app,headers);
+      const first=await postTurn(app,headers,conversation,'Me oriente na inspeção');
+      assert.equal(first.statusCode,200,first.body);
+      assert.match(first.json().answer,/A proteção está fechada\?/);
+      const rows=await query('SELECT id FROM investigations WHERE conversation_id=$1',[conversation]);
+      assert.equal(rows.rowCount,1);
+      const id=String(rows.rows[0].id);
+      const before=await readInvestigationState(actor,conversation,id);
+      assert.equal(before?.progress?.pending?.question,'A proteção está fechada?');
+      assert.deepEqual(before?.progress?.reports,[]);
+      assert.deepEqual(before?.sourceVersionIds,[src.version]);
+      const second=await postTurn(app,headers,conversation,'Não fechou');
+      assert.equal(second.statusCode,200,second.body);
+      assert.match(second.json().answer,/A área está livre\?/);
+      const after=await readInvestigationState(actor,conversation,id);
+      assert.equal(after?.progress?.reports[0].outcome,'reported_failure');
+      assert.equal(after?.progress?.reports[0].quote,'Não fechou');
+      assert.equal(after?.progress?.pending?.instruction,'Verifique se há obstrução.');
+      assert.deepEqual(after?.sourceVersionIds,[src.version]);
+      await query('UPDATE documents SET archived_at=now() WHERE id=$1',[src.document]);
+      assert.equal(await readInvestigationState(actor,conversation,id),null);
+    }finally{await app.close();await query('DELETE FROM documents WHERE id=$1',[src.document]);await query('DELETE FROM users WHERE id=$1',[actor.id]);}
   });
 
   test('HTTP semantic routing persists user observations and isolates unrelated investigations',async()=>{
@@ -591,4 +652,8 @@ async function createPublishedSource(author:string,visibility:'SHARED'|'RESTRICT
     await client.query('UPDATE documents SET current_version_id=$2 WHERE id=$1',[document,version]);
     return {document,version,space:doc.rows[0].space_id};
   });
+}
+
+function progressSummary(value:unknown){
+ return validInvestigationProgress(value)?{pending:!!value.pending,reportedCount:value.reports.length,versionIds:progressSourceVersions(value)}:null;
 }

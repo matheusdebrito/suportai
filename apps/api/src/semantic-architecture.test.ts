@@ -268,7 +268,7 @@ test('semantic interpreter repairs an invalid decision within the shared budget 
  assert.equal(budget.steps,2);
  assert.match(calls[1].messages[0].content,/rejeitada pelo contrato/);
  const rejected=await interpretSemanticTurn(scripted([assistant(JSON.stringify(providerTurn(invalid))),assistant(JSON.stringify(providerTurn(invalid)))]),input,new AgentBudget());
- assert.deepEqual(rejected,{status:'invalid'});
+ assert.equal(rejected.status,'invalid');if(rejected.status==='invalid')assert.equal(rejected.reason,'unknown_subject');
 });
 
 test('explicit resume resolves a shorter system name inside a descriptive authorized subject',()=>{

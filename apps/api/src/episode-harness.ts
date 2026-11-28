@@ -2,12 +2,23 @@ import {respond,type EvaluationReview,type EvaluationPlan,type AgentOutput} from
 import {searchKnowledge,type Source} from './retrieval.js';
 import {retrievalMetrics} from './episode-quality.js';
 import {hasSecrets,hasInfrastructureSecrets} from './knowledge.js';
-import type {SemanticTurn} from './semantic-turn.js';
+import type {SemanticTurn,SemanticTurnResult,TurnInterpreter} from './semantic-turn.js';
 export type RetrievalTrace={query?:string;ranked:{versionId:string;ordinal:number;score:number}[];metrics:ReturnType<typeof retrievalMetrics>;chunkMetrics:ReturnType<typeof retrievalMetrics>};
+export type RoutingCapture={status:SemanticTurnResult['status'];reason?:string;decision?:SemanticTurn;steps:number;promptTokens:number;completionTokens:number};
 export type TurnCapture={agentMetrics:NonNullable<AgentOutput['metrics']>;retrieval:RetrievalTrace[];review:EvaluationReview[];plans?:EvaluationPlan[];interpretation?:SemanticTurn;progressBefore?:{pending:boolean;reportedCount:number};selection?:{expectedVersionIds:string[];finalVersionIds:string[];exactMatch:boolean;proposals:{versionIds:string[];exactMatch:boolean;verdict:EvaluationReview['verdict']}[]};progress?:{pending:boolean;reportedCount:number}};
 export function createEpisodeCapture(expected:()=>string[],allowed:()=>ReadonlySet<string>,expectedChunks:()=>string[]=()=>[]){
  if(process.env.NODE_ENV!=='test'||!process.env.TEST_DATABASE_URL||process.env.DATABASE_URL!==process.env.TEST_DATABASE_URL)throw new Error('Evaluation capture requires an isolated test database');
  let captured:TurnCapture|undefined;
+ let routing:RoutingCapture|undefined;
+ const observeInterpreter=(interpreter:TurnInterpreter):TurnInterpreter=>async(input,budget)=>{
+  if(routing)throw new Error('Previous routing capture not consumed');
+  const result=await interpreter(input,budget);
+  const decision=result.status==='accepted'?result.decision:undefined;
+  const serialized=JSON.stringify(decision??null);
+  routing={status:result.status,...(result.status!=='accepted'&&result.reason?{reason:result.reason}:{}),
+   ...(decision&&!hasSecrets(serialized)&&!hasInfrastructureSecrets(serialized)?{decision}:{}),steps:budget.steps,promptTokens:budget.promptTokens,completionTokens:budget.completionTokens};
+  return result;
+ };
  const agentResponder:typeof respond=async(actor,conversation,message,history,provider,search=searchKnowledge,options)=>{
   if(captured)throw new Error('Previous turn capture not consumed');
   const retrieval:RetrievalTrace[]=[];
@@ -36,5 +47,5 @@ export function createEpisodeCapture(expected:()=>string[],allowed:()=>ReadonlyS
    captured={agentMetrics:output.metrics,retrieval,review,plans,...(options?.semantic?{interpretation:options.semantic}:{}),...(options?.investigation?.progress?{progressBefore:{pending:!!options.investigation.progress.pending,reportedCount:options.investigation.progress.reports.length}}:{}),selection:{expectedVersionIds:expectedIds,finalVersionIds,exactMatch:matches(finalVersionIds),proposals},...(output.progress?{progress:{pending:!!output.progress.pending,reportedCount:output.progress.reports.length}}:{})};
   return output;
  };
- return {agentResponder,take(){const result=captured;captured=undefined;return result;}};
+ return {agentResponder,observeInterpreter,take(){const result=captured;captured=undefined;return result;},takeRouting(){const result=routing;routing=undefined;return result;}};
 }

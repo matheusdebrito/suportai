@@ -197,3 +197,16 @@ test('a valid complete decision uses full evidence even after a previous guided 
  ]),async()=>[doc],{semantic:decision({mode:'complete'}),investigation,executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(out.metrics?.completeProcedureVerified,true);assert.equal(out.metrics?.semanticResponseGoal,'complete');assert.equal(out.sources[0].ordinal,-1);
 });
+
+test('a semantically rejected proposal is not sent back to the reviewer unchanged',async()=>{
+ const doc=source('Inspeção','Abra o painel.');
+ const calls:any[]=[];
+ const model=scripted([
+  req=>plan('Abra o painel.',[catalog(req)[0].spans[0].id]),()=>review('wrong_scope'),
+  req=>plan('Abra o painel.',[catalog(req)[0].spans[0].id])
+ ],calls);
+ const out=await respond(actor,randomUUID(),'Outro equipamento',[],model,async()=>[doc],
+  {semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(calls.length,3);assert.equal(out.metrics?.verifierFailures?.repeated_rejected_plan,1);
+ assert.deepEqual(out.sources,[]);assert.equal(out.metrics?.plannedResponseAccepted,0);
+});
