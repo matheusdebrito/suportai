@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import type OpenAI from 'openai';
 import type {Source} from './retrieval.js';
-import {TurnEvidenceIndex,resolveResponsePlan,parsePlannedReview,plannedReviewDecisions} from './response-plan.js';
+import {TurnEvidenceIndex,resolveResponsePlan,resolveResponsePlanDetailed,parsePlannedReview,plannedReviewDecisions} from './response-plan.js';
 import {validatePlannedGrounding,verifyPlannedGrounding} from './agent-verifier.js';
 const source=(title:string,content:string,completeDocument=false):Source=>({documentId:randomUUID(),versionId:randomUUID(),versionNumber:1,title,ordinal:completeDocument?-1:0,content,score:1,completeDocument});
 const proposal=(text:string,refs:string[],coverage:'sufficient'|'partial'='sufficient')=>({operation:'Inspeção',coverage,units:[{kind:'current',text,refs}],progress:null});
@@ -76,4 +76,27 @@ test('a reviewer-approved partial full-procedure request never certifies complet
  const result=await verifyPlannedGrounding(provider({decision:'accepted_partial'}),'Me passe tudo',resolved,snap,local,1000,1000,()=>{},'Me passe tudo',true);
  assert.equal(result.verdict,'supported');if(result.verdict!=='supported')throw Error('Expected supported');
  assert.equal(result.reviewedSufficiency,'partial');assert.equal(result.completeProcedureVerified,undefined);assert.match(result.answer,/parte documentada/);
+});
+
+test('local plan diagnostics distinguish malformed units, unknown spans and unsafe questions',()=>{
+ const snap=new TurnEvidenceIndex().snapshot([source('Inspeção','Abra o painel.')]);
+ const id=snap.catalog[0].spans[0].id;
+ assert.deepEqual(resolveResponsePlanDetailed(proposal('Abra o painel.',['unknown']),snap),{ok:false,reason:'invalid_reference',unit:1});
+ assert.deepEqual(resolveResponsePlanDetailed(proposal('Abra o painel.',[]),snap),{ok:false,reason:'missing_reference',unit:1});
+ assert.deepEqual(resolveResponsePlanDetailed(proposal('Abra o painel. [1]',[id]),snap),{ok:false,reason:'fabricated_citation',unit:1});
+ assert.deepEqual(resolveResponsePlanDetailed({...proposal('Abra o painel.',[id]),units:[{kind:'current',text:'Abra o painel.',refs:[id]},{kind:'question',text:'Qual é sua senha?',refs:[]}]},snap),{ok:false,reason:'invalid_question',unit:2});
+ const good=resolveResponsePlanDetailed({...proposal(' Abra o painel. ',[id]),progress:{previousResult:'invalid'}},snap);
+ assert.ok(good.ok);assert.equal(good.memoryIssue,'malformed_progress');assert.equal(good.value.plan.progress,null);assert.equal(good.value.answer,'Abra o painel.');
+});
+test('full document review sees unindexed short lines and cannot certify a truncated document',async()=>{
+ const doc=source('Rotina','Abra o painel.\nOK\nFeche a proteção.',true);
+ const snap=new TurnEvidenceIndex().snapshot([doc]),calls:any[]=[];
+ const resolved=resolveResponsePlan(proposal('Abra o painel.',[snap.catalog[0].spans[0].id]),snap)!;
+ await verifyPlannedGrounding(provider({decision:'missing_coverage'},calls),'Tudo',resolved,snap,validatePlannedGrounding(resolved,snap,'Tudo'),1000,1000,()=>{},'Tudo',true);
+ assert.equal(JSON.parse(calls[0].messages[1].content).evidence[0].fullText,doc.content);
+ const truncated=new TurnEvidenceIndex().snapshot([{...doc,content:'Abra o painel.\n'+'x'.repeat(10000)}]);
+ assert.equal(truncated.catalog[0].completeDocument,false);
+ const r=resolveResponsePlan(proposal('Abra o painel.',[truncated.catalog[0].spans[0].id]),truncated)!;
+ const result=await verifyPlannedGrounding(provider({decision:'accepted'}),'Tudo',r,truncated,validatePlannedGrounding(r,truncated,'Tudo'),1000,1000,()=>{},'Tudo',true);
+ assert.equal(result.verdict,'unsupported');
 });

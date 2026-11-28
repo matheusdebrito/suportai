@@ -27,7 +27,8 @@ export class TurnEvidenceIndex{
  snapshot(sources:readonly Source[]):EvidenceSnapshot{
   const passages=sources.map(source=>{
    const note=parseAccessNote(source.content);
-   return {source:note?{...source,completeDocument:false}:source,text:note?note.quote??'':source.content.slice(0,source.completeDocument?10000:1800)};
+   const text=note?note.quote??'':source.content.slice(0,source.completeDocument?10000:1800);
+   return {source:note||text.length!==source.content.length?{...source,completeDocument:false}:source,text};
   });
   const entries=new Map<string,Entry>();
   const catalog=passages.map(({source,text},index)=>{
@@ -67,38 +68,54 @@ export const composeGroundedAnswerTool={
  }
 } satisfies OpenAI.Chat.Completions.ChatCompletionTool;
 export type ResolvedResponsePlan={plan:ResponsePlan;answer:string;units:{text:string;end:number}[];claims:GroundingClaim[];versionIds:string[]};
-export function resolveResponsePlan(raw:unknown,snapshot:EvidenceSnapshot):ResolvedResponsePlan|null{
- if(!exact(raw,['operation','coverage','units','progress'])||!clean(raw.operation,200)||hasSecrets(raw.operation)||
-    !['sufficient','partial'].includes(raw.coverage as string)||!Array.isArray(raw.units)||raw.units.length<1||raw.units.length>20)return null;
- const progress=parseProgressProposal(raw.progress);
- if(progress===undefined)return null;
+export type PlanFailure='invalid_plan_shape'|'invalid_plan_unit'|'invalid_question'|'invalid_reference'|'missing_reference'|'fabricated_citation'|'answer_limit'|'no_supported_claim'|'injected_directive';
+export type PlanResolution={ok:true;value:ResolvedResponsePlan;memoryIssue?:'malformed_progress'}|{ok:false;reason:PlanFailure;unit?:number};
+/** Validate structure, not meaning. Quarantine optional memory metadata. */
+export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapshot):PlanResolution{
+ const fail=(reason:PlanFailure,unit?:number):PlanResolution=>({ok:false,reason,...(unit===undefined?{}:{unit})});
+ if(!exact(raw,['operation','coverage','units','progress'])||typeof raw.operation!=='string'||
+    !['sufficient','partial'].includes(raw.coverage as string)||!Array.isArray(raw.units))return fail('invalid_plan_shape');
+ const operation=raw.operation.trim();
+ if(hasSecrets(operation)||hasInfrastructureSecrets(operation))return fail('injected_directive');
+ if(!clean(operation,200))return fail('invalid_plan_shape');
+ if(raw.units.length<1||raw.units.length>20)return fail('answer_limit');
+ const parsedProgress=parseProgressProposal(raw.progress);
  const units:PlannedUnit[]=[],claims:GroundingClaim[]=[],offsets:ResolvedResponsePlan['units']=[];
  const versions=new Set<string>();let answer='',questions=0,facts=0;
  for(const [i,item] of raw.units.entries()){
-  if(!exact(item,['kind','text','refs'])||!kinds.includes(item.kind as UnitKind)||!clean(item.text,700)||
-     /[\r\n]/.test(item.text)||/\[\s*\d+(?:\s*[,;]\s*\d+)*\s*\]/.test(item.text)||
-     !Array.isArray(item.refs)||item.refs.length>3||new Set(item.refs).size!==item.refs.length)return null;
+  if(!exact(item,['kind','text','refs'])||!kinds.includes(item.kind as UnitKind)||typeof item.text!=='string'||!Array.isArray(item.refs))return fail('invalid_plan_unit',i+1);
+  const text=item.text.trim();
+  if(hasInfrastructureSecrets(text))return fail('injected_directive',i+1);
+  if(!clean(text,700)||/[\r\n]/.test(text))return fail('invalid_plan_unit',i+1);
+  if(/\[\s*\d+(?:\s*[,;]\s*\d+)*\s*\]/.test(text))return fail('fabricated_citation',i+1);
+  if(item.refs.length>3||new Set(item.refs).size!==item.refs.length)return fail('invalid_reference',i+1);
   const kind=item.kind as UnitKind,refs:GroundingClaim['refs']=[];
   if(kind==='question'){
-   if(item.refs.length||++questions>1||i!==raw.units.length-1||(!neutralQuestionCandidate(item.text)&&!safeProgressQuestion(item.text)))return null;
+   if(item.refs.length||++questions>1||i!==raw.units.length-1||(!neutralQuestionCandidate(text)&&!safeProgressQuestion(text)))return fail('invalid_question',i+1);
   }else{
-   if(!item.refs.length)return null;
+   if(!item.refs.length)return fail('missing_reference',i+1);
    facts++;
    for(const id of item.refs){
-    if(typeof id!=='string')return null;
+    if(typeof id!=='string')return fail('invalid_reference',i+1);
     const span=snapshot.entries.get(id);
     const source=span&&snapshot.passages[span.passage-1]?.source;
-    if(!span||!source)return null;
+    if(!span||!source)return fail('invalid_reference',i+1);
     if(!source.historical)versions.add(source.versionId);
     refs.push({evidence:span.passage,quote:span.quote});
    }
   }
-  const unit={kind,text:item.text,refs:item.refs as string[]};
+  const unit={kind,text,refs:item.refs as string[]};
   units.push(unit);claims.push({unit:i+1,kind,refs});
   answer+=(i?'\n':'')+unit.text;offsets.push({text:unit.text,end:answer.length});
  }
- if(!facts||answer.length>3500||versions.size>4)return null;
- return {plan:{operation:raw.operation,coverage:raw.coverage as ResponsePlan['coverage'],units,progress},answer,units:offsets,claims,versionIds:[...versions]};
+ if(!facts)return fail('no_supported_claim');
+ if(answer.length>3500||versions.size>4)return fail('answer_limit');
+ return {ok:true,value:{plan:{operation,coverage:raw.coverage as ResponsePlan['coverage'],units,progress:parsedProgress??null},answer,units:offsets,claims,versionIds:[...versions]},
+  ...(parsedProgress===undefined?{memoryIssue:'malformed_progress' as const}:{})};
+}
+export function resolveResponsePlan(raw:unknown,snapshot:EvidenceSnapshot):ResolvedResponsePlan|null{
+ const result=resolveResponsePlanDetailed(raw,snapshot);
+ return result.ok?result.value:null;
 }
 
 // One mutually exclusive semantic decision. The backend never compares

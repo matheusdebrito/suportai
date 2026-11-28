@@ -140,3 +140,21 @@ test('independent partial verdict overrides generator sufficiency without certif
  assert.equal(out.metrics?.knowledgeSufficiency,'partial');assert.equal(out.metrics?.completeProcedureVerified,false);
  assert.match(out.answer,/parte documentada/);assert.equal(out.metrics?.plannedResponseAccepted,1);
 });
+
+test('invalid auxiliary progress never blocks a grounded reply or reaches the reviewer as a state update',async()=>{
+ const doc=source('Rotina','Abra o painel.');
+ const out=await respond(actor,randomUUID(),'Como faço a inspeção?',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',units:[{kind:'current',text:'Abra o painel.',refs:[catalog(req)[0].spans[0].id]}],progress:{previousResult:{outcome:'reported_success',quote:'inexistente'},next:null}}),
+  req=>{assert.equal(JSON.parse(req.messages[1].content).progress,null);return review();}
+ ]),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.plannedResponseAccepted,1);assert.equal(out.progress,undefined);assert.match(out.answer,/Abra o painel/);
+});
+test('terminal composition cannot be batched with other actions and records a specific rejection',async()=>{
+ const doc=source('Rotina','Abra o painel.');
+ const traces:unknown[]=[];
+ const out=await respond(actor,randomUUID(),'Como faço?',[],scripted([
+  req=>{assert.equal(req.parallel_tool_calls,false);const a=plan('Abra o painel.',[catalog(req)[0].spans[0].id]);return {...a,tool_calls:[...a.tool_calls,{id:'other',type:'function',function:{name:'prepare_article',arguments:'{}'}}]};}
+ ]),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(4),verifyEvidence:true,evaluationPlanObserver:event=>traces.push(event)});
+ assert.equal(out.metrics?.verifierFailures?.mixed_terminal_calls,1);assert.deepEqual(out.sources,[]);assert.deepEqual(out.pendingActions,[]);
+ if(process.env.NODE_ENV==='test')assert.deepEqual(traces,[{phase:'local_rejected',reason:'mixed_terminal_calls'}]);
+});

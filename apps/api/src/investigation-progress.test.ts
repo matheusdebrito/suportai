@@ -25,5 +25,5 @@ test('report origin and pending relation cannot be invented',()=>{
 test('malformed or credential-containing step state is rejected',()=>{
  assert.equal(validInvestigationProgress({pending:{operation:'Inspeção',instruction:'Use a senha padrão admin.',question:'Funcionou?',versionIds:[doc.versionId]},reports:[]}),false);
  assert.equal(proposedProgress(resolve({previousResult:null,next:{instructionUnit:2,questionUnit:1}}),snapshot,'Me ajude').valid,false);
- assert.equal(resolveResponsePlan({operation:'Inspeção',coverage:'sufficient',units,progress:{previousResult:{outcome:'confirmed',quote:'sim'},next:null}},snapshot),null);
+ assert.equal(resolveResponsePlan({operation:'Inspeção',coverage:'sufficient',units,progress:{previousResult:{outcome:'confirmed',quote:'sim'},next:null}},snapshot)?.plan.progress,null);
 });
