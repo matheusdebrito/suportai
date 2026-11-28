@@ -304,7 +304,7 @@ test('focused password follow-up receives an explicit natural concise-answer pol
  const result=await respond(actor,randomUUID(),'Qual a senha para acessar a interface do telefone?',[
   {role:'user',content:'Preciso configurar um telefone.'},
   {role:'assistant',content:'Conseguiu abrir a interface web?'}
- ],model,async()=>[phone],{verifyEvidence:true,semantic:{route:'standalone',investigationId:null,topic:null,intent:'knowledge',mode:'adaptive',focused:false,
+ ],model,async()=>[phone],{verifyEvidence:true,semantic:{route:'standalone',investigationId:null,topic:null,intent:'knowledge',mode:'adaptive',focused:true,
   query:'senha interface telefone',equipment:null,environment:null,observations:[]}});
  const system=String(calls[0].messages[0].content);
  assert.match(system,/PEDIDO PONTUAL/);
@@ -333,7 +333,7 @@ test('focused confirmation recovers one exact authorized value after an invalid 
   ]})}
  ],[]);
  const result=await respond(actor,randomUUID(),'A senha pode ser admin?',[],model,async()=>[phone],{
-  verifyEvidence:true,semantic:{route:'existing',investigationId:randomUUID(),topic:null,intent:'clarify',mode:'adaptive',focused:false,
+  verifyEvidence:true,semantic:{route:'existing',investigationId:randomUUID(),topic:null,intent:'clarify',mode:'adaptive',focused:true,
    query:'senha telefone',equipment:null,environment:null,observations:[]}
  });
  assert.equal(result.answer,'Use a senha padrão admin. [1]');
@@ -378,7 +378,7 @@ test('complete mode removes an unnecessary progress question without substitutin
  ],[]);
  const result=await respond(actor,randomUUID(),'Me dê o passo a passo completo',[],model,async()=>[phone],{verifyEvidence:true,
   investigation:{topic:'Configurar telefone',supportPreference:'adaptive',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[]},
-  semantic:{route:'existing',investigationId:randomUUID(),topic:null,intent:'knowledge',mode:'adaptive',focused:false,query:'procedimento completo',equipment:null,environment:null,observations:[]}});
+  semantic:{route:'existing',investigationId:randomUUID(),topic:null,intent:'knowledge',mode:'complete',focused:false,query:'procedimento completo',equipment:null,environment:null,observations:[]}});
  assert.equal(result.metrics?.supportPreference,'complete');
  assert.equal(result.metrics?.completeProcedureVerified,true);
  assert.equal(result.metrics?.literalFallbacks,0);

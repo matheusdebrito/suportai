@@ -92,3 +92,32 @@ test('a guided proposal records only the recommended step and then the specific 
  assert.equal(second.progress?.pending?.instruction,'Abra o painel.');
  assert.equal(second.progress?.reports.length,1);
 });
+
+test('complementary sources can be selected in a single proposal without guessing from rank',async()=>{
+ const a=source('Preparação','Desligue o painel.'),b=source('Inspeção','Confira o indicador.');
+ const model=scripted([req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',progress:null,units:[
+  {kind:'current',text:a.content,refs:[catalog(req)[0].spans[0].id]},
+  {kind:'current',text:b.content,refs:[catalog(req)[1].spans[0].id]}]}),()=>review()]);
+ const out=await respond(actor,randomUUID(),'Como preparo e inspeciono?',[],model,async()=>[a,b],
+  {semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.deepEqual(out.sources.map(s=>s.versionId),[a.versionId,b.versionId]);assert.equal(out.metrics?.steps,3);
+ assert.equal(out.metrics?.plannedResponseAccepted,1);
+});
+test('a contradictory plan cannot become a literal fallback at the end of the budget',async()=>{
+ const a=source('Jade','Abra o painel.'),b=source('Jade','Mantenha o painel fechado.');
+ const out=await respond(actor,randomUUID(),'Abro o painel?',[],scripted([
+  req=>plan(a.content,[catalog(req)[0].spans[0].id]),()=>review('conflict','conflicting_evidence')
+ ]),async()=>[a,b],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(3),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'source_conflict');assert.deepEqual(out.sources,[]);assert.equal(out.metrics?.literalFallbacks,0);
+});
+test('access-only catalog and reviewed partial reply never reveal the private values',async()=>{
+ const doc=source('Acesso','IP: 192.0.2.53\nUsuário: operador\nSenha: valor-privado');
+ const calls:any[]=[];
+ const out=await respond(actor,randomUUID(),'Qual o procedimento?',[],scripted([
+  req=>{assert.doesNotMatch(JSON.stringify(req.messages),/valor-privado|operador/);
+   return plan('IP: 192.0.2.53',[catalog(req)[0].spans[0].id],'partial');},
+  req=>{assert.doesNotMatch(JSON.stringify(req.messages),/valor-privado|operador/);return review('supported','missing_coverage','partial');}
+ ],calls),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.match(out.answer,/192\.0\.2\.53/);assert.match(out.answer,/parte documentada/);assert.doesNotMatch(out.answer,/valor-privado|operador/);
+ assert.equal(out.metrics?.plannedResponseAccepted,1);
+});

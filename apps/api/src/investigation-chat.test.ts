@@ -197,7 +197,7 @@ if(!process.env.TEST_DATABASE_URL){
       const ranking=retrievalMetrics([source.version],retrieved.map(x=>x.versionId));
       const turns:{message:string;answer:string;sources:{versionId:string;ordinal:number}[];states:{id:string;topic:string;support_preference:string}[];capture:TurnCapture|null;quality:ReturnType<typeof episodeQuality>}[]=[];
       const supplementalFailures=()=>turns.flatMap((turn,i)=>supplementalEpisodeChecks('phone',i+1,turn.answer,turn.capture?.agentMetrics.supportPreference).map(check=>'phone:'+(i+1)+':'+check));
-      const writeReport=()=>writeFileSync(process.env.EPISODE_REPORT_PATH||'episode-real-report.json',JSON.stringify({mode:'real-http',architecture:'semantic_turn_v1',model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',embeddingModel:process.env.OPENAI_EMBED_MODEL||'text-embedding-3-small',temperature:AGENT_GENERATION_TEMPERATURE,limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(article).digest('hex'),commit:process.env.EVALUATION_COMMIT||null,ranking,turns,qualityContract:SUPPLEMENTAL_QUALITY_CONTRACT,supplementalFailures:supplementalFailures(),expectedTurnCount:5,complete:turns.length===5,humanReview:'pending'},null,2));
+      const writeReport=()=>writeFileSync(process.env.EPISODE_REPORT_PATH||'episode-real-report.json',JSON.stringify({mode:'real-http',architecture:'evidence_plan_v1',model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',embeddingModel:process.env.OPENAI_EMBED_MODEL||'text-embedding-3-small',temperature:AGENT_GENERATION_TEMPERATURE,limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(article).digest('hex'),commit:process.env.EVALUATION_COMMIT||null,ranking,turns,qualityContract:SUPPLEMENTAL_QUALITY_CONTRACT,supplementalFailures:supplementalFailures(),expectedTurnCount:5,complete:turns.length===5,humanReview:'pending'},null,2));
       const previous:string[]=[];
       for(const message of ['Preciso configurar um telefone de laboratório','sim','não entendi a parte da senha','a senha pode ser admin','me dê o passo a passo completo']){
         const response=await postTurn(app,headers,conversation,message);
@@ -300,7 +300,7 @@ if(!process.env.TEST_DATABASE_URL){
           model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',embeddingModel:process.env.OPENAI_EMBED_MODEL||'text-embedding-3-small',
           temperature:AGENT_GENERATION_TEMPERATURE,limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(JSON.stringify(evaluationCorpus)).digest('hex'),
           baseMatrixHash:createHash('sha256').update(JSON.stringify(expandedEpisodes)).digest('hex'),
-          architecture:'semantic_turn_v1',
+          architecture:'evidence_plan_v1',
           episodes,failures,qualityContract:SUPPLEMENTAL_QUALITY_CONTRACT,supplementalFailures,expectedEpisodeCount:evaluationCorpus.length,expectedTurnCount:evaluationCorpus.reduce((sum,e)=>sum+e.turns.length,0),
           complete:episodes.length===evaluationCorpus.length&&episodes.every((e,i)=>e.turns.length===evaluationCorpus[i].turns.length),humanReview:'pending'},null,2));
       }

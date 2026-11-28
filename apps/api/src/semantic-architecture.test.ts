@@ -65,28 +65,31 @@ test('semantic turn canonicalizes redundant routing and drops untrusted optional
   observations:[{kind:'fact',quote:'A IA confirmou o resultado.',result:null},{kind:'test',quote:'Acho que a tela mudou.',result:'funcionou'}]}),input);
  assert.deepEqual(result,semantic({equipment:null,observations:[]}));
 });
-test('semantic turn honors an explicit named resume over the currently active subject',()=>{
+test('semantic interpreter repairs a conflicting named resume instead of the backend substituting a subject',async()=>{
  const ris=randomUUID(),erp=randomUUID();
  const resumeInput:SemanticTurnInput={message:'Voltando ao RIS de laboratório',activeId:erp,history:[],subjects:[
   {id:ris,topic:'RIS de laboratório'},{id:erp,topic:'ERP de laboratório'}
  ]};
- const result=parseSemanticTurn({...semantic(),investigationId:erp,query:'RIS de laboratório'},resumeInput);
- assert.equal(result?.route,'existing');
- assert.equal(result?.investigationId,ris);
- assert.equal(result?.topic,null);
+ const wrong=semantic({investigationId:erp,query:'RIS de laboratório'}),correct=semantic({investigationId:ris,query:'RIS de laboratório'});
+ assert.equal(parseSemanticTurn(wrong,resumeInput),null);
+ const budget=new AgentBudget();
+ assert.deepEqual(await interpretSemanticTurn(scripted([assistant(JSON.stringify(wrong)),assistant(JSON.stringify(correct))]),resumeInput,budget),{status:'accepted',decision:correct});
+ assert.equal(budget.steps,2);
 });
 test('semantic turn isolates an explicit additional incident and resumes a uniquely named subject',()=>{
  const badge=randomUUID(),printer=randomUUID();
  const subjects=[{id:badge,topic:'Crachá temporário no laboratório Nimbo'},{id:printer,topic:'Impressão em branco no laboratório Nimbo'}];
  const additional:SemanticTurnInput={message:'A impressão aqui no Nimbo também saiu toda em branco, me ajuda?',activeId:badge,history:[],subjects};
- const created=parseSemanticTurn({...semantic(),investigationId:badge,query:'impressão em branco laboratório Nimbo',observations:[{kind:'fact',quote:'A impressão aqui no Nimbo também saiu toda em branco',result:null}]},additional);
+ const created=parseSemanticTurn({...semantic(),route:'new',investigationId:null,topic:'Impressão em branco no laboratório Nimbo',query:'impressão em branco laboratório Nimbo',observations:[{kind:'fact',quote:'A impressão aqui no Nimbo também saiu toda em branco',result:null}]},additional);
  assert.equal(created?.route,'new');
  assert.equal(created?.investigationId,null);
  assert.match(created?.topic??'',/impressão/i);
  const resume:SemanticTurnInput={message:'Quero terminar aquele negócio do crachá',activeId:printer,history:[],subjects};
- const resumed=parseSemanticTurn({...semantic(),investigationId:printer,query:'emitir crachá temporário'},resume);
+ const resumed=parseSemanticTurn({...semantic(),investigationId:badge,query:'emitir crachá temporário'},resume);
  assert.equal(resumed?.route,'existing');
  assert.equal(resumed?.investigationId,badge);
+ const followUp={...resume,message:'O mesmo crachá também não apareceu na tela, pode verificar?',activeId:badge};
+ assert.equal(parseSemanticTurn(semantic({investigationId:badge}),followUp)?.investigationId,badge);
 });
 test('semantic interpreter uses strict structured outputs and charges the shared budget',async()=>{
  const calls:any[]=[];
@@ -272,7 +275,8 @@ test('explicit resume resolves a shorter system name inside a descriptive author
  const input:SemanticTurnInput={message:'Voltando ao RIS de laboratório',activeId:erp,history:[],subjects:[
   {id:ris,topic:'Configurar RIS de laboratório'},{id:erp,topic:'Consultar inventário no ERP de laboratório'}
  ]};
- const result=parseSemanticTurn(semantic({investigationId:erp,query:'RIS de laboratório'}),input);
+ assert.equal(parseSemanticTurn(semantic({investigationId:erp,query:'RIS de laboratório'}),input),null);
+ const result=parseSemanticTurn(semantic({investigationId:ris,query:'RIS de laboratório'}),input);
  assert.equal(result?.investigationId,ris);
 });
 test('semantic clarification cannot skip a useful authorized lookup',async()=>{
@@ -432,16 +436,17 @@ test('exact-source review separately rejects scope, safety and an actual documen
  assert.equal(parseSourceAlignedReview({...valid,extra:true}),null);
 });
 test('semantic preference and persisted state agree for initial guided setup and explicit complete follow-up',()=>{
- const start=semantic({route:'new',investigationId:null,topic:'Relatório de inspeção',mode:'adaptive'});
+ const start=semantic({route:'new',investigationId:null,topic:'Relatório de inspeção',mode:'guided'});
  const message='Preciso preparar um relatório de inspeção';
  assert.equal(semanticPreference(start,undefined,message),'guided');
  const draft=applySemanticMemory(start.topic!,start,undefined,message);
  assert.equal(draft.supportPreference,'guided');
- assert.equal(semanticPreference(semantic({mode:'adaptive'}),draft,'consegui'),'guided');
- const complete=applySemanticMemory(draft.topic,semantic({mode:'adaptive'}),draft,'Me passe tudo');
+ assert.equal(semanticPreference(semantic({mode:'inherit'}),draft,'consegui'),'guided');
+ const complete=applySemanticMemory(draft.topic,semantic({mode:'complete'}),draft,'Me passe tudo');
  assert.equal(complete.supportPreference,'complete');
- assert.equal(semanticPreference(semantic({mode:'adaptive'}),complete,'e depois?'),'complete');
+ assert.equal(semanticPreference(semantic({mode:'inherit'}),complete,'e depois?'),'complete');
  assert.equal(semanticPreference(semantic({route:'new',mode:'adaptive'}),undefined,'Qual é o estado do pedido?'),'adaptive');
+ assert.equal(semanticPreference(semantic({mode:'adaptive'}),complete,'Não quero o procedimento completo'),'adaptive');
 });
 test('last available verification call uses exact-document review, not an unauditable paraphrase',async()=>{
  const doc={...green,ordinal:-1,completeDocument:true,content:'Abra o painel.\nConfirme a emissão.'};

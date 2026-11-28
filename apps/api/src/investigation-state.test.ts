@@ -98,7 +98,7 @@ if(!process.env.TEST_DATABASE_URL){
       await query('UPDATE users SET auth_revision=1 WHERE id=$1',[actor.id]);
       assert.equal(await readInvestigationState(actor,conversation,noSource.state.id),null);
       assert.equal(await readInvestigationState({...actor,auth_revision:1},conversation,noSource.state.id),null);
-      await assert.rejects(saveInvestigationState(actor,conversation,{...draft,sourceVersionIds:[]}),{statusCode:403});
+      await assert.rejects(saveInvestigationState(actor,conversation,{...draft,sourceVersionIds:[],progress:undefined}),{statusCode:403});
     }finally{
       await query('DELETE FROM documents WHERE id=$1',[document]);
       await fixture.cleanup();

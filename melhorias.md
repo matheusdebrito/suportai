@@ -420,3 +420,8 @@ O LLM é responsável pela interpretação, escolha e raciocínio; o backend man
 8. **Harness:** executar regressões de contrato e HTTP, preservando corpus histórico. Avaliação real ampliada: dez episódios, 31 turnos, com interpretação semântica ativa e registro das decisões. Validar continuidade, escolha, conflitos, suficiência, segurança, latência e tokens. Não declarar qualidade sem as avaliações reais e revisão humana.
 
 Essas decisões reutilizam o orçamento existente, o provedor autorizado e os limites de recuperação. Não afrouxar controles para melhorar números. O checklist em `implementation-progress.md` distingue código implementado, CI, avaliação real e homologação.
+
+
+### Resposta planejada e progresso fundamentado — PR #84
+
+O caminho HTTP semântico usa a consulta interpretada, catálogo de evidências autorizadas e proposta `compose_grounded_answer`; revisão independente, auditoria de paráfrases e limites permanecem obrigatórios. Roteamento e modo não são reescritos por sobreposição lexical; uma retomada explícita contraditória pode rejeitar o ID proposto para reparo semântico. Fichas de acesso não expõem credenciais no catálogo. O progresso distingue recomendação pendente de resultado relatado, persiste somente estado aprovado com dependências e passa pela revogação de acesso. A migração 011 é aditiva. Capturas de avaliação registram separadamente seleção proposta/final, passos e progresso, sem transformar ausência de dados históricos em zero. Fixtures históricas, parâmetros RAG, modelo e gates foram preservados. A homologação com LLM real permanece pendente; testes simulados não comprovam melhoria de qualidade, custo ou latência.
