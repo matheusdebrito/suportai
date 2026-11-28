@@ -297,6 +297,13 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    catch{messages.push({role:'user',content:JSON.stringify({kind:'initial_authorized_search_result',error:'Consulta inicial indisponível; use alternativa autorizada se houver.'})});}
  }
  for(let turn=0;turn<budget.limits.maxSteps;turn++){
+   // Deterministic access-note handling: when every retrieved source is an
+   // access-only record, never let the model fabricate a procedure or omit the
+   // address. Return the conservative access-note answer directly.
+   if(sources.length>0&&sources.every(s=>parseAccessNote(s.content))&&!pendingActions.length){
+     const accessOnly=accessNoteGroundingFallback(contextualQuery,sources,preference==='complete');
+     if(accessOnly){literalFallbacks++;fallbackReason='model_rejected';return done({...accessOnly,pendingActions},'answered');}
+   }
    const planningAvailable=Boolean(semantic&&shouldVerify&&['knowledge','clarify'].includes(semantic.intent)&&sources.some(s=>!s.historical)&&!pendingActions.length);
    const closing=planningAvailable&&(finalAnswerNext||budget.steps>=budget.limits.maxSteps-3);
    if(requirePlannedReply&&planningAvailable&&budget.steps+2>budget.limits.maxSteps)return budgetReply('step_budget');
