@@ -51,7 +51,7 @@ Resultado final: código compila e testes focados passam; nenhuma regressão cr�
 
 ## Pendências e limitações
 
-- Avaliação real com modelo não executada (sem chamadas pagas nesta rodada).
+- Avaliação real com modelo executada em 28/11/2026 (autorizada, com custos). Resultado: a suíte `investigation-chat.test.ts` falhou com 22 verificações complementares ausentes em 4 episódios (ris-erp-switch-resume, semantic-controller-disambiguation, access-note-incomplete, informal-intent-and-context-switch). Causas observadas: cobertura completa não verificada, fonte esperada ausente, investigação não trocada/retomada, valor obrigatório ausente, clarificação segura ausente, conteúdo proibido. A homologação permanece pendente.
 - Revisão humana das respostas conversacionais pendente.
 - Homologação BRA-01/BRA-02/BRA-03 pendente de evidência real.
 - Validação completa da suíte (`npm test`) em execução; falhas de plataforma (Bash/Unix socket) esperadas no Windows.
