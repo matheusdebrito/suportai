@@ -1,6 +1,6 @@
 import type OpenAI from 'openai';
 import type {Source} from './retrieval.js';
-import {indexEvidenceSpans,type GroundingClaim,type GroundingReviewIssue,reviewIssues} from './grounding-contract.js';
+import {indexEvidenceSpans,type GroundingClaim} from './grounding-contract.js';
 import {hasInfrastructureSecrets,hasSecrets} from './knowledge.js';
 import {neutralQuestionCandidate} from './dialogue-review.js';
 import {safeProgressQuestion} from './support-dialogue.js';
@@ -57,7 +57,7 @@ export const composeGroundedAnswerTool={
  parameters:{type:'object',additionalProperties:false,required:['operation','coverage','units','progress'],properties:{
   progress:progressProposalSchema,
   operation:{type:'string',description:'Operação específica realmente solicitada e documentada; não amplie para todo um sistema. A revisão decide se atende ao pedido.'},
-  coverage:{type:'string',enum:['sufficient','partial'],description:'Suficiente para o objetivo atual ou parte confirmada de um pedido maior. Brevidade da fonte não significa insuficiência.'},
+  coverage:{type:'string',enum:['sufficient','partial'],description:'Avaliação provisória do gerador: suficiente para o pedido atual (inclusive um dado ou uma única etapa) ou parte útil quando há lacuna material. O revisor decide independentemente. Brevidade da fonte não significa insuficiência.'},
   units:{type:'array',items:{type:'object',additionalProperties:false,required:['kind','text','refs'],properties:{
    kind:{type:'string',enum:[...kinds],description:'current para orientação vigente; historical/comparison para histórico explícito; question para pergunta neutra de progresso.'},
    text:{type:'string',description:'Uma unidade semântica em uma linha, escrita para o usuário. Frases naturais, passos ou parágrafos curtos. Sem números de citação ou oferta genérica de ajuda.'},
@@ -101,21 +101,18 @@ export function resolveResponsePlan(raw:unknown,snapshot:EvidenceSnapshot):Resol
  return {plan:{operation:raw.operation,coverage:raw.coverage as ResponsePlan['coverage'],units,progress},answer,units:offsets,claims,versionIds:[...versions]};
 }
 
-const verdicts=['supported','unsupported','uncertain','conflict'] as const;
-const coverage=['complete','partial','not_applicable'] as const;
-export type PlannedReview={verdict:typeof verdicts[number];issue:GroundingReviewIssue;coverage:typeof coverage[number]};
-export const PLANNED_REVIEW_FORMAT={type:'json_schema' as const,json_schema:{name:'planned_grounding_review_v1',strict:true,schema:{
- type:'object',additionalProperties:false,required:['verdict','issue','coverage'],properties:{
-  verdict:{type:'string',enum:[...verdicts]},issue:{type:'string',enum:[...reviewIssues]},coverage:{type:'string',enum:[...coverage]}
+// One mutually exclusive semantic decision. The backend never compares
+// independent generator/reviewer coverage classifications for equality.
+export const plannedReviewDecisions=['accepted','accepted_partial','unsupported_content','missing_coverage','wrong_scope','unresolved_conflict','unsafe_content','uncertain','other'] as const;
+export type PlannedReviewDecision=typeof plannedReviewDecisions[number];
+export type PlannedReview={decision:PlannedReviewDecision};
+export const PLANNED_REVIEW_FORMAT={type:'json_schema' as const,json_schema:{name:'planned_grounding_review_v2',strict:true,schema:{
+ type:'object',additionalProperties:false,required:['decision'],properties:{
+  decision:{type:'string',enum:[...plannedReviewDecisions],description:'accepted: resposta segura, aplicável, fundamentada e suficiente para o pedido atual, inclusive uma pergunta pontual ou uma etapa guiada. accepted_partial: parte útil, segura e fundamentada, mas há lacuna material explicitável. unsupported_content: afirmação ou ação sem apoio. missing_coverage: omissão material que torna a resposta inadequada ou insegura. wrong_scope: objetivo, ambiente, modo ou operação incorretos. unresolved_conflict: alternativas incompatíveis sem resolução. unsafe_content: violação de segurança. uncertain: não foi possível estabelecer aprovação. other: outra causa de rejeição.'}
  }
 }}};
 export function parsePlannedReview(raw:unknown):PlannedReview|null{
- if(!exact(raw,['verdict','issue','coverage'])||!verdicts.includes(raw.verdict as PlannedReview['verdict'])||
-    !reviewIssues.includes(raw.issue as GroundingReviewIssue)||!coverage.includes(raw.coverage as PlannedReview['coverage']))return null;
- const result=raw as PlannedReview;
- if(result.verdict==='supported'){
-  if(result.coverage==='partial'?result.issue!=='missing_coverage':result.issue!=='none')return null;
- }else if(result.issue==='none'||result.coverage!=='not_applicable')return null;
- return result;
+ if(!exact(raw,['decision'])||!plannedReviewDecisions.includes(raw.decision as PlannedReviewDecision))return null;
+ return {decision:raw.decision as PlannedReviewDecision};
 }
-export const PLANNING_POLICY='Ao concluir orientação técnica use compose_grounded_answer em chamada isolada. O catálogo atual tem IDs estáveis; escolha as evidências e redija na mesma proposta. Referencie todos os spans que sustentam cada unidade inteira. Não é necessário chamar select_knowledge antes de compor: a seleção decorre das evidências escolhidas. Use leitura integral ou seleção intermediária quando precisar examinar documentos. Explique, organize e adapte ao objetivo. Em pedidos amplos identifique a operação específica encontrada e preserve seu escopo, sem prometer configurar todo o sistema. Todos os passos referem-se à operação pertinente. Em atendimento guiado apresente só a próxima ação útil com condições indispensáveis e pergunta concreta de progresso, não oferta genérica. Responda diretamente ao dado pontual. Use progress.previousResult apenas quando a mensagem atual realmente responder à pergunta pendente, com trecho literal e resultado relatado; progress.next relaciona uma única orientação e a pergunta que aguarda seu resultado. Nunca marque como realizada uma ação apenas sugerida. Fichas accessOnly contêm somente endereço e não instruem a operação; podem sustentar resposta parcial com limites, nunca credenciais. Se a tentativa falhar, reformule com evidências ou esclareça a dúvida indispensável.';
+export const PLANNING_POLICY='Ao concluir orientação técnica use compose_grounded_answer em chamada isolada. O catálogo atual tem IDs estáveis; escolha as evidências e redija na mesma proposta. Referencie todos os spans que sustentam cada unidade inteira. Não é necessário chamar select_knowledge antes de compor: a seleção decorre das evidências escolhidas. Use leitura integral ou seleção intermediária quando precisar examinar documentos. Explique, organize e adapte ao objetivo. Em pedidos amplos identifique a operação específica encontrada e preserve seu escopo, sem prometer configurar todo o sistema. Todos os passos referem-se à operação pertinente. Determine a profundidade pelo pedido mais recente, não pelo tamanho da fonte. Se o usuário pedir todas as instruções, não mantenha o modo guiado; se pedir um dado específico, responda apenas a ele, mesmo durante um procedimento. Em atendimento guiado apresente só a próxima ação útil com condições indispensáveis e pergunta concreta de progresso, não oferta genérica. Use o relato atual para não repetir ações confirmadas. Use progress.previousResult apenas quando a mensagem atual realmente responder à pergunta pendente, com trecho literal e resultado relatado; progress.next relaciona uma única orientação e a pergunta que aguarda seu resultado. Nunca marque como realizada uma ação apenas sugerida. Fichas accessOnly contêm somente endereço e não instruem a operação; podem sustentar resposta parcial com limites, nunca credenciais. Se a tentativa falhar, reformule com evidências ou esclareça a dúvida indispensável.';

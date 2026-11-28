@@ -12,7 +12,7 @@ const decision=(changes:Partial<SemanticTurn>={}):SemanticTurn=>({route:'standal
 const source=(title:string,content:string,completeDocument=false):Source=>({documentId:randomUUID(),versionId:randomUUID(),versionNumber:1,ordinal:completeDocument?-1:0,title,content,score:1,completeDocument});
 const tool=(name:string,args:unknown)=>({role:'assistant',content:null,tool_calls:[{id:'proposal',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
 const assistant=(data:unknown)=>({role:'assistant',content:JSON.stringify(data)});
-const review=(verdict='supported',issue='none',coverage='not_applicable')=>assistant({verdict,issue,coverage});
+const review=(decision='accepted')=>assistant({decision});
 const plan=(text:string,refs:string[],coverage='sufficient')=>tool('compose_grounded_answer',{operation:'Inspeção da bancada',coverage,units:[{kind:'current',text,refs}],progress:null});
 function scripted(queue:((request:any)=>unknown|Promise<unknown>)[],requests:any[]=[]):OpenAI{
  return {chat:{completions:{create:async(request:any)=>{
@@ -29,7 +29,7 @@ test('interpreted lookup and composed response combine selection with natural sy
   assert.equal(req.tool_choice,'auto');assert.ok(req.tools.some((t:any)=>t.function.name==='compose_grounded_answer'));
   return plan('Verifique a luz indicadora.',[catalog(req)[1].spans[0].id]);
  },req=>{
-  assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v1');
+  assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v2');
   assert.equal(JSON.parse(req.messages[1].content).evidence.length,2);return review();
  },req=>{assert.equal(req.response_format.json_schema.name,'grounding_entailment_v1');return assistant({u1:'entailed'});}],calls);
  const output=await respond(actor,randomUUID(),'Como inspeciono a bancada Jade?',[],model,async(_a,q)=>{queries.push(q);return [a,b];},
@@ -42,7 +42,7 @@ test('interpreted lookup and composed response combine selection with natural sy
 test('a wrong-scope plan is rejected and a new proposal can select another authorized source',async()=>{
  const a=source('Bancada Coral','Abra o painel Coral.'),b=source('Bancada Jade','Abra o painel Jade.');
  const calls:any[]=[];
- const model=scripted([req=>plan(a.content,[catalog(req)[0].spans[0].id]),()=>review('unsupported','wrong_scope'),
+ const model=scripted([req=>plan(a.content,[catalog(req)[0].spans[0].id]),()=>review('wrong_scope'),
   req=>plan(b.content,[catalog(req)[1].spans[0].id]),()=>review()],calls);
  const out=await respond(actor,randomUUID(),'Bancada Jade',[],model,async()=>[a,b],
  {semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
@@ -70,7 +70,7 @@ test('complete response is synthesized and verified against the full source',asy
  const model=scripted([req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',progress:null,units:[
   {kind:'current',text:'1. Verifique a luz indicadora.',refs:[catalog(req)[0].spans[0].id]},
   {kind:'current',text:'2. Abra o painel.',refs:[catalog(req)[0].spans[1].id]}]}),
-  ()=>review('supported','none','complete'),()=>assistant({u1:'entailed'})]);
+  ()=>review(),()=>assistant({u1:'entailed'})]);
  const out=await respond(actor,randomUUID(),'Me passe tudo',[],model,async()=>[doc],
  {semantic:decision({mode:'complete'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(out.metrics?.completeProcedureVerified,true);assert.equal(out.metrics?.sourceAlignedReviews,0);assert.equal(out.metrics?.literalFallbacks,0);
@@ -106,7 +106,7 @@ test('complementary sources can be selected in a single proposal without guessin
 test('a contradictory plan cannot become a literal fallback at the end of the budget',async()=>{
  const a=source('Jade','Abra o painel.'),b=source('Jade','Mantenha o painel fechado.');
  const out=await respond(actor,randomUUID(),'Abro o painel?',[],scripted([
-  req=>plan(a.content,[catalog(req)[0].spans[0].id]),()=>review('conflict','unresolved_conflict')
+  req=>plan(a.content,[catalog(req)[0].spans[0].id]),()=>review('unresolved_conflict')
  ]),async()=>[a,b],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(3),verifyEvidence:true});
  assert.equal(out.metrics?.stopReason,'source_conflict');assert.deepEqual(out.sources,[]);assert.equal(out.metrics?.literalFallbacks,0);
 });
@@ -116,8 +116,27 @@ test('access-only catalog and reviewed partial reply never reveal the private va
  const out=await respond(actor,randomUUID(),'Qual o procedimento?',[],scripted([
   req=>{assert.doesNotMatch(JSON.stringify(req.messages),/valor-privado|operador/);
    return plan('IP: 192.0.2.53',[catalog(req)[0].spans[0].id],'partial');},
-  req=>{assert.doesNotMatch(JSON.stringify(req.messages),/valor-privado|operador/);return review('supported','missing_coverage','partial');}
+  req=>{assert.doesNotMatch(JSON.stringify(req.messages),/valor-privado|operador/);return review('accepted_partial');}
  ],calls),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.match(out.answer,/192\.0\.2\.53/);assert.match(out.answer,/parte documentada/);assert.doesNotMatch(out.answer,/valor-privado|operador/);
  assert.equal(out.metrics?.plannedResponseAccepted,1);
+});
+
+test('point response with sufficient evidence is not rejected as an incomplete procedure',async()=>{
+ const doc=source('Configuração de rede','DNS de teste: 192.0.2.53');
+ const out=await respond(actor,randomUUID(),'Qual é o endereço desse campo?',[],scripted([
+  req=>plan('DNS de teste: 192.0.2.53',[catalog(req)[0].spans[0].id]),
+  ()=>review()
+ ]),async()=>[doc],{semantic:decision({mode:'guided',focused:true}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');assert.match(out.answer,/192\.0\.2\.53/);
+ assert.equal(out.metrics?.completeProcedureVerified,false);assert.equal(out.metrics?.knowledgeSufficiency,'sufficient');
+ assert.equal(out.metrics?.plannedResponseAccepted,1);
+});
+test('independent partial verdict overrides generator sufficiency without certifying a procedure',async()=>{
+ const doc=source('Rotina','Abra o painel.');
+ const out=await respond(actor,randomUUID(),'Como faço a inspeção?',[],scripted([
+  req=>plan('Abra o painel.',[catalog(req)[0].spans[0].id]),()=>review('accepted_partial')
+ ]),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.knowledgeSufficiency,'partial');assert.equal(out.metrics?.completeProcedureVerified,false);
+ assert.match(out.answer,/parte documentada/);assert.equal(out.metrics?.plannedResponseAccepted,1);
 });
