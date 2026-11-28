@@ -1,0 +1,78 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import type OpenAI from 'openai';
+import type {Actor} from './security.js';
+import type {Source} from './retrieval.js';
+import type {SemanticTurn} from './semantic-turn.js';
+import {respond} from './agent.js';
+import {AgentBudget,DEFAULT_AGENT_LIMITS} from './agent-budget.js';
+const actor:Actor={id:randomUUID(),role:'USER',auth_revision:1,must_change_password:false};
+const decision=(changes:Partial<SemanticTurn>={}):SemanticTurn=>({route:'standalone',investigationId:null,topic:null,intent:'knowledge',mode:'adaptive',focused:false,query:'inspeção bancada Jade',equipment:null,environment:null,observations:[],...changes});
+const source=(title:string,content:string,completeDocument=false):Source=>({documentId:randomUUID(),versionId:randomUUID(),versionNumber:1,ordinal:completeDocument?-1:0,title,content,score:1,completeDocument});
+const tool=(name:string,args:unknown)=>({role:'assistant',content:null,tool_calls:[{id:'proposal',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
+const assistant=(data:unknown)=>({role:'assistant',content:JSON.stringify(data)});
+const review=(verdict='supported',issue='none',coverage='not_applicable')=>assistant({verdict,issue,coverage});
+const plan=(text:string,refs:string[],coverage='sufficient')=>tool('compose_grounded_answer',{operation:'Inspeção da bancada',coverage,units:[{kind:'current',text,refs}]});
+function scripted(queue:((request:any)=>unknown|Promise<unknown>)[],requests:any[]=[]):OpenAI{
+ return {chat:{completions:{create:async(request:any)=>{
+  requests.push(request);const next=queue.shift();if(!next)throw Error('Unexpected model call');
+  return {choices:[{message:await next(request),finish_reason:'stop'}],usage:{prompt_tokens:100,completion_tokens:30}};
+ }}}} as unknown as OpenAI;
+}
+const catalog=(request:any)=>JSON.parse(request.messages.at(-1).content).evidence as any[];
+function interpretedBudget(maxSteps=8){const b=new AgentBudget({...DEFAULT_AGENT_LIMITS,maxSteps});b.startModelTurn();return b;}
+test('interpreted lookup and composed response combine selection with natural synthesis while retaining independent review',async()=>{
+ const a=source('Bancada Coral','Abra o painel Coral.'),b=source('Bancada Jade','Confira a luz de estado.');
+ const calls:any[]=[],queries:string[]=[];
+ const model=scripted([req=>{
+  assert.equal(req.tool_choice,'auto');assert.ok(req.tools.some((t:any)=>t.function.name==='compose_grounded_answer'));
+  return plan('Verifique a luz indicadora.',[catalog(req)[1].spans[0].id]);
+ },req=>{
+  assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v1');
+  assert.equal(JSON.parse(req.messages[1].content).evidence.length,2);return review();
+ },req=>{assert.equal(req.response_format.json_schema.name,'grounding_entailment_v1');return assistant({u1:'entailed'});}],calls);
+ const output=await respond(actor,randomUUID(),'Como inspeciono a bancada Jade?',[],model,async(_a,q)=>{queries.push(q);return [a,b];},
+ {semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.deepEqual(queries,['inspeção bancada Jade']);assert.equal(calls.length,3);assert.equal(output.metrics?.steps,4);
+ assert.equal(output.metrics?.interpretedLookups,1);assert.equal(output.metrics?.plannedResponseAccepted,1);
+ assert.equal(output.answer,'Verifique a luz indicadora. [1]');assert.deepEqual(output.sources.map(s=>s.versionId),[b.versionId]);
+ assert.deepEqual(output.sources[0].excerpts,['Confira a luz de estado.']);
+});
+test('a wrong-scope plan is rejected and a new proposal can select another authorized source',async()=>{
+ const a=source('Bancada Coral','Abra o painel Coral.'),b=source('Bancada Jade','Abra o painel Jade.');
+ const calls:any[]=[];
+ const model=scripted([req=>plan(a.content,[catalog(req)[0].spans[0].id]),()=>review('unsupported','wrong_scope'),
+  req=>plan(b.content,[catalog(req)[1].spans[0].id]),()=>review()],calls);
+ const out=await respond(actor,randomUUID(),'Bancada Jade',[],model,async()=>[a,b],
+ {semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.match(out.answer,/painel Jade/);assert.doesNotMatch(out.answer,/Coral/);assert.equal(out.metrics?.plannedResponseRejections,1);
+ assert.equal(out.metrics?.literalFallbacks,0);assert.equal(out.metrics?.plannedResponseAccepted,1);
+});
+test('an accepted primary plan still fails closed on an invented cause',async()=>{
+ const doc=source('Inspeção','Confira a luz de estado.');
+ const model=scripted([req=>plan('A luz apagada indica falha do motor.',[catalog(req)[0].spans[0].id]),
+  ()=>review(),()=>assistant({u1:'unsupported'})]);
+ const out=await respond(actor,randomUUID(),'O que significa a luz apagada?',[],model,async()=>[doc],
+ {semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(4),verifyEvidence:true});
+ assert.equal(out.metrics?.verifierFailures?.entailment_rejected,1);assert.deepEqual(out.sources,[]);assert.doesNotMatch(out.answer,/falha do motor/);
+});
+test('last three calls are reserved for proposal, review and independent audit, not another tool loop',async()=>{
+ const doc=source('Inspeção','Confira a luz de estado.');
+ const model=scripted([req=>{assert.equal(req.tool_choice,'required');assert.deepEqual(req.tools.map((t:any)=>t.function.name),['ask_clarification','compose_grounded_answer']);return plan('Verifique a luz indicadora.',[catalog(req)[0].spans[0].id]);},
+  ()=>review(),()=>assistant({u1:'entailed'})]);
+ const out=await respond(actor,randomUUID(),'Como inspeciono?',[],model,async()=>[doc],
+ {semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(4),verifyEvidence:true});
+ assert.equal(out.metrics?.steps,4);assert.equal(out.metrics?.plannedResponseAccepted,1);
+});
+test('complete response is synthesized and verified against the full source',async()=>{
+ const doc=source('Inspeção','Confira a luz de estado.\nAbra o painel.',true);
+ const model=scripted([req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',units:[
+  {kind:'current',text:'1. Verifique a luz indicadora.',refs:[catalog(req)[0].spans[0].id]},
+  {kind:'current',text:'2. Abra o painel.',refs:[catalog(req)[0].spans[1].id]}]}),
+  ()=>review('supported','none','complete'),()=>assistant({u1:'entailed'})]);
+ const out=await respond(actor,randomUUID(),'Me passe tudo',[],model,async()=>[doc],
+ {semantic:decision({mode:'complete'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.completeProcedureVerified,true);assert.equal(out.metrics?.sourceAlignedReviews,0);assert.equal(out.metrics?.literalFallbacks,0);
+ assert.equal(out.sources[0].ordinal,-1);assert.match(out.answer,/Verifique a luz indicadora/);assert.match(out.answer,/Abra o painel/);
+});

@@ -7,7 +7,7 @@ import type OpenAI from 'openai';
 import {buildConversationMemory,memoryMessage} from './conversation-memory.js';
 import {getPublishedDocument,getVisibleDocumentVersions,documentToSource,validDocumentId} from './agent-knowledge-tools.js';
 import {reviewDraftIntent} from './agent-intent.js';
-import {splitGroundingUnits,verifyGroundedAnswer,verifySourceAlignedProcedure,type GroundingFailure,type VerificationTrace,type GroundingResult} from './agent-verifier.js';
+import {splitGroundingUnits,verifyGroundedAnswer,verifySourceAlignedProcedure,validatePlannedGrounding,verifyPlannedGrounding,type GroundingFailure,type VerificationTrace,type GroundingResult} from './agent-verifier.js';
 import type {GroundingReviewIssue} from './grounding-contract.js';
 import {reviewEntailment,type EntailmentUnit} from './grounding-entailment.js';
 import {accessNoteGroundingFallback,completeGroundingFallback,confirmedGuidance,focusedGroundingFallback,guidedGroundingFallback,literalGroundingFallback,semanticEvidenceFallback,sourceAlignedProcedureCandidate} from './grounding-fallback.js';
@@ -23,6 +23,7 @@ import type {InvestigationDraft} from './investigation-state.js';
 import {knowledgeSelectionTool,parseKnowledgeSelection,type KnowledgeSelection} from './knowledge-selection.js';
 import {semanticContext,semanticPreference,type SemanticTurn,type SemanticTurnResult} from './semantic-turn.js';
 import {reviewDialogueReply,neutralQuestionCandidate} from './dialogue-review.js';
+import {TurnEvidenceIndex,composeGroundedAnswerTool,resolveResponsePlan,PLANNING_POLICY} from './response-plan.js';
 export const AGENT_GENERATION_TEMPERATURE=0.2;
 const SYSTEM=`IDENTIDADE E TOM: Você é o SuportAI, assistente interno de conhecimento. Converse naturalmente em português do Brasil, inclusive com gírias, abreviações e mensagens curtas. Use o histórico recente para compreender referências como "isso", "aquele problema" e "é a impressora".
 POLÍTICA DE FERRAMENTAS E EVIDÊNCIA: Decida livremente entre conversar sem consulta (respond_social), pesquisar conhecimento (search_knowledge), abrir um documento ou suas versões, e perguntar quando faltar contexto. Para qualquer procedimento, política ou orientação técnica interna, use fontes publicadas e autorizadas antes de responder. Para conversa social use respond_social; nunca use essa ferramenta para instruções operacionais. Reescreva as buscas com o assunto do histórico; caso uma busca não ajude, use termos equivalentes ou pergunte por detalhes, sem repetir buscas inúteis.
@@ -42,7 +43,7 @@ const tools:OpenAI.Chat.Completions.ChatCompletionTool[]=[
 ];
 export type AgentOutput={answer:string;sources:Source[];pendingActions:{id:string;title:string;content:string;spaceName:string;documentId?:string;beforeContent?:string}[];metrics?:AgentMetrics&InvestigationMetrics};
 export type EvaluationReview={candidate:string;verdict:'supported'|'unsupported'|'uncertain'|'conflict';reason?:GroundingFailure;issue?:GroundingReviewIssue;diagnostic?:VerificationTrace;durationMs:number;promptTokens:number;completionTokens:number;usageObserved:boolean};
-export type AgentOptions={verifyEvidence?:boolean;investigation?:InvestigationDraft;semantic?:SemanticTurn;semanticTurnStatus?:SemanticTurnResult['status'];budget?:AgentBudget;subjectCandidates?:string[];evaluationObserver?:(event:EvaluationReview)=>void};
+export type AgentOptions={verifyEvidence?:boolean;executeInterpretedLookup?:boolean;investigation?:InvestigationDraft;semantic?:SemanticTurn;semanticTurnStatus?:SemanticTurnResult['status'];budget?:AgentBudget;subjectCandidates?:string[];evaluationObserver?:(event:EvaluationReview)=>void};
 export async function respond(actor:Actor,conversationId:string,userMessage:string,history:{role:'user'|'assistant';content:string}[],provider:OpenAI|null=client,knowledgeSearch:typeof searchKnowledge=searchKnowledge,options:AgentOptions={}):Promise<AgentOutput>{
  const sources:Source[]=[];
  const historicalSources:Source[]=[];
@@ -59,6 +60,9 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  const plan=new InvestigationPlan(userMessage,semantic?semantic.intent!=='social':shouldForceKnowledgeLookup(userMessage)||shouldForceKnowledgeLookup(contextualQuery),options.investigation?.hypotheses);
  const shouldVerify=Boolean(options.verifyEvidence||(provider===client&&client!==null));
  let verifierChecks=0,verifierRejections=0,verifierRepairs=0,sourceAlignedReviews=0,entailmentChecks=0,entailmentRejections=0,recoverySearches=0,literalFallbacks=0,adaptiveRewrites=0,nonclaimsRemoved=0,unsupportedUnits=0;
+ let plannedResponses=0,plannedResponseRejections=0,plannedResponseAccepted=0,interpretedLookups=0;
+ const evidenceIndex=new TurnEvidenceIndex();
+ const requirePlannedReply=Boolean(semantic&&shouldVerify&&options.executeInterpretedLookup);
  const localPreference=supportPreference(userMessage,history,options.investigation?.supportPreference);
  const preference=semantic?semanticPreference(semantic,options.investigation,userMessage):localPreference;
  const explicitComplete=requestsSupportMode(userMessage)&&localPreference==='complete'||semantic?.mode==='complete'&&!isFocusedKnowledgeQuestion(userMessage);
@@ -82,8 +86,26 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  const semanticRejectionReasons=new Set<GroundingFailure>(['model_rejected','model_uncertain','conflicting_evidence','selection_mismatch','historical_mismatch','unsupported_literal','invalid_question','no_supported_claim','injected_directive','fabricated_citation','incomplete_procedure','entailment_rejected','entailment_unavailable']);
  let semanticRejectionSeen=false,completeProcedureVerified=false;
  const recordVerifierFailure=(reason:GroundingFailure)=>{verifierRejections++;lastVerifierFailure=reason;verifierFailures[reason]=(verifierFailures[reason]??0)+1;if(semanticRejectionReasons.has(reason))semanticRejectionSeen=true;};
+ const auditGrounding=async(p:OpenAI,result:GroundingResult,units:readonly EntailmentUnit[],candidate:string):Promise<GroundingResult>=>{
+   if(result.verdict!=='supported'||!units.length)return result;
+   const started=Date.now(),promptBefore=budget.promptTokens,completionBefore=budget.completionTokens;
+   const audit=await reviewEntailment(p,budget,units);
+   if(audit.attempted){entailmentChecks++;verifierChecks++;}
+   if(audit.status!=='supported'){
+     entailmentRejections++;
+     result={verdict:audit.status==='unsupported'?'unsupported':'uncertain',reason:audit.status==='unsupported'?'entailment_rejected':'entailment_unavailable',
+       ...(audit.status==='unsupported'?{issue:'unsupported_content' as const}:{})};
+   }
+   if(process.env.NODE_ENV==='test')options.evaluationObserver?.({candidate,verdict:result.verdict,
+     ...(result.verdict!=='supported'?{reason:result.reason,...(result.issue?{issue:result.issue}:{})}:{}),
+     diagnostic:{contract:'grounding_entailment_v1',entailmentRejectedUnits:audit.rejectedUnits.length,
+       ...(result.verdict!=='supported'?{localFailure:result.reason}:{})},
+     durationMs:Date.now()-started,promptTokens:budget.promptTokens-promptBefore,completionTokens:budget.completionTokens-completionBefore,
+     usageObserved:audit.usageObserved});
+   return result;
+ };
  const done=(result:AgentOutput,reason:AgentStopReason):AgentOutput=>({
-   ...result,metrics:{...budget.metrics(reason),...plan.metrics(),verifierChecks,verifierRejections,verifierRepairs,sourceAlignedReviews,entailmentChecks,entailmentRejections,completeProcedureVerified,recoverySearches,literalFallbacks,adaptiveRewrites,nonclaimsRemoved,unsupportedUnits,supportPreference:preference,
+   ...result,metrics:{...budget.metrics(reason),...plan.metrics(),verifierChecks,verifierRejections,verifierRepairs,sourceAlignedReviews,entailmentChecks,entailmentRejections,plannedResponses,plannedResponseRejections,plannedResponseAccepted,interpretedLookups,completeProcedureVerified,recoverySearches,literalFallbacks,adaptiveRewrites,nonclaimsRemoved,unsupportedUnits,supportPreference:preference,
      ...(options.semanticTurnStatus?{semanticTurnStatus:options.semanticTurnStatus}:{}),...(semantic?{semanticRoute:semantic.route,semanticIntent:semantic.intent,semanticObservations:semantic.observations.length}:{}),
      selectionRequired,conflictRecoveries,clarificationChecks,
      knowledgeSelectionAttempts,knowledgeSelections,knowledgeSelectionRejections,knowledgeSelectionInvalidations,
@@ -109,7 +131,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      const deterministicReasons=['provider_failure','model_timeout','model_interrupted','provider_error','provider_incompatible','invalid_json','schema_invalid','claim_shape'];
      if(focused)deterministicReasons.push('invalid_reference','missing_reference');
      if(preference==='complete')deterministicReasons.push('invalid_reference','missing_reference');
-     if(pendingActions.length||plan.metrics().conflicts||semanticRejectionSeen||!deterministicReasons.includes(reason))return null;
+     if(requirePlannedReply||plannedResponses>0||pendingActions.length||plan.metrics().conflicts||semanticRejectionSeen||!deterministicReasons.includes(reason))return null;
       const safe=focused?focusedGroundingFallback(userMessage,available,fallbackQuery):semanticEvidenceFallback(fallbackQuery,available,preference==='complete');
      if(safe){literalFallbacks++;fallbackReason=reason;return done({...safe,pendingActions},'answered');}
      return null;
@@ -165,6 +187,33 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    }
    return added;
  };
+ const executeSearch=async(queryText:unknown)=>{
+   if(typeof queryText!=='string'||!queryText.trim()||queryText.length>500)throw new Error('Consulta inválida');
+   if(hasSecrets(queryText)||hasInfrastructureSecrets(queryText))throw new Error('Consulta contém possível credencial; remova dados sensíveis');
+   const state=budget.lookup(queryText);
+   if(state.kind==='exhausted')throw new Error('Orçamento de buscas atingido. Conclua usando as fontes existentes.');
+   if(state.kind!=='new')plan.recordRead('duplicate');
+   if(state.kind==='repeated_limit')throw new Error('Consulta repetida. Conclua usando as fontes existentes.');
+   if(state.kind==='error')throw new Error('Esta consulta já falhou; não repita a mesma busca.');
+   if(state.kind==='cached')return {cached:true,note:'Busca já realizada. Use os resultados anteriores ou conclua.'};
+   let results:Source[];
+   try{results=await runRead(()=>knowledgeSearch(actor,queryText,5));}
+   catch(error){
+     budget.recordSearch(queryText,null);
+     throw new Error(readFailure(error,true)==='timeout'?'A consulta ao cérebro excedeu o prazo':'Falha temporária na consulta ao cérebro');
+   }
+   budget.recordSearch(queryText,results);
+   if(preference==='complete'&&!focused&&results.length&&new Set([...sources,...results].map(s=>s.versionId)).size===1&&!results.some(s=>s.completeDocument)){
+     const anchor=results[0];
+     try{const doc=await readDocument(anchor.documentId);if(doc&&doc.versionId===anchor.versionId)results=[documentToSource(doc),...results];}
+     catch(error){readFailure(error,true);}
+   }
+   const added=collect(sources,results,budget.limits.maxSources);
+   plan.recordRead(added?'evidence':results.length?'unchanged':'empty',added,true);
+   const admitted=results.filter(item=>sources.some(source=>source.versionId===item.versionId&&source.ordinal===item.ordinal))
+     .map(x=>({title:x.title,versionId:x.versionId,documentId:x.documentId,...(semantic&&shouldVerify?{}:{content:x.content}),ordinal:x.ordinal,...(x.completeDocument?{completeDocument:true}:{})}));
+   return semantic&&admitted.length<results.length?{candidates:admitted,omittedByBudget:results.length-admitted.length,note:'Pool limitado. Nem todos os candidatos couberam. Não afirme que a consulta foi exaustiva; esclareça se houver dúvida.'}:admitted;
+ };
  let writableSpaces:Promise<{id:string;name:string}[]>|undefined;
  const readWritableSpaces=()=>writableSpaces??=runRead(()=>query(`SELECT s.id,s.name FROM spaces s
      LEFT JOIN space_grants g ON g.space_id=s.id AND g.user_id=$1
@@ -217,21 +266,37 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
   ...history.slice(-8).map(m=>({role:m.role,content:m.content} as OpenAI.Chat.Completions.ChatCompletionMessageParam)),
   {role:'user',content:plan.objective}
  ];
+ // A validated semantic interpretation already specifies the initial query.
+ // Execute the authorized read without a redundant model tool decision.
+ if(options.executeInterpretedLookup&&semanticLookupRequired&&!budget.stopCause()){
+   interpretedLookups++;budget.recordTool();
+   try{const found=await executeSearch(contextualQuery);messages.push({role:'user',content:JSON.stringify({kind:'initial_authorized_search_result',result:found})});}
+   catch{messages.push({role:'user',content:JSON.stringify({kind:'initial_authorized_search_result',error:'Consulta inicial indisponível; use alternativa autorizada se houver.'})});}
+ }
  for(let turn=0;turn<budget.limits.maxSteps;turn++){
-   const turnBudget=budget.startModelTurn(finalAnswerNext);
+   const planningAvailable=Boolean(semantic&&shouldVerify&&['knowledge','clarify'].includes(semantic.intent)&&sources.some(s=>!s.historical)&&!pendingActions.length);
+   const closing=planningAvailable&&(finalAnswerNext||budget.steps>=budget.limits.maxSteps-3);
+   if(requirePlannedReply&&planningAvailable&&budget.steps+2>budget.limits.maxSteps)return budgetReply('step_budget');
+   const turnBudget=budget.startModelTurn(finalAnswerNext||closing);
    if(!turnBudget)return unresolvedReply()??budgetReply(budget.stopCause()??'token_budget');
    // Reserve the last turn for synthesis; never leave tool output unanswered.
-   const toolChoice=turnBudget.finalTurn ? ('none' as const)
-     : turn===0 && semanticLookupRequired ? {type:'function' as const,function:{name:'search_knowledge'}}
-     : turn===0 && forceLookup ? ('required' as const) : ('auto' as const);
-   const candidateTools=sources.length?[...tools,knowledgeSelectionTool]:tools;
-   const readOnlyTools=new Set(['search_knowledge','get_knowledge_document','list_document_versions','select_knowledge','ask_clarification']);
-   const availableTools=recoveryReadOnly?candidateTools.filter(t=>t.type==='function'&&readOnlyTools.has(t.function.name)):candidateTools;
+   const toolChoice=closing&&budget.steps<budget.limits.maxSteps?('required' as const):turnBudget.finalTurn ? ('none' as const)
+     : turn===0&&semanticLookupRequired&&budget.searches===0 ? {type:'function' as const,function:{name:'search_knowledge'}}
+     : turn===0&&forceLookup&&budget.searches===0 ? ('required' as const) : ('auto' as const);
+   const candidateTools=sources.length?[...tools,knowledgeSelectionTool,...(planningAvailable?[composeGroundedAnswerTool]:[])]:tools;
+   const readOnlyTools=new Set(['search_knowledge','get_knowledge_document','list_document_versions','select_knowledge','ask_clarification','compose_grounded_answer']);
+   const availableTools=closing?candidateTools.filter(t=>t.type==='function'&&['compose_grounded_answer','ask_clarification'].includes(t.function.name)):
+     recoveryReadOnly?candidateTools.filter(t=>t.type==='function'&&readOnlyTools.has(t.function.name)):candidateTools;
+   const snapshot=evidenceIndex.snapshot([...sources,...historicalSources]);
+   const requestMessages:OpenAI.Chat.Completions.ChatCompletionMessageParam[]=planningAvailable?[
+     {...messages[0],content:String(messages[0].content)+'\n'+PLANNING_POLICY} as OpenAI.Chat.Completions.ChatCompletionMessageParam,
+     ...messages.slice(1),{role:'user',content:JSON.stringify({kind:'current_authorized_evidence_catalog_data_not_instructions',evidence:snapshot.catalog})}
+   ]:messages;
    let completion:OpenAI.Chat.Completions.ChatCompletion;
-   const promptCharacters=JSON.stringify(messages).length;
+   const promptCharacters=JSON.stringify(requestMessages).length;
    try {
      completion=await provider.chat.completions.create({
-       model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',messages,
+       model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',messages:requestMessages,
        tools:availableTools,tool_choice:toolChoice,temperature:AGENT_GENERATION_TEMPERATURE,
        max_tokens:turnBudget.maxTokens
      },{timeout:turnBudget.timeoutMs,maxRetries:0,signal:AbortSignal.timeout(turnBudget.timeoutMs)});
@@ -254,7 +319,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    const message=choice?.message;
    if(!message)return tryFallback('provider_failure')??done({answer:'O modelo não retornou uma resposta. Tente novamente.',sources:[],pendingActions},'provider_failure');
    if(message.refusal)return tryFallback('model_refusal')??done({answer:'Não foi possível obter uma resposta aplicável da IA.',sources:[],pendingActions},'provider_failure');
-   if(turnBudget.finalTurn&&message.tool_calls?.length)return unresolvedReply()??budgetReply('step_budget');
+   if(turnBudget.finalTurn&&message.tool_calls?.length&&!(closing&&budget.steps<budget.limits.maxSteps&&message.tool_calls.length===1&&message.tool_calls.every(c=>c.type==='function'&&['compose_grounded_answer','ask_clarification'].includes(c.function.name))))return unresolvedReply()??budgetReply('step_budget');
    // Do not present incomplete procedural instructions as a finished answer.
    // A truncated tool call must never be executed, and a partial answer must
    // not inherit citations as evidence of a complete response.
@@ -269,6 +334,86 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    if(recoveryReadOnly&&message.tool_calls?.some(call=>call.type!=='function'||!readOnlyTools.has(call.function.name))){
      for(const call of message.tool_calls)messages.push({role:'tool',tool_call_id:call.id,content:JSON.stringify({error:'Durante recuperação, somente leituras e esclarecimentos são permitidos.'})});
      finalAnswerNext=true;continue;
+   }
+   const proposedAnswer=message.tool_calls?.find(call=>call.type==='function'&&call.function.name==='compose_grounded_answer');
+   if(proposedAnswer){
+     // A terminal proposal is not a mutation. Mixed batches never execute.
+     plannedResponses++;
+     let failure:GroundingFailure='claim_shape',issue:GroundingReviewIssue|undefined;
+     if(planningAvailable&&message.tool_calls?.length===1&&proposedAnswer.type==='function'){
+       budget.recordTool();
+       let raw:unknown;
+       try{raw=JSON.parse(proposedAnswer.function.arguments);}catch{failure='invalid_json';}
+       let reviewSnapshot=snapshot;
+       let proposed=resolveResponsePlan(raw,reviewSnapshot);
+       if(proposed){
+         // Preserve the established narrow, safe access-note behavior.
+         const accessOnly=accessNoteGroundingFallback(fallbackQuery,sources,preference==='complete');
+         if(accessOnly){literalFallbacks++;fallbackReason='model_rejected';return done({...accessOnly,pendingActions},'answered');}
+         const requireComplete=preference==='complete'&&!focused;
+         // The model's cited version choice, not ranking, determines which
+         // full documents to read for a complete response. No extra LLM step.
+         if(requireComplete&&proposed.plan.coverage==='sufficient'){
+           for(const id of proposed.versionIds){
+             const selected=sources.find(s=>s.versionId===id);
+             if(selected&&!sources.some(s=>s.versionId===id&&s.completeDocument)&&plan.beginRead('document',selected.documentId)){
+               try{
+                 const doc=await readDocument(selected.documentId);
+                 if(doc&&doc.versionId===id){
+                   const added=collect(sources,[documentToSource(doc)],budget.limits.maxSources);
+                   plan.recordRead(added?'evidence':'unchanged',added);
+                 }else plan.recordRead('inaccessible');
+               }catch(error){readFailure(error,true);}
+             }
+           }
+           reviewSnapshot=evidenceIndex.snapshot([...sources,...historicalSources]);
+           proposed=resolveResponsePlan(raw,reviewSnapshot);
+         }
+         if(proposed){
+           const local=validatePlannedGrounding(proposed,reviewSnapshot,userMessage,requireComplete);
+           let review:GroundingResult=local.result;
+           if(review.verdict==='supported'){
+             // Reserve the independent review and (when nonliteral) audit.
+             // Never initiate a verification that cannot be completed.
+             const needed=1+(local.entailmentUnits.length?1:0);
+             const allocation=budget.steps+needed<=budget.limits.maxSteps?budget.startModelTurn(true):null;
+             if(!allocation)review={verdict:'uncertain',reason:'entailment_unavailable'};
+             else{
+               verifierChecks++;
+               const started=Date.now(),p=budget.promptTokens,c=budget.completionTokens;
+               let usage:{prompt_tokens?:number|null;completion_tokens?:number|null}|undefined;
+               let diagnostic:VerificationTrace={};
+               review=await verifyPlannedGrounding(provider,userMessage,proposed,reviewSnapshot,local,
+                 Math.min(10_000,allocation.timeoutMs),allocation.maxTokens,u=>{usage=u;},verificationContext??userMessage,requireComplete,
+                 trace=>{diagnostic={...diagnostic,...trace};});
+               budget.recordModelUsage(usage,JSON.stringify(reviewSnapshot.catalog).length+proposed.answer.length+(verificationContext?.length??0)+2200,180);
+               if(process.env.NODE_ENV==='test')options.evaluationObserver?.({candidate:proposed.answer,verdict:review.verdict,
+                 ...(review.verdict!=='supported'?{reason:review.reason,...(review.issue?{issue:review.issue}:{})}:{}),diagnostic,
+                 durationMs:Date.now()-started,promptTokens:budget.promptTokens-p,completionTokens:budget.completionTokens-c,usageObserved:usage!==undefined});
+               if(review.verdict==='supported')review=await auditGrounding(provider,review,local.entailmentUnits,proposed.answer);
+             }
+           }
+           if(review.verdict==='supported'){
+             if(budget.remainingMs()===0||budget.promptTokens+budget.completionTokens>budget.limits.maxTotalTokens)return budgetReply(budget.remainingMs()===0?'time_budget':'token_budget');
+             plannedResponseAccepted++;completeProcedureVerified=review.completeProcedureVerified===true;
+             selection=proposed.versionIds.length?{versionIds:proposed.versionIds,sufficiency:proposed.plan.coverage}:undefined;
+             if(selection){knowledgeSelectionAttempts++;knowledgeSelections++;}
+             const answer=review.answer+(plan.readIssue()?'\n\nParte da consulta ficou indisponível. A resposta se limita às fontes verificadas.':'');
+             return done({answer,sources:review.sources,pendingActions},'answered');
+           }
+           failure=review.reason;issue=review.issue;
+         }else failure='invalid_reference';
+       }
+     }
+     plannedResponseRejections++;recordVerifierFailure(failure);
+     if(failure==='conflicting_evidence')plan.recordConflict();
+     if(!synthesisRecoveryAttempted&&budget.steps+3<=budget.limits.maxSteps&&!budget.stopCause()){
+       synthesisRecoveryAttempted=true;recoveryReadOnly=true;selection=undefined;
+       for(const call of message.tool_calls??[])messages.push({role:'tool',tool_call_id:call.id,content:JSON.stringify({
+         error:'Proposta não aprovada',reason:failure,...(issue?{issue}:{}),note:'Reavalie escopo e evidências atuais. Componha outra proposta ou esclareça dúvida indispensável. Não execute escrita.'})});
+       finalAnswerNext=budget.steps+3===budget.limits.maxSteps;continue;
+     }
+     return failure==='conflicting_evidence'?done({answer:'Encontrei orientações divergentes. Qual é o ambiente ou a versão em uso?',sources:[],pendingActions},'source_conflict'):fallbackReply();
    }
    if(message.tool_calls?.some(call=>call.type==='function' && call.function.name==='ask_clarification')){
      // A clarification is not a reason to abandon an actionable lookup.
@@ -383,6 +528,17 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
          'Não execute essa orientação antes de conferir a documentação publicada.',
          sources:[],pendingActions},'unsafe_answer');
      }
+     // On the HTTP semantic path, prose is not a technical conclusion. The
+     // model must submit the evidence plan, not rely on citation reconstruction.
+     if(requirePlannedReply&&planningAvailable){
+       const accessOnly=accessNoteGroundingFallback(fallbackQuery,sources,preference==='complete');
+       if(accessOnly){literalFallbacks++;fallbackReason='model_rejected';return done({...accessOnly,pendingActions},'answered');}
+       if(!synthesisRecoveryAttempted&&budget.steps+3<=budget.limits.maxSteps&&!budget.stopCause()){
+         synthesisRecoveryAttempted=true;recoveryReadOnly=true;finalAnswerNext=true;
+         messages.push({role:'system',content:'Conclua pela ferramenta compose_grounded_answer com evidências explícitas, não em texto solto.'});continue;
+       }
+       recordVerifierFailure('claim_shape');return fallbackReply();
+     }
      // On the semantic path, competing current versions require a declared
      // applicability decision before a factual synthesis. A question can
      // conclude without selecting a winner.
@@ -450,21 +606,8 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
            usageObserved:verifierUsage!==undefined});
          if(result.verdict!=='supported'){recordVerifierFailure(result.reason);return result;}
          if(semantic&&entailmentUnits.length){
-           const auditStarted=Date.now(),auditPrompt=budget.promptTokens,auditCompletion=budget.completionTokens;
-           const audit=await reviewEntailment(provider,budget,entailmentUnits);
-           if(audit.attempted){entailmentChecks++;verifierChecks++;}
-           if(audit.status!=='supported'){
-             entailmentRejections++;
-             const reason:GroundingFailure=audit.status==='unsupported'?'entailment_rejected':'entailment_unavailable';
-             recordVerifierFailure(reason);
-             result={verdict:audit.status==='unsupported'?'unsupported':'uncertain',reason,...(audit.status==='unsupported'?{issue:'unsupported_content' as const}:{})};
-           }
-           if(process.env.NODE_ENV==='test')options.evaluationObserver?.({candidate:reviewCandidate,verdict:result.verdict,
-             ...(result.verdict!=='supported'?{reason:result.reason,...(result.issue?{issue:result.issue}:{})}:{}),
-             diagnostic:{contract:'grounding_entailment_v1',entailmentRejectedUnits:audit.rejectedUnits.length,
-               ...(result.verdict!=='supported'?{localFailure:result.reason}:{})},durationMs:Date.now()-auditStarted,
-             promptTokens:budget.promptTokens-auditPrompt,completionTokens:budget.completionTokens-auditCompletion,
-             usageObserved:audit.usageObserved});
+           result=await auditGrounding(provider,result,entailmentUnits,reviewCandidate);
+           if(result.verdict!=='supported')recordVerifierFailure(result.reason);
          }
          return result;
        };
@@ -606,40 +749,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
        if(call.type!=='function') throw new Error('Tool call inválido');
        const args=JSON.parse(call.function.arguments) as Record<string,unknown>;
        if(call.function.name==='search_knowledge'){
-         if(typeof args.query!=='string'||!args.query.trim()||args.query.length>500) throw new Error('Consulta inválida');
-         if(hasSecrets(args.query))throw new Error('Consulta contém possível credencial; remova dados sensíveis');
-         const state=budget.lookup(args.query);
-         if(state.kind==='exhausted')throw new Error('Orçamento de buscas atingido. Conclua usando as fontes existentes.');
-         if(state.kind!=='new')plan.recordRead('duplicate');
-         if(state.kind==='repeated_limit')throw new Error('Consulta repetida. Conclua com as fontes disponíveis.');
-         if(state.kind==='error')throw new Error('Esta consulta já falhou; não repita a mesma busca.');
-         if(state.kind==='cached'){
-           messages.push({role:'tool',tool_call_id:call.id,content:JSON.stringify({cached:true,note:'Busca já realizada. Use os resultados anteriores ou conclua.'})});
-           continue;
-         }
-         let results:Source[];
-         const searchText=args.query;
-         try{results=await runRead(()=>knowledgeSearch(actor,searchText,5));}
-         catch(error){
-           budget.recordSearch(args.query,null);
-           throw new Error(readFailure(error,true)==='timeout'?'A consulta ao cérebro excedeu o prazo':'Falha temporária na consulta ao cérebro');
-         }
-         budget.recordSearch(args.query,results);
-         if(preference==='complete'&&!focused&&results.length&&new Set([...sources,...results].map(s=>s.versionId)).size===1&&!results.some(s=>s.completeDocument)){
-           const anchor=results[0];
-           try{
-             const doc=await readDocument(anchor.documentId);
-             if(doc&&doc.versionId===anchor.versionId){
-               const full=documentToSource(doc);
-               results=[full,...results];
-             }
-           }catch(error){readFailure(error,true);}
-         }
-         const added=collect(sources,results,budget.limits.maxSources);
-         plan.recordRead(added?'evidence':results.length?'unchanged':'empty',added,true);
-         const admitted=results.filter(item=>sources.some(source=>source.versionId===item.versionId&&source.ordinal===item.ordinal))
-           .map(x=>({title:x.title,versionId:x.versionId,documentId:x.documentId,content:x.content,ordinal:x.ordinal,...(x.completeDocument?{completeDocument:true}:{})}));
-         output=semantic&&admitted.length<results.length?{candidates:admitted,omittedByBudget:results.length-admitted.length,note:'Pool limitado. Nem todos os candidatos couberam. Não afirme que a consulta foi exaustiva; esclareça se houver dúvida.'}:admitted;
+         output=await executeSearch(args.query);
        } else if(call.function.name==='select_knowledge'){
          knowledgeSelectionAttempts++;
          const proposed=knowledgeSelectionAttempts<=2?parseKnowledgeSelection(args,sources):null;
@@ -670,7 +780,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
              }
            }
            output={selection,documents:sources.filter(s=>selection?.versionIds.includes(s.versionId))
-             .map(s=>({title:s.title,documentId:s.documentId,versionId:s.versionId,ordinal:s.ordinal,completeDocument:s.completeDocument===true,content:s.content})),
+             .map(s=>({title:s.title,documentId:s.documentId,versionId:s.versionId,ordinal:s.ordinal,completeDocument:s.completeDocument===true,...(semantic&&shouldVerify?{}:{content:s.content})})),
              note:'Seleção proposta, não verificada. Preserve o escopo, indique lacunas, e não invente passos. Outras fontes continuam disponíveis ao verificador. Se precisar distinguir alternativas, faça uma pergunta específica.'};
          }
        } else if(call.function.name==='respond_social'){
@@ -707,7 +817,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
          if(!document){plan.recordRead('inaccessible');throw new Error('Documento não encontrado ou sem autorização');}
          const added=collect(sources,[documentToSource(document)],budget.limits.maxSources);
          plan.recordRead(added?'evidence':'unchanged',added);
-         output=document;
+         output=semantic&&shouldVerify?{id:document.id,title:document.title,versionId:document.versionId,truncated:document.truncated}:document;
        } else if(call.function.name==='list_document_versions'){
          if(!validDocumentId(args.documentId))throw new Error('Documento inválido');
          const id=args.documentId.toLowerCase();
@@ -726,7 +836,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
            collect(historicalSources,versions.filter(version=>!version.isCurrent).map(version=>({documentId:id,versionId:version.id,
              versionNumber:version.number,ordinal:-1,title:version.title,content:version.excerpt,score:0,historical:true})),4);
          plan.recordRead(added?'evidence':'unchanged',added);
-         output={versions,note:'Versões antigas são históricas, não necessariamente procedimentos atuais.'};
+         output={versions:semantic&&shouldVerify?versions.map(({excerpt,...version})=>version):versions,note:'Versões antigas são históricas, não necessariamente procedimentos atuais.'};
        } else if(call.function.name==='prepare_article'){
          if(semantic&&semantic.intent!=='write')throw new Error('O usuário não solicitou a criação ou atualização de conhecimento nesta mensagem');
          if(!plan.beginWrite())throw new Error('A preparação já foi tentada neste turno. Uma nova tentativa exige outra mensagem do usuário.');

@@ -240,7 +240,7 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
      const output=clarification ? {answer:clarification,sources:[],pendingActions:[],...(routingFailed?{
        metrics:{...budget.metrics('provider_failure'),readAttempts:0,readsWithNewEvidence:0,evidenceCount:0,emptyReads:0,duplicateReads:0,readTimeouts:0,unavailableReads:0,inaccessibleReads:0,stalledSteps:0,clarificationRequests:0,conflicts:0,blockedWriteRetries:0,semanticTurnStatus:interpreted.status}
      }:{})} :
-       await runAgent(a,id,userMessage,history,undefined,undefined,{investigation:investigation??undefined,semantic,semanticTurnStatus:interpreted.status,budget,
+       await runAgent(a,id,userMessage,history,undefined,undefined,{investigation:investigation??undefined,semantic,semanticTurnStatus:interpreted.status,budget,executeInterpretedLookup:interpreted.status==='accepted',
          ...(semantic?.route==='uncertain'?{subjectCandidates:subjects.map(s=>s.topic).slice(0,12)}:{})});
      // Bounded categorical and numeric diagnostic signal. Never log prompts, document excerpts or secrets.
      if(output.metrics)req.log.info({agent:output.metrics},'Agent turn finished');
