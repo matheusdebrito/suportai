@@ -61,11 +61,6 @@ export function parseSemanticTurn(value:unknown,input:SemanticTurnInput):Semanti
   }
   const subject=input.subjects.find(s=>s.id===investigationId);if(!subject)return null;
 const namedSubject=input.subjects.some(s=>[s.topic,s.equipmentOrSystem??''].map(normalized).some(n=>n.length>=3&&normalized(input.message).includes(n)));
-if(!namedSubject&&input.subjects.length>1)return null;
-// Informal switch guard: if the message signals a new problem ("também", "outro",
-// "aqui ... também") and the proposal keeps the active subject, reject.
-const switchSignal=/\b(?:tamb[eé]m|outro|outra|aqui)\b/i.test(input.message);
-if(switchSignal&&route==='existing'&&investigationId===input.activeId)return null;
   if(value.topic!==null&&value.topic!==subject.topic)return null;
   topic=null;
  }else if(investigationId!==null)return null;
