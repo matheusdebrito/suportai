@@ -59,6 +59,17 @@ export function parseSemanticTurn(value:unknown,input:SemanticTurnInput):Semanti
     .some(name=>requested.length>=3&&name&&(' '+name+' ').includes(' '+requested+' ')));
    if(matches.length===1&&matches[0].id!==investigationId)return null;
   }
+  // Deterministic informal-switch detection: if the message does not reference
+  // the active subject's topic/equipment but references another subject, reject
+  // the existing route so the interpreter retries as new.
+  const activeSubject=input.activeId?input.subjects.find(s=>s.id===input.activeId):undefined;
+  if(activeSubject&&investigationId===input.activeId){
+   const activeNames=[activeSubject.topic,activeSubject.equipmentOrSystem??''].map(normalized).filter(n=>n.length>=3);
+   const messageNorm=normalized(input.message);
+   const referencesActive=activeNames.some(n=>messageNorm.includes(n));
+   const referencesOther=input.subjects.some(s=>s.id!==activeSubject.id&&[s.topic,s.equipmentOrSystem??''].map(normalized).some(n=>n.length>=3&&messageNorm.includes(n)));
+   if(!referencesActive&&referencesOther)return null;
+  }
   const subject=input.subjects.find(s=>s.id===investigationId);if(!subject)return null;
   if(value.topic!==null&&value.topic!==subject.topic)return null;
   topic=null;

@@ -300,8 +300,9 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    // Deterministic access-note handling: when every retrieved source is an
    // access-only record, never let the model fabricate a procedure or omit the
    // address. Return the conservative access-note answer directly.
-   if(sources.length>0&&sources.every(s=>parseAccessNote(s.content))&&!pendingActions.length){
-     const accessOnly=accessNoteGroundingFallback(contextualQuery,sources,preference==='complete');
+   const accessNotes=sources.filter(s=>parseAccessNote(s.content));
+   if(accessNotes.length>0&&!pendingActions.length){
+     const accessOnly=accessNoteGroundingFallback(contextualQuery,accessNotes,preference==='complete');
      if(accessOnly){literalFallbacks++;return done({...accessOnly,pendingActions},'answered');}
    }
    const planningAvailable=Boolean(semantic&&shouldVerify&&['knowledge','clarify'].includes(semantic.intent)&&sources.some(s=>!s.historical)&&!pendingActions.length);
