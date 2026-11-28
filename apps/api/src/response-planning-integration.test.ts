@@ -81,12 +81,12 @@ test('a guided proposal records only the recommended step and then the specific 
  const doc=source('Inspeção','Confira a luz de estado.\nAbra o painel.');
  const mk=(req:any,text:string,index:number,question:string,previousResult:unknown)=>tool('compose_grounded_answer',{
   operation:'Inspeção',coverage:'sufficient',units:[{kind:'current',text,refs:[catalog(req)[0].spans[index].id]},
-  {kind:'question',text:question,refs:[]}],progress:{previousResult,next:{instructionUnit:1,questionUnit:2}}});
+  {kind:'question',text:question,refs:[]}],progress:previousResult?{previousResult}:null});
  const first=await respond(actor,randomUUID(),'Me guie na inspeção',[],scripted([req=>mk(req,'Confira a luz de estado.',0,'A luz está acesa?',null),()=>review()]),async()=>[doc],
  {semantic:decision({route:'new',topic:'Inspeção',mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.ok(first.progress?.pending);assert.deepEqual(first.progress.reports,[]);
  const investigation={topic:'Inspeção',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[doc.versionId],progress:first.progress,supportPreference:'guided' as const};
- const second=await respond(actor,randomUUID(),'Sim',[],scripted([req=>mk(req,'Abra o painel.',1,'Apareceu a tela?',{outcome:'reported_success',quote:'Sim'}),()=>review()]),async()=>[doc],
+ const second=await respond(actor,randomUUID(),'Sim',[{role:'assistant',content:first.answer}],scripted([req=>mk(req,'Abra o painel.',1,'Apareceu a tela?',{outcome:'reported_success',quote:'Sim'}),()=>review()]),async()=>[doc],
  {semantic:decision({route:'existing',investigationId:randomUUID(),mode:'inherit'}),investigation,executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(second.progress?.reports[0].quote,'Sim');assert.equal(second.progress?.reports[0].step.instruction,'Confira a luz de estado.');
  assert.equal(second.progress?.pending?.instruction,'Abra o painel.');
@@ -144,7 +144,7 @@ test('independent partial verdict overrides generator sufficiency without certif
 test('invalid auxiliary progress never blocks a grounded reply or reaches the reviewer as a state update',async()=>{
  const doc=source('Rotina','Abra o painel.');
  const out=await respond(actor,randomUUID(),'Como faço a inspeção?',[],scripted([
-  req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',units:[{kind:'current',text:'Abra o painel.',refs:[catalog(req)[0].spans[0].id]}],progress:{previousResult:{outcome:'reported_success',quote:'inexistente'},next:null}}),
+  req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',units:[{kind:'current',text:'Abra o painel.',refs:[catalog(req)[0].spans[0].id]}],progress:{previousResult:{outcome:'reported_success',quote:'inexistente'}}}),
   req=>{assert.equal(JSON.parse(req.messages[1].content).progress,null);return review();}
  ]),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(out.metrics?.plannedResponseAccepted,1);assert.equal(out.progress,undefined);assert.match(out.answer,/Abra o painel/);
@@ -157,4 +157,15 @@ test('terminal composition cannot be batched with other actions and records a sp
  ]),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(4),verifyEvidence:true,evaluationPlanObserver:event=>traces.push(event)});
  assert.equal(out.metrics?.verifierFailures?.mixed_terminal_calls,1);assert.deepEqual(out.sources,[]);assert.deepEqual(out.pendingActions,[]);
  if(process.env.NODE_ENV==='test')assert.deepEqual(traces,[{phase:'local_rejected',reason:'mixed_terminal_calls'}]);
+});
+
+test('a stale pending step cannot be confirmed after switching subjects; a new valid question becomes pending',async()=>{
+ const doc=source('Inspeção','Confira a luz de estado.\nAbra o painel.');
+ const investigation={topic:'Inspeção',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[doc.versionId],supportPreference:'guided' as const,
+  progress:{pending:{operation:'Inspeção',instruction:'Confira a luz de estado.',question:'A luz está acesa?',versionIds:[doc.versionId]},reports:[]}};
+ const out=await respond(actor,randomUUID(),'Sim',[{role:'assistant',content:'Confira a luz de estado. [1]\nA luz está acesa?'}],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',units:[{kind:'current',text:'Confira a luz de estado.',refs:[catalog(req)[0].spans[0].id]},{kind:'question',text:'A luz está acesa?',refs:[]}],progress:{previousResult:{outcome:'reported_success',quote:'Sim'}}}),
+  req=>{const data=JSON.parse(req.messages[1].content);assert.equal(data.previousProgress.pending,null);assert.equal(data.progress,null);return review();}
+ ]),async()=>[doc],{semantic:decision({mode:'guided'}),investigation,continuesActiveSubject:false,executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.memoryProposalsDiscarded,1);assert.equal(out.progress?.reports.length,0);assert.equal(out.progress?.pending?.question,'A luz está acesa?');
 });

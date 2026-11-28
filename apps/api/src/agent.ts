@@ -20,11 +20,11 @@ import {boundedRead,isDeadlineError,ReadDeadlineError} from './agent-deadline.js
 import {InvestigationPlan,type InvestigationMetrics} from './agent-investigation-plan.js';
 import {investigationContextMessage} from './investigation-dialogue.js';
 import type {InvestigationDraft} from './investigation-state.js';
-import {proposedProgress,type InvestigationProgress} from './investigation-progress.js';
+import {proposedProgress,pendingMatchesReply,type InvestigationProgress} from './investigation-progress.js';
 import {knowledgeSelectionTool,parseKnowledgeSelection,type KnowledgeSelection} from './knowledge-selection.js';
 import {semanticContext,semanticPreference,type SemanticTurn,type SemanticTurnResult} from './semantic-turn.js';
 import {reviewDialogueReply,neutralQuestionCandidate} from './dialogue-review.js';
-import {TurnEvidenceIndex,composeGroundedAnswerTool,resolveResponsePlanDetailed,PLANNING_POLICY,type PlanResolution,type ResponsePlan} from './response-plan.js';
+import {TurnEvidenceIndex,composeGroundedAnswerTool,resolveResponsePlanDetailed,PLANNING_POLICY,type PlanResolution,type ResponsePlan,type EvidenceSnapshot} from './response-plan.js';
 export const AGENT_GENERATION_TEMPERATURE=0.2;
 const SYSTEM=`IDENTIDADE E TOM: Você é o SuportAI, assistente interno de conhecimento. Converse naturalmente em português do Brasil, inclusive com gírias, abreviações e mensagens curtas. Use o histórico recente para compreender referências como "isso", "aquele problema" e "é a impressora".
 POLÍTICA DE FERRAMENTAS E EVIDÊNCIA: Decida livremente entre conversar sem consulta (respond_social), pesquisar conhecimento (search_knowledge), abrir um documento ou suas versões, e perguntar quando faltar contexto. Para qualquer procedimento, política ou orientação técnica interna, use fontes publicadas e autorizadas antes de responder. Para conversa social use respond_social; nunca use essa ferramenta para instruções operacionais. Reescreva as buscas com o assunto do histórico; caso uma busca não ajude, use termos equivalentes ou pergunte por detalhes, sem repetir buscas inúteis.
@@ -44,8 +44,8 @@ const tools:OpenAI.Chat.Completions.ChatCompletionTool[]=[
 ];
 export type AgentOutput={answer:string;sources:Source[];progress?:InvestigationProgress;pendingActions:{id:string;title:string;content:string;spaceName:string;documentId?:string;beforeContent?:string}[];metrics?:AgentMetrics&InvestigationMetrics};
 export type EvaluationReview={candidate:string;verdict:'supported'|'unsupported'|'uncertain'|'conflict';reason?:GroundingFailure;issue?:GroundingReviewIssue;diagnostic?:VerificationTrace;proposedVersionIds?:string[];durationMs:number;promptTokens:number;completionTokens:number;usageObserved:boolean};
-export type EvaluationPlan={phase:'local_rejected'|'review_ready';reason?:GroundingFailure;unit?:number;memoryIssue?:'malformed_progress'|'invalid_progress_relation';plan?:ResponsePlan;versionIds?:string[]};
-export type AgentOptions={evaluationPlanObserver?:(event:EvaluationPlan)=>void;verifyEvidence?:boolean;executeInterpretedLookup?:boolean;investigation?:InvestigationDraft;semantic?:SemanticTurn;semanticTurnStatus?:SemanticTurnResult['status'];budget?:AgentBudget;subjectCandidates?:string[];evaluationObserver?:(event:EvaluationReview)=>void};
+export type EvaluationPlan={phase:'local_rejected'|'review_ready';reason?:GroundingFailure;unit?:number;memoryIssue?:'malformed_progress'|'invalid_progress_relation';plan?:ResponsePlan;versionIds?:string[];evidence?:EvidenceSnapshot['catalog']};
+export type AgentOptions={continuesActiveSubject?:boolean;evaluationPlanObserver?:(event:EvaluationPlan)=>void;verifyEvidence?:boolean;executeInterpretedLookup?:boolean;investigation?:InvestigationDraft;semantic?:SemanticTurn;semanticTurnStatus?:SemanticTurnResult['status'];budget?:AgentBudget;subjectCandidates?:string[];evaluationObserver?:(event:EvaluationReview)=>void};
 export async function respond(actor:Actor,conversationId:string,userMessage:string,history:{role:'user'|'assistant';content:string}[],provider:OpenAI|null=client,knowledgeSearch:typeof searchKnowledge=searchKnowledge,options:AgentOptions={}):Promise<AgentOutput>{
  const sources:Source[]=[];
  const historicalSources:Source[]=[];
@@ -62,7 +62,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  const plan=new InvestigationPlan(userMessage,semantic?semantic.intent!=='social':shouldForceKnowledgeLookup(userMessage)||shouldForceKnowledgeLookup(contextualQuery),options.investigation?.hypotheses);
  const shouldVerify=Boolean(options.verifyEvidence||(provider===client&&client!==null));
  let verifierChecks=0,verifierRejections=0,verifierRepairs=0,sourceAlignedReviews=0,entailmentChecks=0,entailmentRejections=0,recoverySearches=0,literalFallbacks=0,adaptiveRewrites=0,nonclaimsRemoved=0,unsupportedUnits=0;
- let plannedResponses=0,plannedResponseRejections=0,plannedResponseAccepted=0,interpretedLookups=0;
+ let plannedResponses=0,plannedResponseRejections=0,plannedResponseAccepted=0,interpretedLookups=0,memoryProposalsDiscarded=0;
  const evidenceIndex=new TurnEvidenceIndex();
  const requirePlannedReply=Boolean(semantic&&shouldVerify&&options.executeInterpretedLookup);
  const semanticKnowledge=Boolean(semantic&&shouldVerify&&['knowledge','clarify'].includes(semantic.intent));
@@ -77,12 +77,17 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  const responseContract=SUPPORT_POLICY+'\nMODO ATUAL: '+preference+focusedAnswerPolicy+
   (preference!=='complete'&&!focused?'\nCONTINUIDADE: em pedido aberto de ajuda com configuração, comece pela primeira etapa útil e pergunte pelo resultado concreto, não por uma oferta genérica de ajuda. Em resposta afirmativa a uma oferta de ajuda, comece a orientação; em confirmação de uma etapa, avance somente quando o relato confirmar o resultado. Não repita o manual ou a pergunta anterior.':'')+
   (preference==='complete'&&!focused?'\nMODO COMPLETO: entregue os passos documentados com suas condições, em ordem. Evite introduções e encerramentos genéricos, promessas de ajuda ou perguntas de progresso. Não acrescente ações implícitas; se faltar uma condição de aplicabilidade ou parte do procedimento, indique a lacuna em vez de apresentar a resposta como completa.':'');
- const priorAssistant=history.at(-1)?.role==='assistant'?history.at(-1)?.content:undefined;
+ const priorAssistant=options.continuesActiveSubject!==false&&history.at(-1)?.role==='assistant'?history.at(-1)?.content:undefined;
+ const storedProgress=options.investigation?.progress;
+ const previousProgress=storedProgress&&pendingMatchesReply(storedProgress,priorAssistant)?storedProgress:
+   storedProgress?{...storedProgress,pending:null}:undefined;
+ const contextInvestigation=options.investigation?{...options.investigation,progress:previousProgress}:undefined;
  const priorProgress=priorAssistant&&!hasSecrets(priorAssistant)&&!hasInfrastructureSecrets(priorAssistant)?lastProgressQuestion(priorAssistant):undefined;
  const verificationContext=semantic?JSON.stringify({message:userMessage,query:contextualQuery,decision:semanticContext(semantic),
    supportMode:preference,focused,previousProgressQuestion:priorProgress??null,
+   previousAssistant:priorAssistant&&!hasSecrets(priorAssistant)&&!hasInfrastructureSecrets(priorAssistant)?priorAssistant.slice(0,1400):null,
    reportedHistory:history.filter(m=>m.role==='user'&&!hasSecrets(m.content)&&!hasInfrastructureSecrets(m.content)).slice(-6).map(m=>m.content.slice(0,400)),
-   investigation:options.investigation?investigationContextMessage(options.investigation):null,subjects:options.subjectCandidates??[]}):undefined;
+   investigation:contextInvestigation?investigationContextMessage(contextInvestigation):null,subjects:options.subjectCandidates??[]}):undefined;
  let lastVerifierFailure:GroundingFailure|undefined;
  const verifierFailures:Partial<Record<GroundingFailure,number>>={};
  let fallbackReason:GroundingFailure|AgentStopReason|undefined;
@@ -109,7 +114,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    return result;
  };
  const done=(result:AgentOutput,reason:AgentStopReason):AgentOutput=>({
-   ...result,metrics:{...budget.metrics(reason),...plan.metrics(),verifierChecks,verifierRejections,verifierRepairs,sourceAlignedReviews,entailmentChecks,entailmentRejections,plannedResponses,plannedResponseRejections,plannedResponseAccepted,interpretedLookups,completeProcedureVerified,recoverySearches,literalFallbacks,adaptiveRewrites,nonclaimsRemoved,unsupportedUnits,supportPreference:preference,
+   ...result,metrics:{...budget.metrics(reason),...plan.metrics(),verifierChecks,verifierRejections,verifierRepairs,sourceAlignedReviews,entailmentChecks,entailmentRejections,plannedResponses,plannedResponseRejections,plannedResponseAccepted,interpretedLookups,memoryProposalsDiscarded,completeProcedureVerified,recoverySearches,literalFallbacks,adaptiveRewrites,nonclaimsRemoved,unsupportedUnits,supportPreference:preference,
      ...(options.semanticTurnStatus?{semanticTurnStatus:options.semanticTurnStatus}:{}),...(semantic?{semanticRoute:semantic.route,semanticIntent:semantic.intent,semanticObservations:semantic.observations.length}:{}),
      selectionRequired,conflictRecoveries,clarificationChecks,
      knowledgeSelectionAttempts,knowledgeSelections,knowledgeSelectionRejections,knowledgeSelectionInvalidations,
@@ -263,9 +268,9 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  // Tool selection no longer depends on a regex-based intention classifier.
  const messages:OpenAI.Chat.Completions.ChatCompletionMessageParam[]=[
   {role:'system',content:SYSTEM+'\n'+responseContract},
-  {role:'user',content:supportContext(userMessage,history,options.investigation,preference)},
+  {role:'user',content:supportContext(userMessage,history,contextInvestigation,preference)},
   ...(semantic?[{role:'user' as const,content:semanticContext(semantic)+(options.subjectCandidates?.length?'\nAssuntos visíveis para esclarecer (rótulos, não evidência): '+JSON.stringify(options.subjectCandidates):'')}]:[]),
-  ...(options.investigation?[{role:'user' as const,content:investigationContextMessage(options.investigation)}]:[]),
+  ...(contextInvestigation?[{role:'user' as const,content:investigationContextMessage(contextInvestigation)}]:[]),
   ...(olderMemory?[{role:'user' as const,content:memoryMessage(olderMemory)}]:[]),
   ...history.slice(-8).map(m=>({role:m.role,content:m.content} as OpenAI.Chat.Completions.ChatCompletionMessageParam)),
   {role:'user',content:plan.objective}
@@ -323,7 +328,13 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    const message=choice?.message;
    if(!message)return tryFallback('provider_failure')??done({answer:'O modelo não retornou uma resposta. Tente novamente.',sources:[],pendingActions},'provider_failure');
    if(message.refusal)return tryFallback('model_refusal')??done({answer:'Não foi possível obter uma resposta aplicável da IA.',sources:[],pendingActions},'provider_failure');
-   if(turnBudget.finalTurn&&message.tool_calls?.length&&!(closing&&budget.steps<budget.limits.maxSteps&&message.tool_calls.length===1&&message.tool_calls.every(c=>c.type==='function'&&['compose_grounded_answer','ask_clarification'].includes(c.function.name))))return unresolvedReply()??budgetReply('step_budget');
+   if(turnBudget.finalTurn&&message.tool_calls?.length&&!(closing&&budget.steps<budget.limits.maxSteps&&message.tool_calls.length===1&&message.tool_calls.every(c=>c.type==='function'&&['compose_grounded_answer','ask_clarification'].includes(c.function.name)))){
+     if(planningAvailable&&message.tool_calls.some(c=>c.type==='function'&&c.function.name==='compose_grounded_answer')&&message.tool_calls.length!==1){
+       plannedResponses++;plannedResponseRejections++;recordVerifierFailure('mixed_terminal_calls');
+       if(process.env.NODE_ENV==='test')options.evaluationPlanObserver?.({phase:'local_rejected',reason:'mixed_terminal_calls'});
+     }
+     return unresolvedReply()??budgetReply('step_budget');
+   }
    // Do not present incomplete procedural instructions as a finished answer.
    // A truncated tool call must never be executed, and a partial answer must
    // not inherit citations as evidence of a complete response.
@@ -378,20 +389,22 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
          if(proposed){
            const local=validatePlannedGrounding(proposed,reviewSnapshot,userMessage);
            let memoryIssue:EvaluationPlan['memoryIssue']=resolution.ok?resolution.memoryIssue:undefined;
-           let progress=proposedProgress(proposed,reviewSnapshot,userMessage,options.investigation?.progress);
+           let progress=proposedProgress(proposed,reviewSnapshot,userMessage,previousProgress);
            if(!progress.valid){
              // Invalid auxiliary metadata is not a technical claim. Discard it
              // before review; never persist the invalid state or skip review.
              memoryIssue='invalid_progress_relation';
              proposed={...proposed,plan:{...proposed.plan,progress:null}};
-             progress={valid:false};
+             progress=proposedProgress(proposed,reviewSnapshot,userMessage,previousProgress);
            }
+           if(memoryIssue)memoryProposalsDiscarded++;
            let review:GroundingResult=local.result;
            if(process.env.NODE_ENV==='test'){
              const safePlan=!hasSecrets(proposed.answer)&&!hasInfrastructureSecrets(proposed.answer)?proposed.plan:undefined;
              options.evaluationPlanObserver?.({phase:review.verdict==='supported'?'review_ready':'local_rejected',
                ...(review.verdict!=='supported'?{reason:review.reason}:{}),...(memoryIssue?{memoryIssue}:{}),
-               ...(safePlan?{plan:safePlan}:{}),versionIds:proposed.versionIds});
+               ...(safePlan?{plan:safePlan}:{}),versionIds:proposed.versionIds,
+               evidence:reviewSnapshot.catalog});
              observedLocal=true;
            }
            if(review.verdict==='supported'){
@@ -407,7 +420,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
                let diagnostic:VerificationTrace={};
                review=await verifyPlannedGrounding(provider,userMessage,proposed,reviewSnapshot,local,
                  Math.min(10_000,allocation.timeoutMs),allocation.maxTokens,u=>{usage=u;},verificationContext??userMessage,requireComplete,
-                 trace=>{diagnostic={...diagnostic,...trace};},options.investigation?.progress);
+                 trace=>{diagnostic={...diagnostic,...trace};},previousProgress,progress.valid?progress.state:undefined);
                budget.recordModelUsage(usage,JSON.stringify(reviewSnapshot.catalog).length+reviewSnapshot.passages.reduce((n,p)=>n+(p.source.completeDocument?p.text.length:0),0)+proposed.answer.length+(verificationContext?.length??0)+2200,180);
                if(process.env.NODE_ENV==='test')options.evaluationObserver?.({candidate:proposed.answer,proposedVersionIds:proposed.versionIds,verdict:review.verdict,
                  ...(review.verdict!=='supported'?{reason:review.reason,...(review.issue?{issue:review.issue}:{})}:{}),diagnostic,
@@ -421,7 +434,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
              selection=proposed.versionIds.length?{versionIds:proposed.versionIds,sufficiency:review.reviewedSufficiency??proposed.plan.coverage}:undefined;
              if(selection){knowledgeSelectionAttempts++;knowledgeSelections++;}
              const answer=review.answer+(plan.readIssue()?'\n\nParte da consulta ficou indisponível. A resposta se limita às fontes verificadas.':'');
-             return done({answer,sources:review.sources,pendingActions,...(progress.state?{progress:progress.state}:{})},'answered');
+             return done({answer,sources:review.sources,pendingActions,...(progress.valid&&progress.state?{progress:progress.state}:{})},'answered');
            }
            failure=review.reason;issue=review.issue;
          }

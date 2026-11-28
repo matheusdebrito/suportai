@@ -6,7 +6,7 @@ const outcomes=['reported_success','reported_failure','reported_unknown'] as con
 type Outcome=typeof outcomes[number];
 type Step={operation:string;instruction:string;question:string;versionIds:string[]};
 export type InvestigationProgress={pending:Step|null;reports:{step:Step;outcome:Outcome;quote:string}[]};
-export type ProgressProposal={previousResult:{outcome:Outcome;quote:string}|null;next:{instructionUnit:number;questionUnit:number}|null};
+export type ProgressProposal={previousResult:{outcome:Outcome;quote:string}|null};
 const exact=(v:unknown,keys:readonly string[]):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&
  Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 // Do not store proposed/observed credentials in long-lived step state.
@@ -27,22 +27,26 @@ export function validInvestigationProgress(value:unknown):value is Investigation
 export function progressSourceVersions(progress:InvestigationProgress):string[]{
  return [...new Set([...(progress.pending?.versionIds??[]),...progress.reports.flatMap(r=>r.step.versionIds)])];
 }
-export const progressProposalSchema={anyOf:[{type:'null'},{type:'object',additionalProperties:false,required:['previousResult','next'],properties:{
+export const progressProposalSchema={anyOf:[{type:'null'},{type:'object',additionalProperties:false,required:['previousResult'],properties:{
  previousResult:{anyOf:[{type:'null'},{type:'object',additionalProperties:false,required:['outcome','quote'],properties:{
-  outcome:{type:'string',enum:[...outcomes]},quote:{type:'string',description:'Trecho literal da mensagem atual que relata o resultado da pergunta pendente. Nunca invente um relato.'}
- }}]},
- next:{anyOf:[{type:'null'},{type:'object',additionalProperties:false,required:['instructionUnit','questionUnit'],properties:{
-  instructionUnit:{type:'integer',description:'Índice 1-based da unidade factual que recomenda a próxima etapa.'},
-  questionUnit:{type:'integer',description:'Índice 1-based da pergunta de progresso vinculada a essa etapa.'}
+  outcome:{type:'string',enum:[...outcomes]},quote:{type:'string',description:'Trecho literal da mensagem atual que relata o resultado da pergunta pendente elegível. Se não houver pergunta pendente elegível ou relato, use null. Nunca invente um relato.'}
  }}]}
 }}]};
 export function parseProgressProposal(value:unknown):ProgressProposal|null|undefined{
  if(value===null)return null;
- if(!exact(value,['previousResult','next']))return undefined;
- const previous=value.previousResult,next=value.next;
+ if(!exact(value,['previousResult']))return undefined;
+ const previous=value.previousResult;
  if(previous!==null&&(!exact(previous,['outcome','quote'])||!outcomes.includes(previous.outcome as Outcome)||!safe(previous.quote,160)))return undefined;
- if(next!==null&&(!exact(next,['instructionUnit','questionUnit'])||!Number.isInteger(next.instructionUnit)||!Number.isInteger(next.questionUnit)))return undefined;
  return value as ProgressProposal;
+}
+
+/** Match the exact last delivered question; not a lexical guess about intent. */
+export function pendingMatchesReply(progress:InvestigationProgress|undefined,reply:string|undefined):boolean{
+ if(!progress?.pending||!reply||!validInvestigationProgress(progress))return false;
+ const lines=reply.trimEnd().split('\n').filter(line=>line.trim());
+ while(lines.at(-1)==='A orientação se limita à parte documentada do pedido.'||
+       lines.at(-1)==='Parte da consulta ficou indisponível. A resposta se limita às fontes verificadas.')lines.pop();
+ return lines.at(-1)?.trim()===progress.pending.question;
 }
 
 /** Only derive a snapshot from an independently approved proposal. Structural
@@ -51,29 +55,27 @@ export function parseProgressProposal(value:unknown):ProgressProposal|null|undef
 export function proposedProgress(resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot,message:string,previous?:InvestigationProgress):
  {valid:boolean;state?:InvestigationProgress}{
  const proposal=resolved.plan.progress;
- if(!proposal)return {valid:true};
  if(previous&&!validInvestigationProgress(previous))return {valid:false};
- let pending=previous?.pending??null;
+ let pending:Step|null=null;
  let reports=[...(previous?.reports??[])];
- if(proposal.previousResult){
-  if(!pending||!message.includes(proposal.previousResult.quote)||!safe(proposal.previousResult.quote,160))return {valid:false};
-  reports=[...reports,{step:pending,outcome:proposal.previousResult.outcome,quote:proposal.previousResult.quote}].slice(-4);
-  pending=null;
+ if(proposal?.previousResult){
+  if(!previous?.pending||!message.includes(proposal.previousResult.quote)||!safe(proposal.previousResult.quote,160))return {valid:false};
+  reports=[...reports,{step:previous.pending,outcome:proposal.previousResult.outcome,quote:proposal.previousResult.quote}].slice(-4);
  }
- if(proposal.next){
-  const i=proposal.next.instructionUnit-1,q=proposal.next.questionUnit-1;
-  const instruction=resolved.plan.units[i],question=resolved.plan.units[q];
-  if(!instruction||!question||instruction.kind!=='current'||question.kind!=='question'||q<=i)return {valid:false};
+ // A final progress question binds to the immediately preceding factual unit.
+ // The independent reviewer must approve the association and reported outcome.
+ const question=resolved.plan.units.at(-1),instruction=resolved.plan.units.at(-2);
+ if(question?.kind==='question'&&instruction?.kind==='current'){
   const versionIds=[...new Set(instruction.refs.map(id=>{
    const span=snapshot.entries.get(id);const source=span&&snapshot.passages[span.passage-1]?.source;
    return source&&!source.historical?source.versionId:null;
   }))];
-  if(!versionIds.length||versionIds.some(id=>!validDocumentId(id)))return {valid:false};
-  const step={operation:resolved.plan.operation,instruction:instruction.text,question:question.text,versionIds:versionIds as string[]};
-  // A valid operational answer may contain a documented equipment default;
-  // do not persist it as step memory or confuse the older pending step with it.
-  pending=validStep(step)?step:null;
+  if(versionIds.length&&versionIds.every(validDocumentId)){
+   const step={operation:resolved.plan.operation,instruction:instruction.text,question:question.text,versionIds:versionIds as string[]};
+   if(validStep(step))pending=step;
+  }
  }
+ if(!previous&&!pending&&!reports.length)return {valid:true};
  const state={pending,reports};
  return validInvestigationProgress(state)?{valid:true,state}:{valid:false};
 }

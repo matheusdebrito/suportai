@@ -241,7 +241,7 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
      const output=clarification ? {answer:clarification,sources:[],pendingActions:[],...(routingFailed?{
        metrics:{...budget.metrics('provider_failure'),readAttempts:0,readsWithNewEvidence:0,evidenceCount:0,emptyReads:0,duplicateReads:0,readTimeouts:0,unavailableReads:0,inaccessibleReads:0,stalledSteps:0,clarificationRequests:0,conflicts:0,blockedWriteRetries:0,semanticTurnStatus:interpreted.status}
      }:{})} :
-       await runAgent(a,id,userMessage,history,undefined,undefined,{investigation:investigation??undefined,semantic,semanticTurnStatus:interpreted.status,budget,executeInterpretedLookup:interpreted.status==='accepted',
+       await runAgent(a,id,userMessage,history,undefined,undefined,{investigation:investigation??undefined,semantic,semanticTurnStatus:interpreted.status,budget,executeInterpretedLookup:interpreted.status==='accepted',continuesActiveSubject:!!investigation&&activeId===investigation.id,
          ...(semantic?.route==='uncertain'?{subjectCandidates:subjects.map(s=>s.topic).slice(0,12)}:{})});
      // Bounded categorical and numeric diagnostic signal. Never log prompts, document excerpts or secrets.
      if(output.metrics)req.log.info({agent:output.metrics},'Agent turn finished');
@@ -256,6 +256,9 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
        if(investigationId && draft){
          // Store the model's approved step state only with all its provenance.
          // A capacity limit may omit the new snapshot, never its dependencies.
+         // A new reply supersedes a pending question unless it installs a new
+         // independently approved state. Never bind a later confirmation to an old reply.
+         if(draft.progress?.pending)draft.progress={...draft.progress,pending:null};
          if('progress' in output&&output.progress&&validInvestigationProgress(output.progress)){
            const dependencies=[...new Set([...draft.sourceVersionIds,...progressSourceVersions(output.progress)])];
            if(dependencies.length<=12){draft.progress=output.progress;draft.sourceVersionIds=dependencies;}

@@ -35,6 +35,8 @@ function summarize(report:Report){
   entailmentChecks:allCaptured?sumKnown(captures.map(c=>c?.agentMetrics.entailmentChecks)):null,
   entailmentRejections:allCaptured?sumKnown(captures.map(c=>c?.agentMetrics.entailmentRejections)):null,
   claimShape:allCaptured&&captures.every(c=>c?.agentMetrics.verifierFailures!==undefined)?sumKnown(captures.map(c=>c?.agentMetrics.verifierFailures?.claim_shape??0)):null,
+  localPlanRejections:allCaptured?sumKnown(captures.map(c=>c?.plans?c.plans.filter(p=>p.phase==='local_rejected').length:null)):null,
+  memoryProposalsDiscarded:allCaptured?sumKnown(captures.map(c=>c?.agentMetrics.memoryProposalsDiscarded)):null,
   schemaInvalid:allCaptured&&captures.every(c=>c?.agentMetrics.verifierFailures!==undefined)?sumKnown(captures.map(c=>c?.agentMetrics.verifierFailures?.schema_invalid??0)):null,
   fallbacks:allCaptured?sumKnown(captures.map(c=>c?.agentMetrics.literalFallbacks)):null,
   durationMs:allCaptured?sumKnown(captures.map(c=>c?.agentMetrics.durationMs)):null,
