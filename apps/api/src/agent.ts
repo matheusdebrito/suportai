@@ -302,7 +302,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    // address. Return the conservative access-note answer directly.
    if(sources.length>0&&sources.every(s=>parseAccessNote(s.content))&&!pendingActions.length){
      const accessOnly=accessNoteGroundingFallback(contextualQuery,sources,preference==='complete');
-     if(accessOnly){literalFallbacks++;fallbackReason='model_rejected';return done({...accessOnly,pendingActions},'answered');}
+     if(accessOnly){literalFallbacks++;return done({...accessOnly,pendingActions},'answered');}
    }
    const planningAvailable=Boolean(semantic&&shouldVerify&&['knowledge','clarify'].includes(semantic.intent)&&sources.some(s=>!s.historical)&&!pendingActions.length);
    const closing=planningAvailable&&(finalAnswerNext||budget.steps>=budget.limits.maxSteps-3);
