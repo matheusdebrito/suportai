@@ -321,7 +321,7 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   }
   const partial=decision==='accepted_partial';
   const fullEvidence=resolved.versionIds.length>0&&resolved.versionIds.every(id=>
-   local.result.verdict==='supported'&&local.result.sources.some(s=>s.versionId===id&&!s.historical&&s.completeDocument===true));
+   local.result.verdict==='supported'&&local.result.sources.some(s=>s.versionId===id&&!s.historical&&(s.completeDocument===true||s.content.length<=500)));
   onTrace?.({providerDecision:decision,providerVerdict:'supported',providerIssue:partial?'missing_coverage':'none',
    coverage:partial?'partial':requireComplete?'complete':'not_applicable',...(requireComplete?{allFullDocumentsCited:fullEvidence}:{})});
   // Sufficient for this request does not imply a full procedure. Conversely
