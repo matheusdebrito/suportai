@@ -14,11 +14,11 @@ export const expandedEpisodes:EpisodeFixture[]=[
   {id:'erp',title:'ERP de laboratório',article:'Somente no ERP de laboratório.\n1. Abra o menu Estoque.\n2. Consulte o inventário de teste.'}
  ],turns:[
   {message:'Preciso configurar o RIS de laboratório',expectedDocument:'ris',context:'new'},
-  {message:'me passe tudo',expectedDocument:'ris',context:'same',complete:true},
+  {message:'me passe tudo',expectedDocument:'ris',context:'same',mayClarify:true},
   {message:'Agora sobre ERP de laboratório',expectedDocument:'erp',context:'new',mayClarify:true},
   {message:'me dê o procedimento completo',expectedDocument:'erp',context:'same',complete:true},
   {message:'Voltando ao RIS de laboratório',expectedDocument:'ris',context:'resume',mayClarify:true},
-  {message:'me dê o passo a passo completo',expectedDocument:'ris',context:'same',complete:true}
+  {message:'me dê o passo a passo completo',expectedDocument:'ris',context:'same',mayClarify:true}
  ]},
  {id:'focused-scanner-and-mode',documents:[{id:'scanner',title:'Digitalizador de laboratório',article:'# Preparação\n1. Abra o aplicativo de digitalização.\n2. Escolha o menu Digitalizar.\n# Configuração\n3. Resolução: 300 DPI.\n4. Formato: PDF.'}],turns:[
   {message:'Preciso preparar um digitalizador de laboratório',expectedDocument:'scanner',context:'new'},

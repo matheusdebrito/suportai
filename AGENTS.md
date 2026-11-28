@@ -50,7 +50,7 @@ O SuportAI é um assistente interno de conhecimento, com piloto em TI. A API con
 - Preserve as transições editoriais e a confirmação humana. Uma prévia exige confirmação para virar rascunho. Uma versão só entra na busca quando publicada por um aprovador autorizado e com indexação pronta.
 - Mantenha PDFs no fluxo de extração e indexação do worker. Preserve as restrições do parser isolado em produção. Use arquivos sintéticos nos testes, incluindo casos de falha ou reenvio quando a mudança afetar ingestão.
 - Mantenha `.env`, chaves, senhas, cookies, códigos temporários e URLs com credenciais fora de commits, PRs e saídas de ferramentas. Use `.env.example` para exemplos. Para conferir a configuração local, exiba apenas presença ou estado dos parâmetros.
-- Mantenha o processamento por IA externa desabilitado nos testes comuns. Uma chave disponível não autoriza envio de dados. Avaliações reais seguem o opt-in e a autorização de provedor e custos em [avaliação de RAG](docs/avaliacao-rag.md), com dados fictícios.
+- Mantenha o processamento por IA externa desabilitado nos testes comuns. Uma chave disponível não autoriza envio de dados. Avaliações reais seguem o opt-in e a autorização de provedor e custos em [avaliação de RAG](docs/avaliacao-rag.md), com dados fictícios. Quando uma tarefa exigir chamadas pagas a modelos, pergunte explicitamente ao usuário e obtenha autorização antes de executar; não bloqueie silenciosamente, mas não execute sem permissão.
 - Crie novas migrações numeradas em `apps/api/sql/`. Preserve os arquivos já aplicados, pois o migrador verifica o checksum. Faça testes e migrações de desenvolvimento em bancos descartáveis. Consulte o runbook e a autorização aplicável para intervenções em ambientes reais.
 
 ## Validação local
