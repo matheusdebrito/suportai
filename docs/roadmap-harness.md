@@ -300,9 +300,9 @@ H-T007/H-T010/H-T012/H-T015/H-T019: registrar motivos categóricos de rejeição
 
 Baseline real: 31/31 turnos, 16 checks históricos e 12 complementares reprovados; desafio de implicação 10/10. A causa estrutural é sintetizar em texto livre e depois reconstruir seleção e referências em outros contratos. Preservar RAG, autorização, vigência, isolamento, publicação humana, limites e auditoria. O caminho HTTP semântico executa a primeira consulta escolhida pelo interpretador, disponibiliza catálogo autorizado com IDs de spans estáveis por turno, e permite ao modelo selecionar, planejar e redigir em `compose_grounded_answer`. Revisão independente avalia a operação, cobertura, escopo e todas as referências propostas diante de todas as alternativas; auditoria estreita de paráfrases continua ativa. Respostas técnicas em prosa livre não são uma conclusão válida desse caminho. Caminho sem provedor e contratos anteriores usados por chamadas diretas permanecem como compatibilidade a ser revisada após evidência real. Fichas de acesso têm tratamento restrito já existente. O plano nunca permite escrita nem substitui revalidação de autorização no chat. Reserva até duas chamadas de revisão dentro do orçamento atual; fonte integral escolhida pelo modelo é lida sem chamada adicional ao LLM. A avaliação real e revisão humana continuam pendentes.
 
-- [ ] BRA-01 — Contrato de resposta planejada, IDs estáveis, seleção/síntese e revisão independente; CI e avaliação real pendentes.
-- [ ] BRA-02 — Progresso persistente e roteamento semântico sem reescrita lexical da decisão; implementar e validar.
-- [ ] BRA-03 — Medir qualidade/custo/latência, comparar baseline e executar homologação integral sem alterar as fixtures históricas.
+- [ ] BRA-01 — Contrato de resposta planejada, IDs estáveis, seleção/síntese e revisão independente; implementado e validado deterministicamente (typecheck + testes focados verdes); CI e avaliação real pendentes.
+- [ ] BRA-02 — Progresso persistente (migração 011) e roteamento semântico sem reescrita lexical da decisão; implementado e validado deterministicamente; avaliação real pendente.
+- [ ] BRA-03 — Medir qualidade/custo/latência, comparar baseline e executar homologação integral sem alterar as fixtures históricas; aguardando avaliação real.
 
 ### BRA-02 — Estado de progresso fundamentado
 
