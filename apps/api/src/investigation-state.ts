@@ -1,6 +1,7 @@
 import {pool,transaction} from './db.js';
 import {validDocumentId} from './agent-knowledge-tools.js';
 import {hasSecrets} from './knowledge.js';
+import {validInvestigationProgress,progressSourceVersions,type InvestigationProgress} from './investigation-progress.js';
 import {requireCurrentActor,type Actor} from './security.js';
 import type {PoolClient} from 'pg';
 
@@ -14,6 +15,7 @@ export type InvestigationDraft={
   openQuestions:string[];
   tests:{content:string;result?:string|null}[];
   sourceVersionIds:string[];
+  progress?:InvestigationProgress;
 };
 
 type InvestigationMetadata={id:string;revision:number;lastActivityAt:Date};
@@ -60,7 +62,7 @@ export async function listInvestigationSubjects(actor:Actor,conversationId:strin
 
 export async function readInvestigationState(actor:Actor,conversationId:string,id:string):Promise<InvestigationState|null>{
   const result=await pool.query<InvestigationState>(`SELECT i.id,i.revision,i.last_activity_at AS "lastActivityAt",
-    i.topic,i.equipment_or_system AS "equipmentOrSystem",i.environment,i.support_preference AS "supportPreference",
+    i.topic,i.equipment_or_system AS "equipmentOrSystem",i.environment,i.support_preference AS "supportPreference",i.progress,
     COALESCE(notes.facts,'{}') AS "reportedFacts",COALESCE(notes.hypotheses,'{}') AS hypotheses,
     COALESCE(notes.questions,'{}') AS "openQuestions",COALESCE(notes.tests,'[]') AS tests,
     ARRAY(SELECT src.version_id FROM investigation_sources src
@@ -75,7 +77,12 @@ export async function readInvestigationState(actor:Actor,conversationId:string,i
       FROM investigation_notes n WHERE n.investigation_id=i.id
     ) notes
     WHERE ${visibleInvestigation} AND i.id=$5`,[actor.id,conversationId,actor.auth_revision,actor.role,id]);
-  return result.rows[0]??null;
+  const row=result.rows[0];
+  if(!row)return null;
+  const {progress,...state}=row;
+  if(progress===null||progress===undefined)return state;
+  if(!validInvestigationProgress(progress)||progressSourceVersions(progress).some(id=>!state.sourceVersionIds.includes(id)))return null;
+  return {...state,progress};
 }
 
 /** Save a complete snapshot. Include every source on which the stored notes depend. */
@@ -91,6 +98,8 @@ export async function saveInvestigationState(
     {kind:'TEST',entries:tests}
   ];
   const sourceVersionIds=draft.sourceVersionIds.map(id=>id.toLowerCase());
+  if(draft.progress!==undefined&&(!validInvestigationProgress(draft.progress)||progressSourceVersions(draft.progress).some(id=>!sourceVersionIds.includes(id.toLowerCase()))))
+    throw Object.assign(new Error('Progresso de investigação inválido ou sem vínculo com fontes'),{statusCode:400});
   const state={...draft,sourceVersionIds,equipmentOrSystem:draft.equipmentOrSystem??null,
     environment:draft.environment??null,supportPreference:draft.supportPreference??'adaptive',tests};
   const details=[state.equipmentOrSystem,state.environment];
@@ -134,15 +143,16 @@ export async function saveInvestigationState(
     }
 
     const fields=[state.topic,state.equipmentOrSystem,state.environment,state.supportPreference];
+    const progress=state.progress===undefined?null:JSON.stringify(state.progress);
     const saved=update
-      ? await client.query<InvestigationMetadata>(`UPDATE investigations i SET topic=$6,equipment_or_system=$7,environment=$8,support_preference=$9,
+      ? await client.query<InvestigationMetadata>(`UPDATE investigations i SET topic=$6,equipment_or_system=$7,environment=$8,support_preference=$9,progress=$10::jsonb,
           revision=i.revision+1,last_activity_at=clock_timestamp()
           WHERE i.user_id=$1 AND i.conversation_id=$2 AND i.auth_revision=$3 AND i.id=$4 AND i.revision=$5
             AND ${activeInvestigation} RETURNING id,revision,last_activity_at AS "lastActivityAt"`,
-        [...scope,update.expectedRevision,...fields])
-      : await client.query<InvestigationMetadata>(`INSERT INTO investigations(user_id,conversation_id,auth_revision,topic,equipment_or_system,environment,support_preference,last_activity_at,id)
-          VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp(),COALESCE($8::uuid,gen_random_uuid())) RETURNING id,revision,last_activity_at AS "lastActivityAt"`,
-        [actor.id,conversationId,actor.auth_revision,...fields,target?.id??null]);
+        [...scope,update.expectedRevision,...fields,progress])
+      : await client.query<InvestigationMetadata>(`INSERT INTO investigations(user_id,conversation_id,auth_revision,topic,equipment_or_system,environment,support_preference,last_activity_at,id,progress)
+          VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp(),COALESCE($8::uuid,gen_random_uuid()),$9::jsonb) RETURNING id,revision,last_activity_at AS "lastActivityAt"`,
+        [actor.id,conversationId,actor.auth_revision,...fields,target?.id??null,progress]);
     const metadata=saved.rows[0];
     if(!metadata)return {status:'not_found'};
     if(update){

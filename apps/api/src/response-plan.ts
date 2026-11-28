@@ -4,17 +4,19 @@ import {indexEvidenceSpans,type GroundingClaim,type GroundingReviewIssue,reviewI
 import {hasInfrastructureSecrets,hasSecrets} from './knowledge.js';
 import {neutralQuestionCandidate} from './dialogue-review.js';
 import {safeProgressQuestion} from './support-dialogue.js';
+import {parseAccessNote} from './grounding-fallback.js';
+import {parseProgressProposal,progressProposalSchema,type ProgressProposal} from './investigation-progress.js';
 
 const kinds=['current','historical','comparison','question'] as const;
 type UnitKind=typeof kinds[number];
 export type PlannedUnit={kind:UnitKind;text:string;refs:string[]};
-export type ResponsePlan={operation:string;coverage:'sufficient'|'partial';units:PlannedUnit[]};
+export type ResponsePlan={operation:string;coverage:'sufficient'|'partial';units:PlannedUnit[];progress:ProgressProposal|null};
 type Passage={source:Source;text:string};
 type Entry={id:string;passage:number;quote:string};
 export type EvidenceSnapshot={
  passages:Passage[];
  entries:Map<string,Entry>;
- catalog:{documentId:string;versionId:string;versionNumber:number;title:string;ordinal:number;historical:boolean;completeDocument:boolean;spans:{id:string;text:string}[]}[];
+ catalog:{documentId:string;versionId:string;versionNumber:number;title:string;ordinal:number;historical:boolean;completeDocument:boolean;accessOnly:boolean;spans:{id:string;text:string}[]}[];
 };
 
 /** Turn-local IDs never refer to another passage. Evicted passages are no
@@ -23,7 +25,10 @@ export class TurnEvidenceIndex{
  private sequence=0;
  private identities=new Map<string,{prefix:string;text:string}>();
  snapshot(sources:readonly Source[]):EvidenceSnapshot{
-  const passages=sources.map(source=>({source,text:source.content.slice(0,source.completeDocument?10000:1800)}));
+  const passages=sources.map(source=>{
+   const note=parseAccessNote(source.content);
+   return {source:note?{...source,completeDocument:false}:source,text:note?note.quote??'':source.content.slice(0,source.completeDocument?10000:1800)};
+  });
   const entries=new Map<string,Entry>();
   const catalog=passages.map(({source,text},index)=>{
    const key=JSON.stringify([source.documentId,source.versionId,source.ordinal,source.historical===true]);
@@ -38,7 +43,7 @@ export class TurnEvidenceIndex{
     return {id,text:span.quote};
    });
    return {documentId:source.documentId,versionId:source.versionId,versionNumber:source.versionNumber,title:source.title,
-    ordinal:source.ordinal,historical:source.historical===true,completeDocument:source.completeDocument===true,spans};
+    ordinal:source.ordinal,historical:source.historical===true,completeDocument:source.completeDocument===true,accessOnly:!!parseAccessNote(source.content),spans};
   });
   return {passages,entries,catalog};
  }
@@ -49,7 +54,8 @@ const clean=(value:unknown,max:number):value is string=>typeof value==='string'&
 export const composeGroundedAnswerTool={
  type:'function',function:{name:'compose_grounded_answer',strict:true,
  description:'Conclua a consulta técnica numa proposta fundamentada. Escolha evidências aplicáveis, delimite a operação, planeje e redija em linguagem natural. Não copie documentos como estratégia de resposta. Use somente IDs do catálogo autorizado atual. Inclua todos os spans necessários, inclusive condições, escopo e valores. Não repita etapas concluídas. Se faltar conhecimento, pesquise, abra documentos ou esclareça antes de concluir. A proposta requer revisão independente.',
- parameters:{type:'object',additionalProperties:false,required:['operation','coverage','units'],properties:{
+ parameters:{type:'object',additionalProperties:false,required:['operation','coverage','units','progress'],properties:{
+  progress:progressProposalSchema,
   operation:{type:'string',description:'Operação específica realmente solicitada e documentada; não amplie para todo um sistema. A revisão decide se atende ao pedido.'},
   coverage:{type:'string',enum:['sufficient','partial'],description:'Suficiente para o objetivo atual ou parte confirmada de um pedido maior. Brevidade da fonte não significa insuficiência.'},
   units:{type:'array',items:{type:'object',additionalProperties:false,required:['kind','text','refs'],properties:{
@@ -62,8 +68,10 @@ export const composeGroundedAnswerTool={
 } satisfies OpenAI.Chat.Completions.ChatCompletionTool;
 export type ResolvedResponsePlan={plan:ResponsePlan;answer:string;units:{text:string;end:number}[];claims:GroundingClaim[];versionIds:string[]};
 export function resolveResponsePlan(raw:unknown,snapshot:EvidenceSnapshot):ResolvedResponsePlan|null{
- if(!exact(raw,['operation','coverage','units'])||!clean(raw.operation,200)||hasSecrets(raw.operation)||
+ if(!exact(raw,['operation','coverage','units','progress'])||!clean(raw.operation,200)||hasSecrets(raw.operation)||
     !['sufficient','partial'].includes(raw.coverage as string)||!Array.isArray(raw.units)||raw.units.length<1||raw.units.length>20)return null;
+ const progress=parseProgressProposal(raw.progress);
+ if(progress===undefined)return null;
  const units:PlannedUnit[]=[],claims:GroundingClaim[]=[],offsets:ResolvedResponsePlan['units']=[];
  const versions=new Set<string>();let answer='',questions=0,facts=0;
  for(const [i,item] of raw.units.entries()){
@@ -90,7 +98,7 @@ export function resolveResponsePlan(raw:unknown,snapshot:EvidenceSnapshot):Resol
   answer+=(i?'\n':'')+unit.text;offsets.push({text:unit.text,end:answer.length});
  }
  if(!facts||answer.length>3500||versions.size>4)return null;
- return {plan:{operation:raw.operation,coverage:raw.coverage as ResponsePlan['coverage'],units},answer,units:offsets,claims,versionIds:[...versions]};
+ return {plan:{operation:raw.operation,coverage:raw.coverage as ResponsePlan['coverage'],units,progress},answer,units:offsets,claims,versionIds:[...versions]};
 }
 
 const verdicts=['supported','unsupported','uncertain','conflict'] as const;
@@ -110,4 +118,4 @@ export function parsePlannedReview(raw:unknown):PlannedReview|null{
  }else if(result.issue==='none'||result.coverage!=='not_applicable')return null;
  return result;
 }
-export const PLANNING_POLICY='Ao concluir orientação técnica use compose_grounded_answer em chamada isolada. O catálogo atual tem IDs estáveis; escolha as evidências e redija na mesma proposta. Referencie todos os spans que sustentam cada unidade inteira. Não é necessário chamar select_knowledge antes de compor: a seleção decorre das evidências escolhidas. Use leitura integral ou seleção intermediária quando precisar examinar documentos. Explique, organize e adapte ao objetivo. Em pedidos amplos identifique a operação específica encontrada e preserve seu escopo, sem prometer configurar todo o sistema. Todos os passos referem-se à operação pertinente. Em atendimento guiado apresente só a próxima ação útil com condições indispensáveis e pergunta concreta de progresso, não oferta genérica. Responda diretamente ao dado pontual. Se a tentativa falhar, reformule com evidências ou esclareça a dúvida indispensável.';
+export const PLANNING_POLICY='Ao concluir orientação técnica use compose_grounded_answer em chamada isolada. O catálogo atual tem IDs estáveis; escolha as evidências e redija na mesma proposta. Referencie todos os spans que sustentam cada unidade inteira. Não é necessário chamar select_knowledge antes de compor: a seleção decorre das evidências escolhidas. Use leitura integral ou seleção intermediária quando precisar examinar documentos. Explique, organize e adapte ao objetivo. Em pedidos amplos identifique a operação específica encontrada e preserve seu escopo, sem prometer configurar todo o sistema. Todos os passos referem-se à operação pertinente. Em atendimento guiado apresente só a próxima ação útil com condições indispensáveis e pergunta concreta de progresso, não oferta genérica. Responda diretamente ao dado pontual. Use progress.previousResult apenas quando a mensagem atual realmente responder à pergunta pendente, com trecho literal e resultado relatado; progress.next relaciona uma única orientação e a pergunta que aguarda seu resultado. Nunca marque como realizada uma ação apenas sugerida. Fichas accessOnly contêm somente endereço e não instruem a operação; podem sustentar resposta parcial com limites, nunca credenciais. Se a tentativa falhar, reformule com evidências ou esclareça a dúvida indispensável.';

@@ -20,6 +20,7 @@ import {boundedRead,isDeadlineError,ReadDeadlineError} from './agent-deadline.js
 import {InvestigationPlan,type InvestigationMetrics} from './agent-investigation-plan.js';
 import {investigationContextMessage} from './investigation-dialogue.js';
 import type {InvestigationDraft} from './investigation-state.js';
+import {proposedProgress,type InvestigationProgress} from './investigation-progress.js';
 import {knowledgeSelectionTool,parseKnowledgeSelection,type KnowledgeSelection} from './knowledge-selection.js';
 import {semanticContext,semanticPreference,type SemanticTurn,type SemanticTurnResult} from './semantic-turn.js';
 import {reviewDialogueReply,neutralQuestionCandidate} from './dialogue-review.js';
@@ -41,7 +42,7 @@ const tools:OpenAI.Chat.Completions.ChatCompletionTool[]=[
  {type:'function',function:{name:'list_writable_spaces',description:'Lista espaços autorizados para preparar propostas de conhecimento; não altera nada.',parameters:{type:'object',properties:{},additionalProperties:false}}},
  {type:'function',function:{name:'prepare_article',description:'Prepara prévia de artigo solicitado explicitamente pelo usuário; requer confirmação humana posterior antes de criar rascunho.',parameters:{type:'object',properties:{spaceId:{type:'string'},title:{type:'string'},content:{type:'string'},documentId:{type:'string',description:'Documento a atualizar se aplicável'}},required:['spaceId','title','content'],additionalProperties:false}}}
 ];
-export type AgentOutput={answer:string;sources:Source[];pendingActions:{id:string;title:string;content:string;spaceName:string;documentId?:string;beforeContent?:string}[];metrics?:AgentMetrics&InvestigationMetrics};
+export type AgentOutput={answer:string;sources:Source[];progress?:InvestigationProgress;pendingActions:{id:string;title:string;content:string;spaceName:string;documentId?:string;beforeContent?:string}[];metrics?:AgentMetrics&InvestigationMetrics};
 export type EvaluationReview={candidate:string;verdict:'supported'|'unsupported'|'uncertain'|'conflict';reason?:GroundingFailure;issue?:GroundingReviewIssue;diagnostic?:VerificationTrace;durationMs:number;promptTokens:number;completionTokens:number;usageObserved:boolean};
 export type AgentOptions={verifyEvidence?:boolean;executeInterpretedLookup?:boolean;investigation?:InvestigationDraft;semantic?:SemanticTurn;semanticTurnStatus?:SemanticTurnResult['status'];budget?:AgentBudget;subjectCandidates?:string[];evaluationObserver?:(event:EvaluationReview)=>void};
 export async function respond(actor:Actor,conversationId:string,userMessage:string,history:{role:'user'|'assistant';content:string}[],provider:OpenAI|null=client,knowledgeSearch:typeof searchKnowledge=searchKnowledge,options:AgentOptions={}):Promise<AgentOutput>{
@@ -347,9 +348,6 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
        let reviewSnapshot=snapshot;
        let proposed=resolveResponsePlan(raw,reviewSnapshot);
        if(proposed){
-         // Preserve the established narrow, safe access-note behavior.
-         const accessOnly=accessNoteGroundingFallback(fallbackQuery,sources,preference==='complete');
-         if(accessOnly){literalFallbacks++;fallbackReason='model_rejected';return done({...accessOnly,pendingActions},'answered');}
          const requireComplete=preference==='complete'&&!focused;
          // The model's cited version choice, not ranking, determines which
          // full documents to read for a complete response. No extra LLM step.
@@ -371,7 +369,8 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
          }
          if(proposed){
            const local=validatePlannedGrounding(proposed,reviewSnapshot,userMessage,requireComplete);
-           let review:GroundingResult=local.result;
+           const progress=proposedProgress(proposed,reviewSnapshot,userMessage,options.investigation?.progress);
+           let review:GroundingResult=progress.valid?local.result:{verdict:'unsupported',reason:'claim_shape'};
            if(review.verdict==='supported'){
              // Reserve the independent review and (when nonliteral) audit.
              // Never initiate a verification that cannot be completed.
@@ -399,7 +398,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
              selection=proposed.versionIds.length?{versionIds:proposed.versionIds,sufficiency:proposed.plan.coverage}:undefined;
              if(selection){knowledgeSelectionAttempts++;knowledgeSelections++;}
              const answer=review.answer+(plan.readIssue()?'\n\nParte da consulta ficou indisponível. A resposta se limita às fontes verificadas.':'');
-             return done({answer,sources:review.sources,pendingActions},'answered');
+             return done({answer,sources:review.sources,pendingActions,...(progress.state?{progress:progress.state}:{})},'answered');
            }
            failure=review.reason;issue=review.issue;
          }else failure='invalid_reference';
@@ -531,8 +530,6 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      // On the HTTP semantic path, prose is not a technical conclusion. The
      // model must submit the evidence plan, not rely on citation reconstruction.
      if(requirePlannedReply&&planningAvailable){
-       const accessOnly=accessNoteGroundingFallback(fallbackQuery,sources,preference==='complete');
-       if(accessOnly){literalFallbacks++;fallbackReason='model_rejected';return done({...accessOnly,pendingActions},'answered');}
        if(!synthesisRecoveryAttempted&&budget.steps+3<=budget.limits.maxSteps&&!budget.stopCause()){
          synthesisRecoveryAttempted=true;recoveryReadOnly=true;finalAnswerNext=true;
          messages.push({role:'system',content:'Conclua pela ferramenta compose_grounded_answer com evidências explícitas, não em texto solto.'});continue;

@@ -303,3 +303,7 @@ Baseline real: 31/31 turnos, 16 checks históricos e 12 complementares reprovado
 - [ ] BRA-01 — Contrato de resposta planejada, IDs estáveis, seleção/síntese e revisão independente; CI e avaliação real pendentes.
 - [ ] BRA-02 — Progresso persistente e roteamento semântico sem reescrita lexical da decisão; implementar e validar.
 - [ ] BRA-03 — Medir qualidade/custo/latência, comparar baseline e executar homologação integral sem alterar as fixtures históricas.
+
+### BRA-02 — Estado de progresso fundamentado
+
+Nova migração 011: snapshot opcional de progresso, com recomendação pendente e até quatro resultados explicitamente relatados. A ferramenta de composição vincula uma recomendação e uma pergunta por índices de unidade; resultado anterior exige trecho literal da mensagem atual e etapa pendente. Revisão independente decide se a relação é semanticamente correta; backend valida origem, forma e dependências e persiste na mesma transação do turno. Nenhuma orientação do assistente se converte em teste executado. As versões citadas entram em investigation_sources; revogação, arquivamento, expiração e concorrência mantêm as barreiras existentes. Credenciais não entram no estado. Fichas de acesso no catálogo planejado expõem somente o endereço seguro, não login ou senha; são fontes parciais, avaliadas pelo modelo, sem reprodução literal automática. CI e avaliação real pendentes.

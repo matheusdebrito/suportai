@@ -13,7 +13,7 @@ const source=(title:string,content:string,completeDocument=false):Source=>({docu
 const tool=(name:string,args:unknown)=>({role:'assistant',content:null,tool_calls:[{id:'proposal',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
 const assistant=(data:unknown)=>({role:'assistant',content:JSON.stringify(data)});
 const review=(verdict='supported',issue='none',coverage='not_applicable')=>assistant({verdict,issue,coverage});
-const plan=(text:string,refs:string[],coverage='sufficient')=>tool('compose_grounded_answer',{operation:'Inspeção da bancada',coverage,units:[{kind:'current',text,refs}]});
+const plan=(text:string,refs:string[],coverage='sufficient')=>tool('compose_grounded_answer',{operation:'Inspeção da bancada',coverage,units:[{kind:'current',text,refs}],progress:null});
 function scripted(queue:((request:any)=>unknown|Promise<unknown>)[],requests:any[]=[]):OpenAI{
  return {chat:{completions:{create:async(request:any)=>{
   requests.push(request);const next=queue.shift();if(!next)throw Error('Unexpected model call');
@@ -67,7 +67,7 @@ test('last three calls are reserved for proposal, review and independent audit, 
 });
 test('complete response is synthesized and verified against the full source',async()=>{
  const doc=source('Inspeção','Confira a luz de estado.\nAbra o painel.',true);
- const model=scripted([req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',units:[
+ const model=scripted([req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',progress:null,units:[
   {kind:'current',text:'1. Verifique a luz indicadora.',refs:[catalog(req)[0].spans[0].id]},
   {kind:'current',text:'2. Abra o painel.',refs:[catalog(req)[0].spans[1].id]}]}),
   ()=>review('supported','none','complete'),()=>assistant({u1:'entailed'})]);
@@ -75,4 +75,20 @@ test('complete response is synthesized and verified against the full source',asy
  {semantic:decision({mode:'complete'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(out.metrics?.completeProcedureVerified,true);assert.equal(out.metrics?.sourceAlignedReviews,0);assert.equal(out.metrics?.literalFallbacks,0);
  assert.equal(out.sources[0].ordinal,-1);assert.match(out.answer,/Verifique a luz indicadora/);assert.match(out.answer,/Abra o painel/);
+});
+
+test('a guided proposal records only the recommended step and then the specific user-reported result',async()=>{
+ const doc=source('Inspeção','Confira a luz de estado.\nAbra o painel.');
+ const mk=(req:any,text:string,index:number,question:string,previousResult:unknown)=>tool('compose_grounded_answer',{
+  operation:'Inspeção',coverage:'sufficient',units:[{kind:'current',text,refs:[catalog(req)[0].spans[index].id]},
+  {kind:'question',text:question,refs:[]}],progress:{previousResult,next:{instructionUnit:1,questionUnit:2}}});
+ const first=await respond(actor,randomUUID(),'Me guie na inspeção',[],scripted([req=>mk(req,'Confira a luz de estado.',0,'A luz está acesa?',null),()=>review()]),async()=>[doc],
+ {semantic:decision({route:'new',topic:'Inspeção',mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.ok(first.progress?.pending);assert.deepEqual(first.progress.reports,[]);
+ const investigation={topic:'Inspeção',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[doc.versionId],progress:first.progress,supportPreference:'guided' as const};
+ const second=await respond(actor,randomUUID(),'Sim',[],scripted([req=>mk(req,'Abra o painel.',1,'Apareceu a tela?',{outcome:'reported_success',quote:'Sim'}),()=>review()]),async()=>[doc],
+ {semantic:decision({route:'existing',investigationId:randomUUID(),mode:'inherit'}),investigation,executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(second.progress?.reports[0].quote,'Sim');assert.equal(second.progress?.reports[0].step.instruction,'Confira a luz de estado.');
+ assert.equal(second.progress?.pending?.instruction,'Abra o painel.');
+ assert.equal(second.progress?.reports.length,1);
 });

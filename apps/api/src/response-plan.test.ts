@@ -6,7 +6,7 @@ import type {Source} from './retrieval.js';
 import {TurnEvidenceIndex,resolveResponsePlan,parsePlannedReview} from './response-plan.js';
 import {validatePlannedGrounding,verifyPlannedGrounding} from './agent-verifier.js';
 const source=(title:string,content:string,completeDocument=false):Source=>({documentId:randomUUID(),versionId:randomUUID(),versionNumber:1,title,ordinal:completeDocument?-1:0,content,score:1,completeDocument});
-const proposal=(text:string,refs:string[],coverage:'sufficient'|'partial'='sufficient')=>({operation:'Inspeção',coverage,units:[{kind:'current',text,refs}]});
+const proposal=(text:string,refs:string[],coverage:'sufficient'|'partial'='sufficient')=>({operation:'Inspeção',coverage,units:[{kind:'current',text,refs}],progress:null});
 const provider=(value:unknown,calls:any[]=[])=>({chat:{completions:{create:async(req:any)=>{calls.push(req);return {choices:[{message:{content:JSON.stringify(value)},finish_reason:'stop'}]};}}}}) as unknown as OpenAI;
 test('evidence identifiers survive reordering but never grant access to evicted or replaced passages',()=>{
  const index=new TurnEvidenceIndex(),a=source('A','Abra o painel.'),b=source('B','Confira a proteção.');
@@ -41,6 +41,9 @@ test('independent reviewer sees alternatives and can reject a perfectly cited wr
 });
 test('planned access-only note cannot disclose a login or password through answer or excerpt',()=>{
  const snap=new TurnEvidenceIndex().snapshot([source('Acesso','IP: 192.0.2.40 login: conta-fixture senha: valor-fixture')]);
+ assert.deepEqual(snap.catalog[0].spans.map(s=>s.text),['IP: 192.0.2.40']);
+ assert.equal(snap.catalog[0].accessOnly,true);
+ assert.doesNotMatch(JSON.stringify(snap.catalog),/conta-fixture|valor-fixture/);
  const resolved=resolveResponsePlan(proposal('Use valor-fixture.',[snap.catalog[0].spans[0].id]),snap)!;
  assert.deepEqual(validatePlannedGrounding(resolved,snap,'Como acesso?',false).result,{verdict:'unsupported',reason:'unsupported_literal'});
 });

@@ -59,7 +59,7 @@ function eligibleSource(question:string,sources:Source[],allowGeneric=false):Sou
  return best;
 }
 type FallbackResult={answer:string;sources:Source[]};
-type AccessNote={ip?:string;quote?:string};
+type AccessNote={ip?:string;quote?:string;privateValues?:string[]};
 /** A short record consisting entirely of access fields is not a procedure.
  * Parse only unambiguous key/value notes; never infer a menu or an operation
  * from a title. In particular, an unqualified password is not evidence that
@@ -86,7 +86,7 @@ export function parseAccessNote(content:string):AccessNote|null{
    if(!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(value)||value.split('.').some(part=>Number(part)>255))return null;
    note.ip=value;
    note.quote=text.slice(match.index!,end).trim();
-  }
+  }else note.privateValues=[...(note.privateValues??[]),...value.split(/\s+ou\s+/i)];
  }
  return note;
 }

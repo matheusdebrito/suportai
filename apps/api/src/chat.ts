@@ -9,6 +9,7 @@ import {safeErrorType} from './safe-errors.js';
 import {withConversationTurnLock} from './conversation-lock.js';
 import {listInvestigationSubjects,readInvestigationState,saveInvestigationState,visibleInvestigationVersions} from './investigation-state.js';
 import {routeInvestigation,selectActiveInvestigation,updateInvestigationFromMessage} from './investigation-dialogue.js';
+import {progressSourceVersions,validInvestigationProgress} from './investigation-progress.js';
 import {recordTurnTelemetry} from './telemetry.js';
 import {client} from './llm.js';
 import {AgentBudget} from './agent-budget.js';
@@ -253,6 +254,12 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
        const conversation=await c.query('SELECT id FROM conversations WHERE id=$1 AND user_id=$2 FOR SHARE',[id,a.id]);
        if(!conversation.rowCount)throw Object.assign(new Error('Conversa removida'),{statusCode:404});
        if(investigationId && draft){
+         // Store the model's approved step state only with all its provenance.
+         // A capacity limit may omit the new snapshot, never its dependencies.
+         if('progress' in output&&output.progress&&validInvestigationProgress(output.progress)){
+           const dependencies=[...new Set([...draft.sourceVersionIds,...progressSourceVersions(output.progress)])];
+           if(dependencies.length<=12){draft.progress=output.progress;draft.sourceVersionIds=dependencies;}
+         }
          const state=await saveInvestigationState(a,id,draft,{id:investigationId,expectedRevision:investigation?.revision??null},c);
          if(state.status!=='saved')return null;
        }
