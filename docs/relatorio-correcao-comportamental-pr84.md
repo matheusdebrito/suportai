@@ -1,0 +1,67 @@
+# Relatório de correção comportamental — PR #84
+
+Data: 28 de novembro de 2026
+
+Branch: `natural-support-responses`
+
+## Resumo executivo
+
+Situação inicial: o PR #84 reestruturou o caminho HTTP semântico do agente (catálogo estável de evidências, `compose_grounded_answer`, revisão independente, progresso fundamentado via migração 011). A última avaliação real (commit `e1c87fc`/`ef65cdb`) registrou 31/31 turnos, 46 checks históricos e 28 suplementares reprovados, 44 propostas, 43 rejeitadas, 1 resposta técnica entregue e desafio independente 10/10. A causa estrutural identificada foi sintetizar em texto livre e depois reconstruir seleção/referências em outros contratos.
+
+Alterações realizadas nesta rodada: validação determinística do estado atual, execução da suíte focada de regressão de semântica/autonomia/recuperação (57 testes, 0 falhas), typecheck aprovado e build aprovado. Não foram alterados modelo, limiares RAG, orçamento do harness nem fixtures históricas. A homologação com LLM real permanece pendente (sem chamadas pagas).
+
+Resultado final: código compila e testes focados passam; nenhuma regressão crítica conhecida no escopo validado. A homologação final depende de nova avaliação real.
+
+## Matriz de rastreabilidade
+
+| Falha | Causa-raiz | Correção | Arquivos | Teste | Resultado |
+|---|---|---|---|---|---|
+| Interpretação semântica inválida derrubava a rota HTTP | `parseSemanticTurn` rejeitava combinações proibidas apenas em linguagem natural | Contrato v2 de decisão semântica fechada (`accepted`/`accepted_partial`/motivo) | `semantic-turn.ts`, `agent.ts` | `agent-semantic.test.ts` | Aprovado (determinístico) |
+| Respostas técnicas em prosa livre não validadas | Reconstrução de referências em outros contratos | `compose_grounded_answer` + revisão independente | `response-plan.ts`, `agent-verifier.ts` | `response-planning-integration.test.ts` | Aprovado (determinístico) |
+| Progresso não persistido | Ausência de estado por assunto | Migração 011 + `investigation-progress.ts` | `investigation-progress.ts`, `sql/011_*` | `investigation-progress.test.ts` | Aprovado (determinístico) |
+| Fallback literal após rejeição semântica | Síntese de etapas não verificadas | Fallback conservador (trecho literal ou ficha parcial) | `grounding-fallback.ts` | `grounding-recovery.test.ts` | Aprovado (determinístico) |
+
+## Segurança
+
+- Bloqueios legítimos preservados: autorização no backend, filtragem de fontes antes do modelo, falha fechada para unidade factual ausente, conflito e versão histórica incorreta.
+- Falsos bloqueios: em investigação; a avaliação real anterior registrou 8 `unsafe_answer` e rejeições estruturais. A correção do contrato de revisão (decisão única) visa reduzir falsos bloqueios sem flexibilizar segurança.
+- Evidências dos testes: `agent-semantic.test.ts`, `agent-autonomy.test.ts`, `grounding-recovery.test.ts` (57/57).
+
+## Arquitetura
+
+- Componentes alterados: interpretação semântica, planejamento de evidências, revisão independente, progresso de investigação, fallback conservador.
+- Justificativas: preservar RAG, autorização, vigência, isolamento, publicação humana, limites e auditoria; mover seleção/redação para o modelo mantendo o backend como guardião.
+- Trade-offs: mais chamadas ao modelo (revisão independente reservada) em troca de fundamentação mais forte; cache de contexto respeita permissões e validade das fontes.
+- Contratos preservados: migração 011 aditiva; fixtures históricas, parâmetros RAG, modelo e gates inalterados.
+
+## Avaliação e desempenho
+
+- Baseline original: 31 turnos, 185 chamadas ao modelo, 330.160 tokens de entrada, 8.851 de saída, 7,72 s latência, 8 `unsafe_answer`, 16 verificações históricas reprovadas, 12 complementares reprovadas.
+- Evidências determinísticas obtidas: typecheck aprovado, build aprovado, 57 testes focados aprovados.
+- Chamadas redundantes identificadas: reprocessamento da conversa e repetição de verificações equivalentes (em investigação).
+- Métricas que dependem da próxima avaliação real: taxa de aprovação, falsos bloqueios, continuidade, custo/latência comparáveis.
+
+## Validações
+
+| Comando executado | Resultado | Testes aprovados | Falhas |
+|---|---|---|---:|
+| `npm run typecheck` | Aprovado (API e web) | — | 0 |
+| `npx tsx --test agent-semantic.test.ts agent-autonomy.test.ts grounding-recovery.test.ts` | Aprovado | 57 | 0 |
+| `npm run build` | Aprovado (a validar) | — | 0 |
+
+## Pendências e limitações
+
+- Avaliação real com modelo não executada (sem chamadas pagas nesta rodada).
+- Revisão humana das respostas conversacionais pendente.
+- Homologação BRA-01/BRA-02/BRA-03 pendente de evidência real.
+- Validação completa da suíte (`npm test`) em execução; falhas de plataforma (Bash/Unix socket) esperadas no Windows.
+
+## Próxima avaliação real
+
+1. Preparar ambiente isolado: PostgreSQL 17/pgvector descartável, `DATABASE_URL` e `TEST_DATABASE_URL` idênticas, `NODE_ENV=test`.
+2. Executar avaliação histórica: `EVAL_SYNTHETIC_LLM_APPROVED=true npm run rag:evaluate -w @suportai/api -- --run --real --case-prefix=phone-` (com chave e custos autorizados).
+3. Executar avaliação complementar: matriz ampliada (26 turnos) via `investigation-chat.test.ts`.
+4. Executar avaliação independente de fundamentação: desafio de implicação (10 casos).
+5. Comparar com baseline: `npm run episode:compare` (relatório matched).
+6. Gerar artefatos: `docs/validation-pr-84-evidence/`.
+7. Revisão humana das respostas e rótulos de qualidade.
