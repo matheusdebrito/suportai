@@ -29,3 +29,11 @@ test('quality flags repeated questions independently of line breaks or citations
  assert.equal(q.repeatedQuestions,1);
  assert.equal(episodeQuality('Apareceu outra tela?','Confira o painel.',['Apareceu a tela?']).repeatedQuestions,0);
 });
+
+test('planned-response limitation is detected without rewriting the historical partial-warning metric',()=>{
+ const answer='Abra o painel. [1]\n\nA orientação se limita à parte documentada do pedido.';
+ const quality=episodeQuality(answer,'Abra o painel.',[]);
+ assert.equal(quality.partialWarning,false);
+ assert.equal(quality.explicitLimitation,true);
+ assert.deepEqual(completeProcedureChecks(answer,[{ordinal:-1}],'complete',true),['procedure_completeness_not_confirmed']);
+});

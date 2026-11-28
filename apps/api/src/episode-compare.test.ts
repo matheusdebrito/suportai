@@ -30,3 +30,11 @@ test('comparison preserves unknown question counts in historical reports',()=>{
  assert.equal(result.delta.repeatedQuestions,null);
  assert.equal(compareEpisodeReports({...current,commit:'baseline'},current).delta.repeatedQuestions,0);
 });
+
+test('new limitation metric stays unknown in reports using the old quality contract',()=>{
+ const current={...report,commit:'current',turns:[{message:'consulta',quality:{...quality,explicitLimitation:true}}]};
+ const result=compareEpisodeReports(report,current);
+ assert.equal(result.baseline.explicitLimitations,null);
+ assert.equal(result.current.explicitLimitations,1);
+ assert.equal(result.delta.explicitLimitations,null);
+});

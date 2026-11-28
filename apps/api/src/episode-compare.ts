@@ -5,7 +5,7 @@ import type {TurnCapture} from './episode-harness.js';
 import type {episodeQuality} from './episode-quality.js';
 import {summarizeReviews,type TurnReview} from './episode-review.js';
 // Historical reports predate the repeated-question metric.
-type Quality=Omit<ReturnType<typeof episodeQuality>,'repeatedQuestions'>&{repeatedQuestions?:number};
+type Quality=Omit<ReturnType<typeof episodeQuality>,'repeatedQuestions'|'explicitLimitation'>&{repeatedQuestions?:number;explicitLimitation?:boolean};
 type Turn={message:string;quality:Quality;capture?:TurnCapture|null};
 type Report={mode:string;model:string;embeddingModel:string;temperature:number;limits:unknown;corpusHash:string;commit:string;complete?:boolean;expectedTurnCount?:number;turns:Turn[];ranking?:{recall:number|null;precision:number;mrr:number}};
 type Labels={origin:'ai'|'human';rows:TurnReview[]};
@@ -25,6 +25,7 @@ function summarize(report:Report){
   boilerplate:sumKnown(turns.map(t=>Number(t.quality.boilerplate))),
   escapedMarkdown:sumKnown(turns.map(t=>Number(t.quality.escapedMarkdown))),
   partialWarnings:sumKnown(turns.map(t=>Number(t.quality.partialWarning))),
+  explicitLimitations:sumKnown(turns.map(t=>typeof t.quality.explicitLimitation==='boolean'?Number(t.quality.explicitLimitation):null)),
   recall:report.ranking?.recall??null,precision:report.ranking?.precision??null,mrr:report.ranking?.mrr??null,
   modelSteps:allCaptured?sumKnown(captures.map(c=>c?.agentMetrics.steps)):null,
   plannedResponses:allCaptured?sumKnown(captures.map(c=>c?.agentMetrics.plannedResponses)):null,

@@ -56,3 +56,7 @@ Referências são aos IDs/ordem dos episódios nos JSON originais. A classifica�
 ## Próximo gate
 
 Implementar diagnósticos categóricos, resposta independente de memória auxiliar inválida quando segura, contrato simples de objetivo atual, contexto de progressão e retomada, prova integral e regressões determinísticas. Manter RAG, modelo, orçamento, auditoria independente, autorização e fixtures. Replays exatos somente onde há candidato e evidências suficientes; payloads não registrados serão representações sintéticas identificadas. CI do novo commit obrigatório antes de pedir nova rodada paga. Homologação não concluída.
+
+## Defeito comprovado na métrica de aviso parcial
+
+O relatório 43aa15c contém respostas com o aviso literal "A orientação se limita à parte documentada do pedido.", mas `quality.partialWarning` é false, pois a expressão do harness reconhecia apenas a formulação anterior. Isso é falso negativo da métrica, não prova de completude. Preservar a métrica histórica e acrescentar `explicitLimitation` versionada, com null em comparações sem observação anterior. A checagem de completude agora reconhece também os avisos explícitos da nova arquitetura; os checks históricos não são afrouxados. Regressão determinística cobre aviso com certificação contraditória.

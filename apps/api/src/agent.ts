@@ -307,7 +307,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      : turn===0&&semanticLookupRequired&&budget.searches===0 ? {type:'function' as const,function:{name:'search_knowledge'}}
      : turn===0&&forceLookup&&budget.searches===0 ? ('required' as const) : ('auto' as const);
    const candidateTools=sources.length?[...tools,...(requirePlannedReply?[]:[knowledgeSelectionTool]),...(planningAvailable?[composeGroundedAnswerTool]:[])]:tools;
-   const readOnlyTools=new Set(['search_knowledge','get_knowledge_document','list_document_versions','select_knowledge','ask_clarification','compose_grounded_answer']);
+   const readOnlyTools=new Set(['search_knowledge','get_knowledge_document','list_document_versions',...(requirePlannedReply?[]:['select_knowledge']),'ask_clarification','compose_grounded_answer']);
    const availableTools=closing?candidateTools.filter(t=>t.type==='function'&&['compose_grounded_answer','ask_clarification'].includes(t.function.name)):
      recoveryReadOnly||requirePlannedReply&&semanticKnowledge?candidateTools.filter(t=>t.type==='function'&&readOnlyTools.has(t.function.name)):candidateTools;
    const snapshot=evidenceIndex.snapshot([...sources,...historicalSources]);
