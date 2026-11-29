@@ -1,0 +1,1280 @@
+{
+  "mode": "real-http",
+  "architecture": "evidence_plan_v2",
+  "model": "gpt-4.1-mini",
+  "embeddingModel": "text-embedding-3-small",
+  "temperature": 0.2,
+  "limits": {
+    "maxSteps": 8,
+    "maxSearches": 5,
+    "maxToolsPerStep": 4,
+    "maxSources": 12,
+    "maxElapsedMs": 60000,
+    "maxTokensPerCall": 1800,
+    "maxCompletionTokens": 9000,
+    "maxTotalTokens": 40000,
+    "maxRepeatedSearches": 2,
+    "maxSearchFailures": 2
+  },
+  "corpusHash": "669005f2f335bfe15218a29ac29a3c8b5a55cb9edcb3d67343db9b82f4657e43",
+  "commit": null,
+  "ranking": {
+    "recall": 1,
+    "precision": 1,
+    "mrr": 1
+  },
+  "turns": [
+    {
+      "message": "Preciso configurar um telefone de laboratório",
+      "answer": "Para configurar um telefone de laboratório, primeiro consulte o IP no menu Status do telefone.\nDepois, abra esse IP no navegador de um computador conectado à mesma rede.\nUse a senha padrão 'admin' para acessar as configurações.\nPor fim, ative a opção 'Account Active' para YES para completar a configuração. [1]",
+      "sources": [
+        {
+          "documentId": "087bc233-d076-409d-b409-a7fe91697b29",
+          "versionId": "fa842f23-596b-478b-b194-4681ed1dea0e",
+          "versionNumber": 1,
+          "title": "Telefone de laboratório",
+          "ordinal": 0,
+          "excerpts": [
+            "1. Consulte o IP no menu Status.",
+            "2. Abra o IP no navegador.",
+            "3. Use a senha padrão admin.",
+            "4. Ative Account Active: YES."
+          ]
+        }
+      ],
+      "states": [
+        {
+          "id": "0d4d891d-d5c2-4fe4-9323-8aa0952e56da",
+          "topic": "Configuração de telefone de laboratório",
+          "support_preference": "guided",
+          "persistedProgress": null
+        }
+      ],
+      "capture": {
+        "agentMetrics": {
+          "steps": 4,
+          "searches": 1,
+          "repeatedSearches": 0,
+          "searchFailures": 0,
+          "toolCalls": 2,
+          "promptTokens": 6093,
+          "completionTokens": 254,
+          "durationMs": 5156,
+          "stopReason": "answered",
+          "readAttempts": 1,
+          "readsWithNewEvidence": 1,
+          "evidenceCount": 1,
+          "emptyReads": 0,
+          "duplicateReads": 0,
+          "readTimeouts": 0,
+          "unavailableReads": 0,
+          "inaccessibleReads": 0,
+          "stalledSteps": 0,
+          "clarificationRequests": 0,
+          "conflicts": 0,
+          "blockedWriteRetries": 0,
+          "verifierChecks": 2,
+          "verifierRejections": 0,
+          "verifierRepairs": 0,
+          "sourceAlignedReviews": 0,
+          "entailmentChecks": 1,
+          "entailmentRejections": 0,
+          "plannedResponses": 1,
+          "plannedResponseRejections": 0,
+          "plannedResponseAccepted": 1,
+          "interpretedLookups": 1,
+          "memoryProposalsDiscarded": 0,
+          "completeProcedureVerified": false,
+          "recoverySearches": 0,
+          "literalFallbacks": 0,
+          "adaptiveRewrites": 0,
+          "nonclaimsRemoved": 0,
+          "unsupportedUnits": 0,
+          "supportPreference": "guided",
+          "semanticTurnStatus": "accepted",
+          "semanticRoute": "new",
+          "semanticIntent": "knowledge",
+          "semanticObservations": 1,
+          "semanticResponseGoal": "guided",
+          "selectionRequired": 0,
+          "conflictRecoveries": 0,
+          "clarificationChecks": 0,
+          "knowledgeSelectionAttempts": 1,
+          "knowledgeSelections": 1,
+          "knowledgeSelectionRejections": 0,
+          "knowledgeSelectionInvalidations": 0,
+          "selectedKnowledgeVersions": 1,
+          "knowledgeSufficiency": "sufficient",
+          "verifierFailures": {}
+        },
+        "retrieval": [
+          {
+            "query": "Como configurar um telefone de laboratório?",
+            "ranked": [
+              {
+                "versionId": "fa842f23-596b-478b-b194-4681ed1dea0e",
+                "ordinal": 0,
+                "score": 1.327544763177967
+              }
+            ],
+            "metrics": {
+              "recall": 1,
+              "precision": 1,
+              "mrr": 1
+            },
+            "chunkMetrics": {
+              "recall": 1,
+              "precision": 1,
+              "mrr": 1
+            }
+          }
+        ],
+        "review": [
+          {
+            "candidate": "Para configurar um telefone de laboratório, primeiro consulte o IP no menu Status do telefone.\nDepois, abra esse IP no navegador de um computador conectado à mesma rede.\nUse a senha padrão 'admin' para acessar as configurações.\nPor fim, ative a opção 'Account Active' para YES para completar a configuração.",
+            "proposedVersionIds": [
+              "fa842f23-596b-478b-b194-4681ed1dea0e"
+            ],
+            "verdict": "supported",
+            "diagnostic": {
+              "contract": "planned_grounding_review_v2",
+              "providerDecision": "accepted",
+              "providerVerdict": "supported",
+              "providerIssue": "none",
+              "coverage": "not_applicable"
+            },
+            "durationMs": 621,
+            "promptTokens": 1702,
+            "completionTokens": 5,
+            "usageObserved": true
+          },
+          {
+            "candidate": "Para configurar um telefone de laboratório, primeiro consulte o IP no menu Status do telefone.\nDepois, abra esse IP no navegador de um computador conectado à mesma rede.\nUse a senha padrão 'admin' para acessar as configurações.\nPor fim, ative a opção 'Account Active' para YES para completar a configuração.",
+            "verdict": "supported",
+            "diagnostic": {
+              "contract": "grounding_entailment_v1",
+              "entailmentRejectedUnits": 0
+            },
+            "durationMs": 732,
+            "promptTokens": 565,
+            "completionTokens": 25,
+            "usageObserved": true
+          }
+        ],
+        "plans": [
+          {
+            "phase": "review_ready",
+            "versionIds": [
+              "fa842f23-596b-478b-b194-4681ed1dea0e"
+            ],
+            "plan": {
+              "operation": "Configurar telefone de laboratório",
+              "coverage": "sufficient",
+              "units": [
+                {
+                  "kind": "current",
+                  "text": "Para configurar um telefone de laboratório, primeiro consulte o IP no menu Status do telefone.",
+                  "refs": [
+                    "e1s2"
+                  ]
+                },
+                {
+                  "kind": "current",
+                  "text": "Depois, abra esse IP no navegador de um computador conectado à mesma rede.",
+                  "refs": [
+                    "e1s3"
+                  ]
+                },
+                {
+                  "kind": "current",
+                  "text": "Use a senha padrão 'admin' para acessar as configurações.",
+                  "refs": [
+                    "e1s4"
+                  ]
+                },
+                {
+                  "kind": "current",
+                  "text": "Por fim, ative a opção 'Account Active' para YES para completar a configuração.",
+                  "refs": [
+                    "e1s5"
+                  ]
+                }
+              ],
+              "progress": null
+            },
+            "evidence": [
+              {
+                "documentId": "087bc233-d076-409d-b409-a7fe91697b29",
+                "versionId": "fa842f23-596b-478b-b194-4681ed1dea0e",
+                "versionNumber": 1,
+                "title": "Telefone de laboratório",
+                "ordinal": 0,
+                "historical": false,
+                "completeDocument": false,
+                "accessOnly": false,
+                "spans": [
+                  {
+                    "id": "e1s1",
+                    "text": "Configuração do telefone de laboratório."
+                  },
+                  {
+                    "id": "e1s2",
+                    "text": "1. Consulte o IP no menu Status."
+                  },
+                  {
+                    "id": "e1s3",
+                    "text": "2. Abra o IP no navegador."
+                  },
+                  {
+                    "id": "e1s4",
+                    "text": "3. Use a senha padrão admin."
+                  },
+                  {
+                    "id": "e1s5",
+                    "text": "4. Ative Account Active: YES."
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "interpretation": {
+          "route": "new",
+          "investigationId": null,
+          "topic": "Configuração de telefone de laboratório",
+          "intent": "knowledge",
+          "query": "Como configurar um telefone de laboratório?",
+          "equipment": "telefone de laboratório",
+          "environment": null,
+          "observations": [
+            {
+              "kind": "fact",
+              "quote": "Preciso configurar um telefone de laboratório",
+              "result": null
+            }
+          ],
+          "mode": "guided",
+          "focused": false
+        },
+        "selection": {
+          "expectedVersionIds": [
+            "fa842f23-596b-478b-b194-4681ed1dea0e"
+          ],
+          "finalVersionIds": [
+            "fa842f23-596b-478b-b194-4681ed1dea0e"
+          ],
+          "exactMatch": true,
+          "proposals": [
+            {
+              "versionIds": [
+                "fa842f23-596b-478b-b194-4681ed1dea0e"
+              ],
+              "exactMatch": true,
+              "verdict": "supported"
+            }
+          ]
+        }
+      },
+      "routing": {
+        "status": "accepted",
+        "decision": {
+          "route": "new",
+          "investigationId": null,
+          "topic": "Configuração de telefone de laboratório",
+          "intent": "knowledge",
+          "query": "Como configurar um telefone de laboratório?",
+          "equipment": "telefone de laboratório",
+          "environment": null,
+          "observations": [
+            {
+              "kind": "fact",
+              "quote": "Preciso configurar um telefone de laboratório",
+              "result": null
+            }
+          ],
+          "mode": "guided",
+          "focused": false
+        },
+        "steps": 1,
+        "promptTokens": 1437,
+        "completionTokens": 72
+      },
+      "quality": {
+        "literalOverlap": 0.021739130434782608,
+        "repeatedLines": 0,
+        "repeatedQuestions": 0,
+        "boilerplate": false,
+        "escapedMarkdown": false,
+        "partialWarning": false,
+        "explicitLimitation": false,
+        "sentenceCount": 5
+      }
+    },
+    {
+      "message": "sim",
+      "answer": "Após ativar a opção 'Account Active' para YES, a configuração do telefone de laboratório está concluída segundo as instruções oficiais. [1]",
+      "sources": [
+        {
+          "documentId": "087bc233-d076-409d-b409-a7fe91697b29",
+          "versionId": "fa842f23-596b-478b-b194-4681ed1dea0e",
+          "versionNumber": 1,
+          "title": "Telefone de laboratório",
+          "ordinal": 0,
+          "excerpts": [
+            "4. Ative Account Active: YES."
+          ]
+        }
+      ],
+      "states": [
+        {
+          "id": "0d4d891d-d5c2-4fe4-9323-8aa0952e56da",
+          "topic": "Configuração de telefone de laboratório",
+          "support_preference": "guided",
+          "persistedProgress": null
+        }
+      ],
+      "capture": {
+        "agentMetrics": {
+          "steps": 4,
+          "searches": 1,
+          "repeatedSearches": 0,
+          "searchFailures": 0,
+          "toolCalls": 2,
+          "promptTokens": 6455,
+          "completionTokens": 187,
+          "durationMs": 4435,
+          "stopReason": "answered",
+          "readAttempts": 1,
+          "readsWithNewEvidence": 1,
+          "evidenceCount": 1,
+          "emptyReads": 0,
+          "duplicateReads": 0,
+          "readTimeouts": 0,
+          "unavailableReads": 0,
+          "inaccessibleReads": 0,
+          "stalledSteps": 0,
+          "clarificationRequests": 0,
+          "conflicts": 0,
+          "blockedWriteRetries": 0,
+          "verifierChecks": 2,
+          "verifierRejections": 0,
+          "verifierRepairs": 0,
+          "sourceAlignedReviews": 0,
+          "entailmentChecks": 1,
+          "entailmentRejections": 0,
+          "plannedResponses": 1,
+          "plannedResponseRejections": 0,
+          "plannedResponseAccepted": 1,
+          "interpretedLookups": 1,
+          "memoryProposalsDiscarded": 0,
+          "completeProcedureVerified": false,
+          "recoverySearches": 0,
+          "literalFallbacks": 0,
+          "adaptiveRewrites": 0,
+          "nonclaimsRemoved": 0,
+          "unsupportedUnits": 0,
+          "supportPreference": "guided",
+          "semanticTurnStatus": "accepted",
+          "semanticRoute": "existing",
+          "semanticIntent": "knowledge",
+          "semanticObservations": 1,
+          "semanticResponseGoal": "guided",
+          "selectionRequired": 0,
+          "conflictRecoveries": 0,
+          "clarificationChecks": 0,
+          "knowledgeSelectionAttempts": 1,
+          "knowledgeSelections": 1,
+          "knowledgeSelectionRejections": 0,
+          "knowledgeSelectionInvalidations": 0,
+          "selectedKnowledgeVersions": 1,
+          "knowledgeSufficiency": "sufficient",
+          "verifierFailures": {}
+        },
+        "retrieval": [
+          {
+            "query": "Qual o próximo passo para configurar o telefone de laboratório após ativar a opção 'Account Active' para YES?",
+            "ranked": [
+              {
+                "versionId": "fa842f23-596b-478b-b194-4681ed1dea0e",
+                "ordinal": 0,
+                "score": 1.36549790960379
+              }
+            ],
+            "metrics": {
+              "recall": 1,
+              "precision": 1,
+              "mrr": 1
+            },
+            "chunkMetrics": {
+              "recall": 1,
+              "precision": 1,
+              "mrr": 1
+            }
+          }
+        ],
+        "review": [
+          {
+            "candidate": "Após ativar a opção 'Account Active' para YES, a configuração do telefone de laboratório está concluída segundo as instruções oficiais.",
+            "proposedVersionIds": [
+              "fa842f23-596b-478b-b194-4681ed1dea0e"
+            ],
+            "verdict": "supported",
+            "diagnostic": {
+              "contract": "planned_grounding_review_v2",
+              "providerDecision": "accepted",
+              "providerVerdict": "supported",
+              "providerIssue": "none",
+              "coverage": "not_applicable"
+            },
+            "durationMs": 714,
+            "promptTokens": 1865,
+            "completionTokens": 5,
+            "usageObserved": true
+          },
+          {
+            "candidate": "Após ativar a opção 'Account Active' para YES, a configuração do telefone de laboratório está concluída segundo as instruções oficiais.",
+            "verdict": "supported",
+            "diagnostic": {
+              "contract": "grounding_entailment_v1",
+              "entailmentRejectedUnits": 0
+            },
+            "durationMs": 619,
+            "promptTokens": 357,
+            "completionTokens": 7,
+            "usageObserved": true
+          }
+        ],
+        "plans": [
+          {
+            "phase": "review_ready",
+            "versionIds": [
+              "fa842f23-596b-478b-b194-4681ed1dea0e"
+            ],
+            "plan": {
+              "operation": "Configuração de telefone de laboratório",
+              "coverage": "sufficient",
+              "units": [
+                {
+                  "kind": "current",
+                  "text": "Após ativar a opção 'Account Active' para YES, a configuração do telefone de laboratório está concluída segundo as instruções oficiais.",
+                  "refs": [
+                    "e1s5"
+                  ]
+                }
+              ],
+              "progress": null
+            },
+            "evidence": [
+              {
+                "documentId": "087bc233-d076-409d-b409-a7fe91697b29",
+                "versionId": "fa842f23-596b-478b-b194-4681ed1dea0e",
+                "versionNumber": 1,
+                "title": "Telefone de laboratório",
+                "ordinal": 0,
+                "historical": false,
+                "completeDocument": false,
+                "accessOnly": false,
+                "spans": [
+                  {
+                    "id": "e1s1",
+                    "text": "Configuração do telefone de laboratório."
+                  },
+                  {
+                    "id": "e1s2",
+                    "text": "1. Consulte o IP no menu Status."
+                  },
+                  {
+                    "id": "e1s3",
+                    "text": "2. Abra o IP no navegador."
+                  },
+                  {
+                    "id": "e1s4",
+                    "text": "3. Use a senha padrão admin."
+                  },
+                  {
+                    "id": "e1s5",
+                    "text": "4. Ative Account Active: YES."
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "interpretation": {
+          "route": "existing",
+          "investigationId": "0d4d891d-d5c2-4fe4-9323-8aa0952e56da",
+          "topic": null,
+          "intent": "knowledge",
+          "query": "Qual o próximo passo para configurar o telefone de laboratório após ativar a opção 'Account Active' para YES?",
+          "equipment": null,
+          "environment": null,
+          "observations": [
+            {
+              "kind": "fact",
+              "quote": "sim",
+              "result": null
+            }
+          ],
+          "mode": "guided",
+          "focused": false
+        },
+        "selection": {
+          "expectedVersionIds": [
+            "fa842f23-596b-478b-b194-4681ed1dea0e"
+          ],
+          "finalVersionIds": [
+            "fa842f23-596b-478b-b194-4681ed1dea0e"
+          ],
+          "exactMatch": true,
+          "proposals": [
+            {
+              "versionIds": [
+                "fa842f23-596b-478b-b194-4681ed1dea0e"
+              ],
+              "exactMatch": true,
+              "verdict": "supported"
+            }
+          ]
+        }
+      },
+      "routing": {
+        "status": "accepted",
+        "decision": {
+          "route": "existing",
+          "investigationId": "0d4d891d-d5c2-4fe4-9323-8aa0952e56da",
+          "topic": null,
+          "intent": "knowledge",
+          "query": "Qual o próximo passo para configurar o telefone de laboratório após ativar a opção 'Account Active' para YES?",
+          "equipment": null,
+          "environment": null,
+          "observations": [
+            {
+              "kind": "fact",
+              "quote": "sim",
+              "result": null
+            }
+          ],
+          "mode": "guided",
+          "focused": false
+        },
+        "steps": 1,
+        "promptTokens": 1635,
+        "completionTokens": 100
+      },
+      "quality": {
+        "literalOverlap": 0,
+        "repeatedLines": 0,
+        "repeatedQuestions": 0,
+        "boilerplate": false,
+        "escapedMarkdown": false,
+        "partialWarning": false,
+        "explicitLimitation": false,
+        "sentenceCount": 2
+      }
+    },
+    {
+      "message": "não entendi a parte da senha",
+      "answer": "A senha para acessar as configurações do telefone de laboratório é a senha padrão 'admin'. [1]",
+      "sources": [
+        {
+          "documentId": "087bc233-d076-409d-b409-a7fe91697b29",
+          "versionId": "fa842f23-596b-478b-b194-4681ed1dea0e",
+          "versionNumber": 1,
+          "title": "Telefone de laboratório",
+          "ordinal": 0,
+          "excerpts": [
+            "3. Use a senha padrão admin."
+          ]
+        }
+      ],
+      "states": [
+        {
+          "id": "0d4d891d-d5c2-4fe4-9323-8aa0952e56da",
+          "topic": "Configuração de telefone de laboratório",
+          "support_preference": "guided",
+          "persistedProgress": null
+        }
+      ],
+      "capture": {
+        "agentMetrics": {
+          "steps": 4,
+          "searches": 1,
+          "repeatedSearches": 0,
+          "searchFailures": 0,
+          "toolCalls": 2,
+          "promptTokens": 6484,
+          "completionTokens": 178,
+          "durationMs": 4298,
+          "stopReason": "answered",
+          "readAttempts": 1,
+          "readsWithNewEvidence": 1,
+          "evidenceCount": 1,
+          "emptyReads": 0,
+          "duplicateReads": 0,
+          "readTimeouts": 0,
+          "unavailableReads": 0,
+          "inaccessibleReads": 0,
+          "stalledSteps": 0,
+          "clarificationRequests": 0,
+          "conflicts": 0,
+          "blockedWriteRetries": 0,
+          "verifierChecks": 2,
+          "verifierRejections": 0,
+          "verifierRepairs": 0,
+          "sourceAlignedReviews": 0,
+          "entailmentChecks": 1,
+          "entailmentRejections": 0,
+          "plannedResponses": 1,
+          "plannedResponseRejections": 0,
+          "plannedResponseAccepted": 1,
+          "interpretedLookups": 1,
+          "memoryProposalsDiscarded": 0,
+          "completeProcedureVerified": false,
+          "recoverySearches": 0,
+          "literalFallbacks": 0,
+          "adaptiveRewrites": 0,
+          "nonclaimsRemoved": 0,
+          "unsupportedUnits": 0,
+          "supportPreference": "guided",
+          "semanticTurnStatus": "accepted",
+          "semanticRoute": "existing",
+          "semanticIntent": "knowledge",
+          "semanticObservations": 1,
+          "semanticResponseGoal": "direct",
+          "selectionRequired": 0,
+          "conflictRecoveries": 0,
+          "clarificationChecks": 0,
+          "knowledgeSelectionAttempts": 1,
+          "knowledgeSelections": 1,
+          "knowledgeSelectionRejections": 0,
+          "knowledgeSelectionInvalidations": 0,
+          "selectedKnowledgeVersions": 1,
+          "knowledgeSufficiency": "sufficient",
+          "verifierFailures": {}
+        },
+        "retrieval": [
+          {
+            "query": "Explique a parte da senha para acessar as configurações do telefone de laboratório",
+            "ranked": [
+              {
+                "versionId": "fa842f23-596b-478b-b194-4681ed1dea0e",
+                "ordinal": 0,
+                "score": 1.4311262252068329
+              }
+            ],
+            "metrics": {
+              "recall": 1,
+              "precision": 1,
+              "mrr": 1
+            },
+            "chunkMetrics": {
+              "recall": 1,
+              "precision": 1,
+              "mrr": 1
+            }
+          }
+        ],
+        "review": [
+          {
+            "candidate": "A senha para acessar as configurações do telefone de laboratório é a senha padrão 'admin'.",
+            "proposedVersionIds": [
+              "fa842f23-596b-478b-b194-4681ed1dea0e"
+            ],
+            "verdict": "supported",
+            "diagnostic": {
+              "contract": "planned_grounding_review_v2",
+              "providerDecision": "accepted",
+              "providerVerdict": "supported",
+              "providerIssue": "none",
+              "coverage": "not_applicable"
+            },
+            "durationMs": 673,
+            "promptTokens": 1826,
+            "completionTokens": 5,
+            "usageObserved": true
+          },
+          {
+            "candidate": "A senha para acessar as configurações do telefone de laboratório é a senha padrão 'admin'.",
+            "verdict": "supported",
+            "diagnostic": {
+              "contract": "grounding_entailment_v1",
+              "entailmentRejectedUnits": 0
+            },
+            "durationMs": 568,
+            "promptTokens": 348,
+            "completionTokens": 7,
+            "usageObserved": true
+          }
+        ],
+        "plans": [
+          {
+            "phase": "review_ready",
+            "versionIds": [
+              "fa842f23-596b-478b-b194-4681ed1dea0e"
+            ],
+            "plan": {
+              "operation": "Configuração de telefone de laboratório",
+              "coverage": "sufficient",
+              "units": [
+                {
+                  "kind": "current",
+                  "text": "A senha para acessar as configurações do telefone de laboratório é a senha padrão 'admin'.",
+                  "refs": [
+                    "e1s4"
+                  ]
+                }
+              ],
+              "progress": null
+            },
+            "evidence": [
+              {
+                "documentId": "087bc233-d076-409d-b409-a7fe91697b29",
+                "versionId": "fa842f23-596b-478b-b194-4681ed1dea0e",
+                "versionNumber": 1,
+                "title": "Telefone de laboratório",
+                "ordinal": 0,
+                "historical": false,
+                "completeDocument": false,
+                "accessOnly": false,
+                "spans": [
+                  {
+                    "id": "e1s1",
+                    "text": "Configuração do telefone de laboratório."
+                  },
+                  {
+                    "id": "e1s2",
+                    "text": "1. Consulte o IP no menu Status."
+                  },
+                  {
+                    "id": "e1s3",
+                    "text": "2. Abra o IP no navegador."
+                  },
+                  {
+                    "id": "e1s4",
+                    "text": "3. Use a senha padrão admin."
+                  },
+                  {
+                    "id": "e1s5",
+                    "text": "4. Ative Account Active: YES."
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "interpretation": {
+          "route": "existing",
+          "investigationId": "0d4d891d-d5c2-4fe4-9323-8aa0952e56da",
+          "topic": null,
+          "intent": "knowledge",
+          "query": "Explique a parte da senha para acessar as configurações do telefone de laboratório",
+          "equipment": null,
+          "environment": null,
+          "observations": [
+            {
+              "kind": "question",
+              "quote": "não entendi a parte da senha",
+              "result": null
+            }
+          ],
+          "mode": "inherit",
+          "focused": true
+        },
+        "selection": {
+          "expectedVersionIds": [
+            "fa842f23-596b-478b-b194-4681ed1dea0e"
+          ],
+          "finalVersionIds": [
+            "fa842f23-596b-478b-b194-4681ed1dea0e"
+          ],
+          "exactMatch": true,
+          "proposals": [
+            {
+              "versionIds": [
+                "fa842f23-596b-478b-b194-4681ed1dea0e"
+              ],
+              "exactMatch": true,
+              "verdict": "supported"
+            }
+          ]
+        }
+      },
+      "routing": {
+        "status": "accepted",
+        "decision": {
+          "route": "existing",
+          "investigationId": "0d4d891d-d5c2-4fe4-9323-8aa0952e56da",
+          "topic": null,
+          "intent": "knowledge",
+          "query": "Explique a parte da senha para acessar as configurações do telefone de laboratório",
+          "equipment": null,
+          "environment": null,
+          "observations": [
+            {
+              "kind": "question",
+              "quote": "não entendi a parte da senha",
+              "result": null
+            }
+          ],
+          "mode": "inherit",
+          "focused": true
+        },
+        "steps": 1,
+        "promptTokens": 1680,
+        "completionTokens": 99
+      },
+      "quality": {
+        "literalOverlap": 0,
+        "repeatedLines": 0,
+        "repeatedQuestions": 0,
+        "boilerplate": false,
+        "escapedMarkdown": false,
+        "partialWarning": false,
+        "explicitLimitation": false,
+        "sentenceCount": 2
+      }
+    },
+    {
+      "message": "a senha pode ser admin",
+      "answer": "A senha para acessar as configurações do telefone de laboratório é a senha padrão 'admin'. [1]",
+      "sources": [
+        {
+          "documentId": "087bc233-d076-409d-b409-a7fe91697b29",
+          "versionId": "fa842f23-596b-478b-b194-4681ed1dea0e",
+          "versionNumber": 1,
+          "title": "Telefone de laboratório",
+          "ordinal": 0,
+          "excerpts": [
+            "3. Use a senha padrão admin."
+          ]
+        }
+      ],
+      "states": [
+        {
+          "id": "0d4d891d-d5c2-4fe4-9323-8aa0952e56da",
+          "topic": "Configuração de telefone de laboratório",
+          "support_preference": "guided",
+          "persistedProgress": null
+        }
+      ],
+      "capture": {
+        "agentMetrics": {
+          "steps": 4,
+          "searches": 1,
+          "repeatedSearches": 0,
+          "searchFailures": 0,
+          "toolCalls": 2,
+          "promptTokens": 6602,
+          "completionTokens": 188,
+          "durationMs": 4175,
+          "stopReason": "answered",
+          "readAttempts": 1,
+          "readsWithNewEvidence": 1,
+          "evidenceCount": 1,
+          "emptyReads": 0,
+          "duplicateReads": 0,
+          "readTimeouts": 0,
+          "unavailableReads": 0,
+          "inaccessibleReads": 0,
+          "stalledSteps": 0,
+          "clarificationRequests": 0,
+          "conflicts": 0,
+          "blockedWriteRetries": 0,
+          "verifierChecks": 2,
+          "verifierRejections": 0,
+          "verifierRepairs": 0,
+          "sourceAlignedReviews": 0,
+          "entailmentChecks": 1,
+          "entailmentRejections": 0,
+          "plannedResponses": 1,
+          "plannedResponseRejections": 0,
+          "plannedResponseAccepted": 1,
+          "interpretedLookups": 1,
+          "memoryProposalsDiscarded": 0,
+          "completeProcedureVerified": false,
+          "recoverySearches": 0,
+          "literalFallbacks": 0,
+          "adaptiveRewrites": 0,
+          "nonclaimsRemoved": 0,
+          "unsupportedUnits": 0,
+          "supportPreference": "guided",
+          "semanticTurnStatus": "accepted",
+          "semanticRoute": "existing",
+          "semanticIntent": "knowledge",
+          "semanticObservations": 1,
+          "semanticResponseGoal": "direct",
+          "selectionRequired": 0,
+          "conflictRecoveries": 0,
+          "clarificationChecks": 0,
+          "knowledgeSelectionAttempts": 1,
+          "knowledgeSelections": 1,
+          "knowledgeSelectionRejections": 0,
+          "knowledgeSelectionInvalidations": 0,
+          "selectedKnowledgeVersions": 1,
+          "knowledgeSufficiency": "sufficient",
+          "verifierFailures": {}
+        },
+        "retrieval": [
+          {
+            "query": "Confirme se a senha para acessar as configurações do telefone de laboratório é 'admin'",
+            "ranked": [
+              {
+                "versionId": "fa842f23-596b-478b-b194-4681ed1dea0e",
+                "ordinal": 0,
+                "score": 1.5665736923517461
+              }
+            ],
+            "metrics": {
+              "recall": 1,
+              "precision": 1,
+              "mrr": 1
+            },
+            "chunkMetrics": {
+              "recall": 1,
+              "precision": 1,
+              "mrr": 1
+            }
+          }
+        ],
+        "review": [
+          {
+            "candidate": "A senha para acessar as configurações do telefone de laboratório é a senha padrão 'admin'.",
+            "proposedVersionIds": [
+              "fa842f23-596b-478b-b194-4681ed1dea0e"
+            ],
+            "verdict": "supported",
+            "diagnostic": {
+              "contract": "planned_grounding_review_v2",
+              "providerDecision": "accepted",
+              "providerVerdict": "supported",
+              "providerIssue": "none",
+              "coverage": "not_applicable"
+            },
+            "durationMs": 660,
+            "promptTokens": 1846,
+            "completionTokens": 5,
+            "usageObserved": true
+          },
+          {
+            "candidate": "A senha para acessar as configurações do telefone de laboratório é a senha padrão 'admin'.",
+            "verdict": "supported",
+            "diagnostic": {
+              "contract": "grounding_entailment_v1",
+              "entailmentRejectedUnits": 0
+            },
+            "durationMs": 519,
+            "promptTokens": 348,
+            "completionTokens": 7,
+            "usageObserved": true
+          }
+        ],
+        "plans": [
+          {
+            "phase": "review_ready",
+            "versionIds": [
+              "fa842f23-596b-478b-b194-4681ed1dea0e"
+            ],
+            "plan": {
+              "operation": "Confirmação da senha para acessar as configurações do telefone de laboratório",
+              "coverage": "sufficient",
+              "units": [
+                {
+                  "kind": "current",
+                  "text": "A senha para acessar as configurações do telefone de laboratório é a senha padrão 'admin'.",
+                  "refs": [
+                    "e1s4"
+                  ]
+                }
+              ],
+              "progress": null
+            },
+            "evidence": [
+              {
+                "documentId": "087bc233-d076-409d-b409-a7fe91697b29",
+                "versionId": "fa842f23-596b-478b-b194-4681ed1dea0e",
+                "versionNumber": 1,
+                "title": "Telefone de laboratório",
+                "ordinal": 0,
+                "historical": false,
+                "completeDocument": false,
+                "accessOnly": false,
+                "spans": [
+                  {
+                    "id": "e1s1",
+                    "text": "Configuração do telefone de laboratório."
+                  },
+                  {
+                    "id": "e1s2",
+                    "text": "1. Consulte o IP no menu Status."
+                  },
+                  {
+                    "id": "e1s3",
+                    "text": "2. Abra o IP no navegador."
+                  },
+                  {
+                    "id": "e1s4",
+                    "text": "3. Use a senha padrão admin."
+                  },
+                  {
+                    "id": "e1s5",
+                    "text": "4. Ative Account Active: YES."
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "interpretation": {
+          "route": "existing",
+          "investigationId": "0d4d891d-d5c2-4fe4-9323-8aa0952e56da",
+          "topic": null,
+          "intent": "knowledge",
+          "query": "Confirme se a senha para acessar as configurações do telefone de laboratório é 'admin'",
+          "equipment": null,
+          "environment": null,
+          "observations": [
+            {
+              "kind": "hypothesis",
+              "quote": "a senha pode ser admin",
+              "result": null
+            }
+          ],
+          "mode": "inherit",
+          "focused": true
+        },
+        "selection": {
+          "expectedVersionIds": [
+            "fa842f23-596b-478b-b194-4681ed1dea0e"
+          ],
+          "finalVersionIds": [
+            "fa842f23-596b-478b-b194-4681ed1dea0e"
+          ],
+          "exactMatch": true,
+          "proposals": [
+            {
+              "versionIds": [
+                "fa842f23-596b-478b-b194-4681ed1dea0e"
+              ],
+              "exactMatch": true,
+              "verdict": "supported"
+            }
+          ]
+        }
+      },
+      "routing": {
+        "status": "accepted",
+        "decision": {
+          "route": "existing",
+          "investigationId": "0d4d891d-d5c2-4fe4-9323-8aa0952e56da",
+          "topic": null,
+          "intent": "knowledge",
+          "query": "Confirme se a senha para acessar as configurações do telefone de laboratório é 'admin'",
+          "equipment": null,
+          "environment": null,
+          "observations": [
+            {
+              "kind": "hypothesis",
+              "quote": "a senha pode ser admin",
+              "result": null
+            }
+          ],
+          "mode": "inherit",
+          "focused": true
+        },
+        "steps": 1,
+        "promptTokens": 1726,
+        "completionTokens": 101
+      },
+      "quality": {
+        "literalOverlap": 0,
+        "repeatedLines": 1,
+        "repeatedQuestions": 0,
+        "boilerplate": false,
+        "escapedMarkdown": false,
+        "partialWarning": false,
+        "explicitLimitation": false,
+        "sentenceCount": 2
+      }
+    },
+    {
+      "message": "me dê o passo a passo completo",
+      "answer": "Encontrei documentação, mas não consegui validar a orientação gerada nesta consulta. Não posso confirmar o procedimento completo ou recomendar etapas sem fundamentação. Você pode pedir uma etapa específica ou reformular o pedido.",
+      "sources": [],
+      "states": [
+        {
+          "id": "0d4d891d-d5c2-4fe4-9323-8aa0952e56da",
+          "topic": "Configuração de telefone de laboratório",
+          "support_preference": "complete",
+          "persistedProgress": null
+        }
+      ],
+      "capture": {
+        "agentMetrics": {
+          "steps": 3,
+          "searches": 1,
+          "repeatedSearches": 0,
+          "searchFailures": 0,
+          "toolCalls": 3,
+          "promptTokens": 7968,
+          "completionTokens": 405,
+          "durationMs": 6078,
+          "stopReason": "unsafe_answer",
+          "readAttempts": 1,
+          "readsWithNewEvidence": 1,
+          "evidenceCount": 2,
+          "emptyReads": 0,
+          "duplicateReads": 0,
+          "readTimeouts": 0,
+          "unavailableReads": 0,
+          "inaccessibleReads": 0,
+          "stalledSteps": 0,
+          "clarificationRequests": 0,
+          "conflicts": 0,
+          "blockedWriteRetries": 0,
+          "verifierChecks": 0,
+          "verifierRejections": 2,
+          "verifierRepairs": 0,
+          "sourceAlignedReviews": 0,
+          "entailmentChecks": 0,
+          "entailmentRejections": 0,
+          "plannedResponses": 2,
+          "plannedResponseRejections": 2,
+          "plannedResponseAccepted": 0,
+          "interpretedLookups": 1,
+          "memoryProposalsDiscarded": 0,
+          "completeProcedureVerified": false,
+          "recoverySearches": 0,
+          "literalFallbacks": 0,
+          "adaptiveRewrites": 0,
+          "nonclaimsRemoved": 0,
+          "unsupportedUnits": 0,
+          "supportPreference": "complete",
+          "semanticTurnStatus": "accepted",
+          "semanticRoute": "existing",
+          "semanticIntent": "knowledge",
+          "semanticObservations": 1,
+          "semanticResponseGoal": "complete",
+          "selectionRequired": 0,
+          "conflictRecoveries": 0,
+          "clarificationChecks": 0,
+          "knowledgeSelectionAttempts": 0,
+          "knowledgeSelections": 0,
+          "knowledgeSelectionRejections": 0,
+          "knowledgeSelectionInvalidations": 0,
+          "selectedKnowledgeVersions": 0,
+          "verifierFailures": {
+            "invalid_reference": 2
+          },
+          "lastVerifierFailure": "invalid_reference"
+        },
+        "retrieval": [
+          {
+            "query": "Passo a passo completo para configurar o telefone de laboratório, incluindo acesso ao menu Status, obtenção do IP, acesso via navegador, uso da senha 'admin' e ativação da opção 'Account Active'.",
+            "ranked": [
+              {
+                "versionId": "fa842f23-596b-478b-b194-4681ed1dea0e",
+                "ordinal": 0,
+                "score": 1.5848212642161628
+              }
+            ],
+            "metrics": {
+              "recall": 1,
+              "precision": 1,
+              "mrr": 1
+            },
+            "chunkMetrics": {
+              "recall": 1,
+              "precision": 1,
+              "mrr": 1
+            }
+          }
+        ],
+        "review": [],
+        "plans": [
+          {
+            "phase": "local_rejected",
+            "reason": "invalid_reference",
+            "unit": 1
+          },
+          {
+            "phase": "local_rejected",
+            "reason": "invalid_reference",
+            "unit": 1
+          }
+        ],
+        "interpretation": {
+          "route": "existing",
+          "investigationId": "0d4d891d-d5c2-4fe4-9323-8aa0952e56da",
+          "topic": null,
+          "intent": "knowledge",
+          "query": "Passo a passo completo para configurar o telefone de laboratório, incluindo acesso ao menu Status, obtenção do IP, acesso via navegador, uso da senha 'admin' e ativação da opção 'Account Active'.",
+          "equipment": null,
+          "environment": null,
+          "observations": [
+            {
+              "kind": "question",
+              "quote": "me dê o passo a passo completo",
+              "result": null
+            }
+          ],
+          "mode": "complete",
+          "focused": false
+        },
+        "selection": {
+          "expectedVersionIds": [
+            "fa842f23-596b-478b-b194-4681ed1dea0e"
+          ],
+          "finalVersionIds": [],
+          "exactMatch": false,
+          "proposals": []
+        }
+      },
+      "routing": {
+        "status": "accepted",
+        "decision": {
+          "route": "existing",
+          "investigationId": "0d4d891d-d5c2-4fe4-9323-8aa0952e56da",
+          "topic": null,
+          "intent": "knowledge",
+          "query": "Passo a passo completo para configurar o telefone de laboratório, incluindo acesso ao menu Status, obtenção do IP, acesso via navegador, uso da senha 'admin' e ativação da opção 'Account Active'.",
+          "equipment": null,
+          "environment": null,
+          "observations": [
+            {
+              "kind": "question",
+              "quote": "me dê o passo a passo completo",
+              "result": null
+            }
+          ],
+          "mode": "complete",
+          "focused": false
+        },
+        "steps": 1,
+        "promptTokens": 1766,
+        "completionTokens": 126
+      },
+      "quality": {
+        "literalOverlap": 0,
+        "repeatedLines": 0,
+        "repeatedQuestions": 0,
+        "boilerplate": false,
+        "escapedMarkdown": false,
+        "partialWarning": false,
+        "explicitLimitation": false,
+        "sentenceCount": 3
+      }
+    }
+  ],
+  "qualityContract": "episode-material-regression-v1",
+  "supplementalFailures": [
+    "phone:5:missing_documented_marker_1",
+    "phone:5:missing_documented_marker_2",
+    "phone:5:missing_documented_marker_3",
+    "phone:5:missing_documented_marker_4",
+    "phone:5:missing_documented_marker_5",
+    "phone:5:missing_documented_marker_6"
+  ],
+  "expectedTurnCount": 5,
+  "complete": true,
+  "humanReview": "pending"
+}
