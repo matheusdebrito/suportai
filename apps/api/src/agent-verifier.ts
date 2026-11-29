@@ -342,7 +342,8 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   const partial=decision==='accepted_partial';
   const fullEvidence=resolved.versionIds.length>0&&resolved.versionIds.every(id=>
    local.result.verdict==='supported'&&local.result.sources.some(s=>s.versionId===id&&!s.historical&&(s.completeDocument===true||s.content.length<=500)));
-  const planSteps=documentedSteps(resolved.answer.length>0?resolved.answer:'');
+  const sourceContent=resolved.versionIds.length>0?snapshot.passages.find(p=>p.source.versionId===resolved.versionIds[0])?.source.content??'':'';
+  const planSteps=documentedSteps(sourceContent);
   const allPlanStepsPresent=answerContainsAllSteps(resolved.answer,planSteps);
   onTrace?.({providerDecision:decision,providerVerdict:'supported',providerIssue:partial?'missing_coverage':'none',
    coverage:partial?'partial':requireComplete?'complete':'not_applicable',...(requireComplete?{allFullDocumentsCited:fullEvidence}:{})});
