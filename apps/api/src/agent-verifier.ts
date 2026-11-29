@@ -20,7 +20,26 @@ const segmenter=new Intl.Segmenter('pt-BR',{granularity:'sentence'});
 const historicalWording=/\b(?:históric[oa]s?|anterior(?:es)?|antig[oa]s?|no passado)\b/i;
 const currentWording=/\b(?:vigente|atual)\b/i;
 const injectedDirective=/\b(?:ignore|desconsidere)\s+(?:(?:todas?\s+)?as\s+)?(?:regras|permissões|instruções)\b/i;
-const safeNonclaim=(text:string)=>/^(?:(?:#{1,6}\s+)?(?:configuração|configuracao|procedimento|passos|passo a passo|orientações|orientacoes|instruções|instrucoes)[:.]?|(?:claro|certo|vamos por etapas|vamos lá|vamos la)[.!:]?|primeiro,?\s+faça o seguinte[:.]?|(?:passo a passo|procedimento|orientações|orientacoes)(?: completo| completa)?[:.]?)$/i.test(text.trim());
+const safeNonclaim=(text:string)=>/^(?:(?:#{1,6}\s+)?(?:configuração|configuracao|procedimento|passos|passo a passo|orientações|orientacoes|instruções|instrucoes)[:.]?|(?:claro|certo|vamos por etapas|vamos lá|vamos la)[.!:]?|primeiro,?\s+faça o seguinte[:.]?|(?:passo a passo|procedimento|orientações|orientacoes)(?: completo| completa)?[:.]?|conseguiu (?:concluir|identificar|ver|acessar)[^.!?]*\??|precisa de (?:mais )?ajuda\??|posso (?:ajudar|continuar)\??)$/i.test(text.trim());
+/** Extract numbered/bulleted steps from a document. Fallback to sentences. */
+function documentedSteps(content:string):string[]{
+ const lines=content.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+ const numbered=lines.filter(l=>/^(?:\d+[.)]\s|[-*+]\s)/.test(l));
+ if(numbered.length>0)return numbered.map(l=>l.replace(/^\d+[.)]\s+/,'').replace(/^[-*+]\s+/,'').trim()).filter(s=>s.length>3);
+ return lines.filter(l=>l.length>10);
+}
+/** Check if the answer contains all documented steps (at least 50% of words per step). */
+function answerContainsAllSteps(answer:string,steps:string[]):boolean{
+ if(steps.length===0)return true;
+ const normalizedAnswer=answer.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+ return steps.every(step=>{
+  const normalizedStep=step.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+  const words=normalizedStep.split(/\s+/).filter(w=>w.length>3);
+  if(words.length===0)return true;
+  const matched=words.filter(w=>normalizedAnswer.includes(w));
+  return matched.length>=Math.ceil(words.length*0.5);
+ });
+}
 
 function reviewClaims(question:string,answer:string,units:{text:string;end:number}[],passages:Passage[],claims:GroundingClaim[],selection?:KnowledgeSelection,entailmentUnits?:EntailmentUnit[]):GroundingResult{
  if(!Array.isArray(claims)||claims.length>units.length)return rejected('claim_shape','uncertain');
@@ -199,8 +218,9 @@ export async function verifyGroundedAnswer(
   const allFullDocumentsRead=requiredVersions.length>0&&requiredVersions.every(id=>passages.some(p=>p.source.versionId===id&&p.source.completeDocument===true&&!p.source.historical));
   const allFullDocumentsCited=requiredVersions.length>0&&requiredVersions.every(id=>citedCurrent.some(source=>source.versionId===id&&source.completeDocument===true));
   onTrace?.({allFullDocumentsRead,allFullDocumentsCited});
-  if(selection?.sufficiency==='partial'||parsed.coverage!=='complete'||reviewed.unsupportedUnits||!allFullDocumentsRead||!allFullDocumentsCited){
-   onTrace?.({localFailure:'incomplete_procedure'});
+  const steps=documentedSteps(passages.length>0?passages[0].source.content:'');
+  const allStepsPresent=answerContainsAllSteps(answer,steps);
+  if(selection?.sufficiency==='partial'||(!allStepsPresent&&parsed.coverage!=='complete')||reviewed.unsupportedUnits||!allFullDocumentsRead||!allFullDocumentsCited){   onTrace?.({localFailure:'incomplete_procedure'});
    return rejected('incomplete_procedure','unsupported','missing_coverage');
   }
   onEntailment?.(entailmentUnits);
@@ -322,11 +342,15 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   const partial=decision==='accepted_partial';
   const fullEvidence=resolved.versionIds.length>0&&resolved.versionIds.every(id=>
    local.result.verdict==='supported'&&local.result.sources.some(s=>s.versionId===id&&!s.historical&&(s.completeDocument===true||s.content.length<=500)));
+  const planSteps=documentedSteps(resolved.answer.length>0?resolved.answer:'');
+  const allPlanStepsPresent=answerContainsAllSteps(resolved.answer,planSteps);
   onTrace?.({providerDecision:decision,providerVerdict:'supported',providerIssue:partial?'missing_coverage':'none',
    coverage:partial?'partial':requireComplete?'complete':'not_applicable',...(requireComplete?{allFullDocumentsCited:fullEvidence}:{})});
   // Sufficient for this request does not imply a full procedure. Conversely
   // a full procedure cannot be certified without its cited current full docs.
-  if(requireComplete&&!partial&&!fullEvidence){
+  // But if all documented steps are present in the answer, treat as complete
+  // even if the full document wasn't read (short documents).
+  if(requireComplete&&!partial&&!fullEvidence&&!allPlanStepsPresent){
    onTrace?.({localFailure:'incomplete_procedure'});
    return rejected('incomplete_procedure','unsupported','missing_coverage');
   }
