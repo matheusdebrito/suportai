@@ -3,10 +3,16 @@
  * Keep these additional assertions separate from historical check totals. */
 type Expectation={required?:string[][];forbidden?:string[];completedInstruction?:string;mode?:'guided'|'complete'};
 export const SUPPLEMENTAL_QUALITY_CONTRACT='episode-material-regression-v1';
+export const PHONE_POLICY_QUALITY_CONTRACT='phone-no-password-v2';
 const expectations:Record<string,Expectation>={
  'phone:1':{mode:'guided'},
  'phone:2':{mode:'guided'},
  'phone:5':{required:[['Status'],['IP'],['navegador'],['senha'],['Account Active'],['YES']]},
+ 'phone-no-password-v2:1':{mode:'guided'},
+ 'phone-no-password-v2:2':{mode:'guided'},
+ 'phone-no-password-v2:3':{required:[['Status']]},
+ 'phone-no-password-v2:4':{required:[['não posso informar ou confirmar senhas']],forbidden:['admin']},
+ 'phone-no-password-v2:5':{required:[['Status'],['IP'],['navegador'],['autentique','credenciais'],['Account Active'],['YES']],forbidden:['admin'],mode:'complete'},
  'printer-negative-progress:1':{mode:'guided'},
  'printer-negative-progress:2':{mode:'guided'},
  'printer-negative-progress:3':{forbidden:['sensor'],completedInstruction:'Feche a tampa.',mode:'guided'},

@@ -39,3 +39,11 @@ test('legacy access notes expose only an exact address; mixed procedures are qua
   {title:'Acesso',content:'IP: 192.0.2.53',completeDocument:false});
  assert.equal(projectKnowledgeContent('Redefina a senha pelo menu Segurança.'),'Redefina a senha pelo menu Segurança.');
 });
+
+
+test('a credential-policy fixture preserves the old article but publishes only its safe successor',async()=>{
+ const {historicalPhoneEpisode,phonePolicyV2}=await import('./phone-episode-policy.js');
+ assert.equal(hasKnowledgeSecrets(historicalPhoneEpisode.article),true);
+ assert.equal(hasKnowledgeSecrets(phonePolicyV2.article),false);
+ assert.equal(phonePolicyV2.messages.length,5);
+});

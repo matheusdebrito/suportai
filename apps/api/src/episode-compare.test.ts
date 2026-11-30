@@ -38,3 +38,11 @@ test('new limitation metric stays unknown in reports using the old quality contr
  assert.equal(result.current.explicitLimitations,1);
  assert.equal(result.delta.explicitLimitations,null);
 });
+
+
+test('comparison refuses a changed credential policy fixture even when other inputs match',()=>{
+ const current={...report,commit:'current',fixtureVersion:'phone-no-password-v2'};
+ const changed=compareEpisodeReports(report,current);
+ assert.equal(changed.comparable,false);assert.deepEqual(changed.mismatches,['fixtureVersion']);assert.equal(changed.delta.repeatedLines,null);
+ assert.equal(compareEpisodeReports({...current,commit:'baseline'},current).comparable,true);
+});

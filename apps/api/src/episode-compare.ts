@@ -7,7 +7,7 @@ import {summarizeReviews,type TurnReview} from './episode-review.js';
 // Historical reports predate the repeated-question metric.
 type Quality=Omit<ReturnType<typeof episodeQuality>,'repeatedQuestions'|'explicitLimitation'>&{repeatedQuestions?:number;explicitLimitation?:boolean};
 type Turn={message:string;quality:Quality;capture?:TurnCapture|null};
-type Report={mode:string;model:string;embeddingModel:string;temperature:number;limits:unknown;corpusHash:string;commit:string;complete?:boolean;expectedTurnCount?:number;turns:Turn[];ranking?:{recall:number|null;precision:number;mrr:number}};
+type Report={mode:string;model:string;embeddingModel:string;temperature:number;limits:unknown;corpusHash:string;commit:string;fixtureVersion?:string;complete?:boolean;expectedTurnCount?:number;turns:Turn[];ranking?:{recall:number|null;precision:number;mrr:number}};
 type Labels={origin:'ai'|'human';rows:TurnReview[]};
 function sumKnown(values:(number|undefined|null)[]):number|null{
  return values.length&&values.every(value=>typeof value==='number'&&Number.isFinite(value))?values.reduce<number>((sum,value)=>sum+Number(value),0):null;
@@ -50,7 +50,7 @@ function summarize(report:Report){
 }
 export function compareEpisodeReports(baseline:Report,current:Report,baselineLabels?:Labels,currentLabels?:Labels){
  const mismatches:string[]=[];
- for(const key of ['mode','model','embeddingModel','temperature','limits','corpusHash'] as const)if(!isDeepStrictEqual(baseline[key],current[key]))mismatches.push(key);
+ for(const key of ['mode','model','embeddingModel','temperature','limits','corpusHash','fixtureVersion'] as const)if(!isDeepStrictEqual(baseline[key],current[key]))mismatches.push(key);
  if(baseline.mode!=='real-http'||current.mode!=='real-http')mismatches.push('not_matched_real_http');
  if(!isDeepStrictEqual(baseline.turns.map(t=>t.message),current.turns.map(t=>t.message)))mismatches.push('messages');
  if(!baseline.turns.length||!current.turns.length)mismatches.push('empty_episode');

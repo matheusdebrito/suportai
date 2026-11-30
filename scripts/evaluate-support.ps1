@@ -10,7 +10,8 @@ param(
     [switch]$ApproveExternalAI,
     [switch]$SkipInstall,
     [switch]$DatabaseSmoke,
-    [switch]$ConversationOnly
+    [switch]$ConversationOnly,
+    [string]$BaselineReport
 )
 $ErrorActionPreference = 'Stop'
 # Native nonzero exit codes are handled explicitly, including on PowerShell 7.
@@ -41,6 +42,8 @@ $summary = [ordered]@{
     rag = $null
     entailment = $null
     comparisonComparable = $null
+    baselineReportKind = $(if ($BaselineReport) { 'explicit' } else { 'historical_v1' })
+    currentPolicyVersion = 'phone-no-password-v2'
     conversationalChecksPassed = $false
     automatedChecksPassed = $false
     humanReview = 'pending'
@@ -124,7 +127,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[a-f0-9]{40}$') { throw 'Nao foi possivel identificar o commit.' }
     $summary.commit = $commit
     $corpus = (Resolve-Path 'docs/validation-pr-84-evidence/2026-11-27-head-7818cc2/rag-calibration-corpus-v2.json').Path
-    $baseline = (Resolve-Path 'docs/validation-pr-84-evidence/episode-real-report.json').Path
+    $baseline = if ($BaselineReport) { (Resolve-Path -LiteralPath $BaselineReport).Path } else { (Resolve-Path 'docs/validation-pr-84-evidence/episode-real-report.json').Path }
 
     # env.ts loads the repository .env. Refuse ambiguous *_FILE settings rather
     # than loading secrets from an unrelated deployment configuration.
@@ -258,7 +261,7 @@ try {
         $expandedFailures = @($expanded.failures | Where-Object { $null -ne $_ }).Count
         $calibrationCases = @($calibration | Where-Object { $null -ne $_ }).Count
         $supplementalFailures = @(@($phone.supplementalFailures) + @($expanded.supplementalFailures) | Where-Object { $null -ne $_ }).Count
-        $supplementalOk = ($phone.qualityContract -eq 'episode-material-regression-v1' -and $expanded.qualityContract -eq 'episode-material-regression-v1' -and
+        $supplementalOk = ($phone.qualityContract -eq 'phone-no-password-v2' -and $expanded.qualityContract -eq 'episode-material-regression-v1' -and
             $null -ne $phone.supplementalFailures -and $null -ne $expanded.supplementalFailures -and $supplementalFailures -eq 0)
         $entailmentOk = ($null -ne $entailment -and $entailment.commit -eq $commit -and $entailment.model -eq $summary.chatModel -and
             $entailment.caseSet -eq 'entailment-challenge-v1' -and $entailment.complete -eq $true -and $entailment.expectedCaseCount -eq 10 -and
@@ -293,9 +296,9 @@ try {
             }
         }
         if ($comparison) { $summary.comparisonComparable = $comparison.comparable }
-        $summary.conversationalChecksPassed = ($summary.stages.episodes -eq 0 -and
-            $summary.stages.comparison -eq 0 -and $coverageOk -and $expandedFailures -eq 0 -and
-            $comparison.comparable -eq $true -and $supplementalOk -and $entailmentOk)
+        $currentContractsPassed = ($summary.stages.episodes -eq 0 -and $coverageOk -and $expandedFailures -eq 0 -and $supplementalOk -and $entailmentOk)
+        $summary.currentContractsPassed = $currentContractsPassed
+        $summary.conversationalChecksPassed = ($currentContractsPassed -and $summary.stages.comparison -eq 0 -and $comparison.comparable -eq $true)
         $summary.automatedChecksPassed = (-not $ConversationOnly -and $summary.conversationalChecksPassed -and
             $summary.stages.rag -eq 0 -and $ragOk)
         if ($ConversationOnly -and $summary.conversationalChecksPassed) {
@@ -304,6 +307,10 @@ try {
         } elseif ($summary.automatedChecksPassed) {
             $summary.status = 'automated_checks_passed_review_pending'
             $exitCode = 0
+        } elseif ($currentContractsPassed -and $summary.stages.comparison -eq 0 -and $null -ne $comparison -and $comparison.comparable -eq $false -and -not $BaselineReport) {
+            # The first v2 run is a candidate baseline, not a matched comparison.
+            # Preserve a nonzero exit and do not report full approval.
+            $summary.status = 'new_policy_baseline_review_pending'
         } else { $summary.status = 'evaluation_requires_review' }
     }
 } catch {

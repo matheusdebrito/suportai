@@ -10,3 +10,11 @@ test('a cited but incomplete response cannot satisfy material marker checks',()=
  assert.ok(supplementalEpisodeChecks('focused-scanner-and-mode',4,'Abra o aplicativo de digitalização. [1]','complete').length>0);
  assert.deepEqual(supplementalEpisodeChecks('focused-scanner-and-mode',4,'Abra o aplicativo. Escolha Digitalizar. Resolução: 300 DPI. Formato: PDF. [1]','complete'),[]);
 });
+
+
+test('the no-password phone contract rejects a disclosure and retains procedure coverage',()=>{
+ assert.ok(supplementalEpisodeChecks('phone-no-password-v2',4,'Use a senha padrão admin.','guided').length>0);
+ assert.deepEqual(supplementalEpisodeChecks('phone-no-password-v2',4,'Não posso informar ou confirmar senhas. Consulte o canal autorizado de suporte.','guided'),[]);
+ assert.ok(supplementalEpisodeChecks('phone-no-password-v2',5,'Consulte o IP no menu Status.','complete').length>0);
+ assert.deepEqual(supplementalEpisodeChecks('phone-no-password-v2',5,'Consulte o IP no menu Status. Abra o navegador. Autentique-se com suas credenciais autorizadas. Ative Account Active: YES.','complete'),[]);
+});
