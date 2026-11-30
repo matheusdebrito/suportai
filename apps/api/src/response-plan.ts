@@ -16,6 +16,7 @@ type Entry={id:string;passage:number;quote:string};
 export type EvidenceSnapshot={
  passages:Passage[];
  entries:Map<string,Entry>;
+ issuedIds?:ReadonlySet<string>;
  catalog:{documentId:string;versionId:string;versionNumber:number;title:string;ordinal:number;historical:boolean;completeDocument:boolean;accessOnly:boolean;spans:{id:string;text:string}[]}[];
 };
 
@@ -23,6 +24,7 @@ export type EvidenceSnapshot={
  * longer resolvable. The complete authorized candidate pool stays visible. */
 export class TurnEvidenceIndex{
  private sequence=0;
+ private issuedIds=new Set<string>();
  private identities=new Map<string,{prefix:string;text:string}>();
  snapshot(sources:readonly Source[]):EvidenceSnapshot{
   const passages=sources.filter(source=>!hasKnowledgeSecrets(source.title)&&projectKnowledgeContent(source.content)!==null).map(source=>{
@@ -41,12 +43,13 @@ export class TurnEvidenceIndex{
    const spans=indexEvidenceSpans([{text}]).map(span=>{
     const id=identity!.prefix+span.id.slice(2);
     entries.set(id,{id,passage:index+1,quote:span.quote});
+     this.issuedIds.add(id);
     return {id,text:span.quote};
    });
    return {documentId:source.documentId,versionId:source.versionId,versionNumber:source.versionNumber,title:source.title,
     ordinal:source.ordinal,historical:source.historical===true,completeDocument:source.completeDocument===true,accessOnly:!!parseAccessNote(source.content),spans};
   });
-  return {passages,entries,catalog};
+  return {passages,entries,catalog,issuedIds:new Set(this.issuedIds)};
  }
 }
 const exact=(value:unknown,keys:readonly string[]):value is Record<string,unknown>=>
@@ -67,12 +70,24 @@ export const composeGroundedAnswerTool={
  }}
  }
 } satisfies OpenAI.Chat.Completions.ChatCompletionTool;
+/** Restrict generation to server-issued reference IDs when the bounded
+ * catalog fits comfortably within the provider's enum limit. Local validation
+ * remains authoritative, including duplicates, eviction and authorization. */
+export function composeGroundedAnswerToolFor(snapshot:EvidenceSnapshot):OpenAI.Chat.Completions.ChatCompletionTool{
+ const ids=[...snapshot.entries.keys()];
+ if(!ids.length||ids.length>200)return composeGroundedAnswerTool;
+ const tool=structuredClone(composeGroundedAnswerTool);
+ const refs=tool.function.parameters.properties.units.items.properties.refs;
+ refs.items={...refs.items,...{enum:ids}};
+ return tool;
+}
 export type ResolvedResponsePlan={plan:ResponsePlan;answer:string;units:{text:string;end:number}[];claims:GroundingClaim[];versionIds:string[]};
 export type PlanFailure='invalid_plan_shape'|'invalid_plan_unit'|'invalid_question'|'invalid_reference'|'missing_reference'|'fabricated_citation'|'answer_limit'|'no_supported_claim'|'injected_directive';
-export type PlanResolution={ok:true;value:ResolvedResponsePlan;memoryIssue?:'malformed_progress'}|{ok:false;reason:PlanFailure;unit?:number};
+export type ReferenceIssue='unknown_id'|'unavailable_id'|'duplicate_id'|'too_many_refs'|'invalid_id_type'|'question_has_refs';
+export type PlanResolution={ok:true;value:ResolvedResponsePlan;memoryIssue?:'malformed_progress'}|{ok:false;reason:PlanFailure;unit?:number;referenceIssue?:ReferenceIssue};
 /** Validate structure, not meaning. Quarantine optional memory metadata. */
 export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapshot):PlanResolution{
- const fail=(reason:PlanFailure,unit?:number):PlanResolution=>({ok:false,reason,...(unit===undefined?{}:{unit})});
+ const fail=(reason:PlanFailure,unit?:number,referenceIssue?:ReferenceIssue):PlanResolution=>({ok:false,reason,...(unit===undefined?{}:{unit}),...(referenceIssue?{referenceIssue}:{})});
  if(!exact(raw,['operation','coverage','units','progress'])||typeof raw.operation!=='string'||
     !['sufficient','partial'].includes(raw.coverage as string)||!Array.isArray(raw.units))return fail('invalid_plan_shape');
  const operation=raw.operation.trim();
@@ -88,18 +103,20 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
   if(hasKnowledgeSecrets(text))return fail('injected_directive',i+1);
   if(!clean(text,700)||/[\r\n]/.test(text))return fail('invalid_plan_unit',i+1);
   if(/\[\s*\d+(?:\s*[,;]\s*\d+)*\s*\]/.test(text))return fail('fabricated_citation',i+1);
-  if(item.refs.length>3||new Set(item.refs).size!==item.refs.length)return fail('invalid_reference',i+1);
+  if(item.refs.length>3)return fail('invalid_reference',i+1,'too_many_refs');
+  if(new Set(item.refs).size!==item.refs.length)return fail('invalid_reference',i+1,'duplicate_id');
   const kind=item.kind as UnitKind,refs:GroundingClaim['refs']=[];
   if(kind==='question'){
-   if(item.refs.length||++questions>1||i!==raw.units.length-1||(!neutralQuestionCandidate(text)&&!safeProgressQuestion(text)))return fail('invalid_question',i+1);
+   if(item.refs.length)return fail('invalid_question',i+1,'question_has_refs');
+   if(++questions>1||i!==raw.units.length-1||(!neutralQuestionCandidate(text)&&!safeProgressQuestion(text)))return fail('invalid_question',i+1);
   }else{
    if(!item.refs.length)return fail('missing_reference',i+1);
    facts++;
    for(const id of item.refs){
-    if(typeof id!=='string')return fail('invalid_reference',i+1);
+    if(typeof id!=='string')return fail('invalid_reference',i+1,'invalid_id_type');
     const span=snapshot.entries.get(id);
     const source=span&&snapshot.passages[span.passage-1]?.source;
-    if(!span||!source)return fail('invalid_reference',i+1);
+    if(!span||!source)return fail('invalid_reference',i+1,snapshot.issuedIds?.has(id)?'unavailable_id':'unknown_id');
     if(!source.historical)versions.add(source.versionId);
     refs.push({evidence:span.passage,quote:span.quote});
    }

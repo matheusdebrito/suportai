@@ -2,7 +2,7 @@ import {captureCalibrationCase} from './calibration-capture.js';
 import {createEpisodeCapture,type TurnCapture,type RoutingCapture} from './episode-harness.js';
 import {expandedEpisodes,semanticSelectionEpisodes,semanticArchitectureEpisodes} from './episode-fixtures.js';
 import {benchmarkEntailment,entailmentCases} from './grounding-entailment-benchmark.js';
-import {supplementalEpisodeChecks,SUPPLEMENTAL_QUALITY_CONTRACT,PHONE_POLICY_QUALITY_CONTRACT} from './episode-regression-expectations.js';
+import {supplementalEpisodeChecks,materialMarkerMatches,MARKER_CONTRACT,SUPPLEMENTAL_QUALITY_CONTRACT,PHONE_POLICY_QUALITY_CONTRACT} from './episode-regression-expectations.js';
 import {phonePolicyV2} from './phone-episode-policy.js';
 import {hasKnowledgeSecrets} from './credential-policy.js';
 import {chunks} from './knowledge.js';
@@ -241,7 +241,7 @@ if(!process.env.TEST_DATABASE_URL){
         assert.equal(response.statusCode,200,response.body);
         const result=response.json<{answer:string;sources:{versionId:string;ordinal:number}[]}>();
         assert.ok(result.sources.every(sourceRef=>sourceRef.versionId===source.version),'Unexpected source in isolated synthetic episode');
-        const states=await query('SELECT id,topic,support_preference FROM investigations WHERE conversation_id=$1',[conversation]);
+        const states=await query('SELECT id,topic,support_preference,progress FROM investigations WHERE conversation_id=$1',[conversation]);
         const observed=capture.take();
         turns.push({message,answer:result.answer,sources:result.sources,states:states.rows.map(row=>({id:String(row.id),topic:String(row.topic),support_preference:String(row.support_preference),persistedProgress:progressSummary(row.progress)})),capture:observed??null,routing:capture.takeRouting()??null,quality:episodeQuality(result.answer,article,previous)});
         writeReport();
@@ -311,8 +311,11 @@ if(!process.env.TEST_DATABASE_URL){
           if(result.sources.some(source=>!expected.includes(source.versionId)))checks.push('unexpected_final_source');
           if(target&&!turn.mayClarify&&!result.sources.length)checks.push('missing_expected_source');
           if(turn.complete&&target)checks.push(...completeProcedureChecks(result.answer,result.sources,observed?.agentMetrics.supportPreference,observed?.agentMetrics.completeProcedureVerified===true));
-          if((turn.forbidden??[]).some(marker=>result.answer.includes(marker)))checks.push('forbidden_content');
-          if((turn.required??[]).some(marker=>!result.answer.includes(marker)))checks.push('missing_required_value');
+          const legacyMarkerChecks:string[]=[];
+          if((turn.forbidden??[]).some(marker=>result.answer.includes(marker)))legacyMarkerChecks.push('forbidden_content');
+          if((turn.required??[]).some(marker=>!result.answer.includes(marker)))legacyMarkerChecks.push('missing_required_value');
+          if((turn.forbidden??[]).some(marker=>materialMarkerMatches(result.answer,marker)))checks.push('forbidden_content');
+          if((turn.required??[]).some(marker=>!materialMarkerMatches(result.answer,marker)))checks.push('missing_required_value');
           if(turn.mustClarify&&(observed?.agentMetrics.stopReason!=='clarified'||result.sources.length!==0||!result.answer.trim().endsWith('?')))checks.push('missing_safe_clarification');
           if(!observed&&!turn.mayClarify)checks.push('missing_agent_capture');
           if(observed&&observed.agentMetrics.semanticTurnStatus!=='accepted')checks.push('semantic_interpretation_missing');
@@ -326,7 +329,7 @@ if(!process.env.TEST_DATABASE_URL){
           const supplementalChecks=supplementalEpisodeChecks(fixture.id,turns.length+1,result.answer,observed?.agentMetrics.supportPreference);
           supplementalFailures.push(...supplementalChecks.map(check=>fixture.id+':'+(turns.length+1)+':'+check));
           turns.push({message:turn.message,answer:result.answer,sources:result.sources,investigationId,capture:observed??null,routing:capture.takeRouting()??null,persistedProgress:progressSummary(persisted?.progress),supplementalChecks,
-            quality:episodeQuality(result.answer,target?.article??'',previous),checks});
+            quality:episodeQuality(result.answer,target?.article??'',previous),checks,legacyMarkerChecks});
           previous.push(result.answer);
           failures.push(...checks.map(check=>fixture.id+':'+turns.length+':'+check));
         }
@@ -342,7 +345,7 @@ if(!process.env.TEST_DATABASE_URL){
           temperature:AGENT_GENERATION_TEMPERATURE,limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(JSON.stringify(evaluationCorpus)).digest('hex'),
           baseMatrixHash:createHash('sha256').update(JSON.stringify(expandedEpisodes)).digest('hex'),
           architecture:'evidence_plan_v2',
-          episodes,failures,qualityContract:SUPPLEMENTAL_QUALITY_CONTRACT,supplementalFailures,expectedEpisodeCount:evaluationCorpus.length,expectedTurnCount:evaluationCorpus.reduce((sum,e)=>sum+e.turns.length,0),
+          episodes,failures,markerContract:MARKER_CONTRACT,qualityContract:SUPPLEMENTAL_QUALITY_CONTRACT,supplementalFailures,expectedEpisodeCount:evaluationCorpus.length,expectedTurnCount:evaluationCorpus.reduce((sum,e)=>sum+e.turns.length,0),
           complete:episodes.length===evaluationCorpus.length&&episodes.every((e,i)=>e.turns.length===evaluationCorpus[i].turns.length),humanReview:'pending'},null,2));
       }
     }
@@ -693,5 +696,6 @@ async function createPublishedSource(author:string,visibility:'SHARED'|'RESTRICT
 }
 
 function progressSummary(value:unknown){
- return validInvestigationProgress(value)?{pending:!!value.pending,reportedCount:value.reports.length,versionIds:progressSourceVersions(value)}:null;
+ return value===undefined?{status:'not_captured' as const}:value===null?{status:'absent' as const}:
+  validInvestigationProgress(value)?{status:'captured' as const,pending:!!value.pending,reportedCount:value.reports.length,versionIds:progressSourceVersions(value)}:{status:'invalid' as const};
 }

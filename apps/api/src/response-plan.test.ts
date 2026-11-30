@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import type OpenAI from 'openai';
 import type {Source} from './retrieval.js';
-import {TurnEvidenceIndex,resolveResponsePlan,resolveResponsePlanDetailed,parsePlannedReview,plannedReviewDecisions} from './response-plan.js';
+import {TurnEvidenceIndex,composeGroundedAnswerToolFor,resolveResponsePlan,resolveResponsePlanDetailed,parsePlannedReview,plannedReviewDecisions} from './response-plan.js';
 import {validatePlannedGrounding,verifyPlannedGrounding} from './agent-verifier.js';
 const source=(title:string,content:string,completeDocument=false):Source=>({documentId:randomUUID(),versionId:randomUUID(),versionNumber:1,title,ordinal:completeDocument?-1:0,content,score:1,completeDocument});
 const proposal=(text:string,refs:string[],coverage:'sufficient'|'partial'='sufficient')=>({operation:'Inspeção',coverage,units:[{kind:'current',text,refs}],progress:null});
@@ -81,7 +81,7 @@ test('a reviewer-approved partial full-procedure request never certifies complet
 test('local plan diagnostics distinguish malformed units, unknown spans and unsafe questions',()=>{
  const snap=new TurnEvidenceIndex().snapshot([source('Inspeção','Abra o painel.')]);
  const id=snap.catalog[0].spans[0].id;
- assert.deepEqual(resolveResponsePlanDetailed(proposal('Abra o painel.',['unknown']),snap),{ok:false,reason:'invalid_reference',unit:1});
+ assert.deepEqual(resolveResponsePlanDetailed(proposal('Abra o painel.',['unknown']),snap),{ok:false,reason:'invalid_reference',unit:1,referenceIssue:'unknown_id'});
  assert.deepEqual(resolveResponsePlanDetailed(proposal('Abra o painel.',[]),snap),{ok:false,reason:'missing_reference',unit:1});
  assert.deepEqual(resolveResponsePlanDetailed(proposal('Abra o painel. [1]',[id]),snap),{ok:false,reason:'fabricated_citation',unit:1});
  assert.deepEqual(resolveResponsePlanDetailed({...proposal('Abra o painel.',[id]),units:[{kind:'current',text:'Abra o painel.',refs:[id]},{kind:'question',text:'Qual é sua senha?',refs:[]}]},snap),{ok:false,reason:'invalid_question',unit:2});
@@ -138,4 +138,16 @@ test('mixed credential-bearing knowledge never appears in the evidence catalog',
  assert.deepEqual(snap.catalog.map(s=>s.versionId),[good.versionId]);
  assert.doesNotMatch(JSON.stringify(snap.catalog),/fixture-short/);
  assert.equal(resolveResponsePlan(proposal('Senha padrão: fixture-short',[snap.catalog[0].spans[0].id]),snap),null);
+});
+
+test('reference diagnostics distinguish stale, duplicate and excessive IDs; schema contains only active IDs',()=>{
+ const index=new TurnEvidenceIndex(),a=source('A','Abra o painel.'),b=source('B','Feche a proteção.');
+ const first=index.snapshot([a,b]),old=first.catalog[0].spans[0].id;
+ const current=index.snapshot([b]),id=current.catalog[0].spans[0].id;
+ assert.deepEqual(resolveResponsePlanDetailed(proposal('Abra o painel.',[old]),current),{ok:false,reason:'invalid_reference',unit:1,referenceIssue:'unavailable_id'});
+ assert.deepEqual(resolveResponsePlanDetailed(proposal('Feche a proteção.',[id,id]),current),{ok:false,reason:'invalid_reference',unit:1,referenceIssue:'duplicate_id'});
+ assert.deepEqual(resolveResponsePlanDetailed(proposal('Feche a proteção.',[id,id,id,id]),current),{ok:false,reason:'invalid_reference',unit:1,referenceIssue:'too_many_refs'});
+ const schema=composeGroundedAnswerToolFor(current);
+ assert.ok(JSON.stringify(schema).includes(JSON.stringify([id])));
+ assert.ok(!JSON.stringify(schema).includes(JSON.stringify(old)));
 });

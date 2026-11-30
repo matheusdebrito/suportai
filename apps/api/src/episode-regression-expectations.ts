@@ -39,3 +39,13 @@ export function supplementalEpisodeChecks(episodeId:string,turn:number,answer:st
   failures.push('repeated_explicitly_completed_instruction');
  return failures;
 }
+
+/** Evaluation-only versioned correction to one demonstrated lexical false
+ * negative. Preserve both legacy marker checks and the actual source/route
+ * checks. Apply the same equivalence to required and forbidden markers. */
+export const MARKER_CONTRACT='material-markers-v2';
+export function materialMarkerMatches(answer:string,marker:string):boolean{
+ if(answer.includes(marker))return true;
+ if(marker==='fila Âmbar')return /\bfila\s+de\s+impressão(?:\s+chamada)?\s+Âmbar(?![\p{L}\p{N}-])/u.test(answer);
+ return false;
+}

@@ -1,7 +1,7 @@
 import {respond,type EvaluationReview,type EvaluationPlan,type AgentOutput} from './agent.js';
 import {searchKnowledge,type Source} from './retrieval.js';
 import {retrievalMetrics} from './episode-quality.js';
-import {hasSecrets,hasInfrastructureSecrets} from './knowledge.js';
+import {hasKnowledgeSecrets} from './credential-policy.js';
 import type {SemanticTurn,SemanticTurnResult,TurnInterpreter} from './semantic-turn.js';
 export type RetrievalTrace={query?:string;ranked:{versionId:string;ordinal:number;score:number}[];metrics:ReturnType<typeof retrievalMetrics>;chunkMetrics:ReturnType<typeof retrievalMetrics>};
 export type RoutingCapture={status:SemanticTurnResult['status'];reason?:string;decision?:SemanticTurn;steps:number;promptTokens:number;completionTokens:number};
@@ -16,7 +16,7 @@ export function createEpisodeCapture(expected:()=>string[],allowed:()=>ReadonlyS
   const decision=result.status==='accepted'?result.decision:undefined;
   const serialized=JSON.stringify(decision??null);
   routing={status:result.status,...(result.status!=='accepted'&&result.reason?{reason:result.reason}:{}),
-   ...(decision&&!hasSecrets(serialized)&&!hasInfrastructureSecrets(serialized)?{decision}:{}),steps:budget.steps,promptTokens:budget.promptTokens,completionTokens:budget.completionTokens};
+   ...(decision&&!hasKnowledgeSecrets(serialized)?{decision}:{}),steps:budget.steps,promptTokens:budget.promptTokens,completionTokens:budget.completionTokens};
   return result;
  };
  const agentResponder:typeof respond=async(actor,conversation,message,history,provider,search=searchKnowledge,options)=>{
@@ -28,12 +28,12 @@ export function createEpisodeCapture(expected:()=>string[],allowed:()=>ReadonlyS
   const output=await respond(actor,conversation,message,history,provider,async(a,q,limit)=>{
    const sources:Source[]=await search(a,q,limit);
    if(sources.some(s=>!allowed().has(s.versionId))){violation=true;throw new Error('Non-fixture retrieval encountered');}
-   retrieval.push({...(hasSecrets(q)||hasInfrastructureSecrets(q)?{}:{query:q}),ranked:sources.map(s=>({versionId:s.versionId,ordinal:s.ordinal,score:s.score})),metrics:retrievalMetrics(expected(),sources.map(s=>s.versionId)),chunkMetrics:retrievalMetrics(expectedChunks(),sources.map(s=>s.versionId+':'+s.ordinal))});
+   retrieval.push({...(hasKnowledgeSecrets(q)?{}:{query:q}),ranked:sources.map(s=>({versionId:s.versionId,ordinal:s.ordinal,score:s.score})),metrics:retrievalMetrics(expected(),sources.map(s=>s.versionId)),chunkMetrics:retrievalMetrics(expectedChunks(),sources.map(s=>s.versionId+':'+s.ordinal))});
    return sources;
   },{...options,evaluationObserver:event=>review.push(event),evaluationPlanObserver:event=>{
    if(event.versionIds?.some(id=>!allowed().has(id))||event.evidence?.some(e=>!allowed().has(e.versionId))){violation=true;return;}
    const {plan,evidence,...trace}=event;
-   const safe=(value:unknown)=>{const text=JSON.stringify(value??null);return !hasSecrets(text)&&!hasInfrastructureSecrets(text);};
+   const safe=(value:unknown)=>{const text=JSON.stringify(value??null);return !hasKnowledgeSecrets(text);};
    plans.push({...trace,...(plan&&safe(plan)?{plan}:{}),...(evidence&&safe(evidence)?{evidence}:{})});
   }});
   if(violation)throw new Error('Evaluation observed retrieval outside its authorized fixture allowlist');
