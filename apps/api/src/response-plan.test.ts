@@ -130,3 +130,12 @@ test('complete plans require integral proof for every cited version, not just th
  const result=await verifyPlannedGrounding(provider({decision:'accepted'}),'Tudo',resolved,snap,local,1000,1000,()=>{},'Tudo',true);
  assert.deepEqual(result,{verdict:'unsupported',reason:'incomplete_procedure',issue:'missing_coverage'});
 });
+
+test('mixed credential-bearing knowledge never appears in the evidence catalog',()=>{
+ const bad=source('Configuração','Abra o painel.\nSenha padrão: fixture-short',true);
+ const good=source('Inspeção','Confira a luz de estado.',true);
+ const snap=new TurnEvidenceIndex().snapshot([bad,good]);
+ assert.deepEqual(snap.catalog.map(s=>s.versionId),[good.versionId]);
+ assert.doesNotMatch(JSON.stringify(snap.catalog),/fixture-short/);
+ assert.equal(resolveResponsePlan(proposal('Senha padrão: fixture-short',[snap.catalog[0].spans[0].id]),snap),null);
+});

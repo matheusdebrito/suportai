@@ -1,7 +1,7 @@
 import type OpenAI from 'openai';
 import type {Source} from './retrieval.js';
 import {indexEvidenceSpans,type GroundingClaim} from './grounding-contract.js';
-import {hasInfrastructureSecrets,hasSecrets} from './knowledge.js';
+import {hasKnowledgeSecrets,projectKnowledgeContent} from './credential-policy.js';
 import {neutralQuestionCandidate} from './dialogue-review.js';
 import {safeProgressQuestion} from './support-dialogue.js';
 import {parseAccessNote} from './grounding-fallback.js';
@@ -25,7 +25,7 @@ export class TurnEvidenceIndex{
  private sequence=0;
  private identities=new Map<string,{prefix:string;text:string}>();
  snapshot(sources:readonly Source[]):EvidenceSnapshot{
-  const passages=sources.map(source=>{
+  const passages=sources.filter(source=>!hasKnowledgeSecrets(source.title)&&projectKnowledgeContent(source.content)!==null).map(source=>{
    const note=parseAccessNote(source.content);
    const text=note?note.quote??'':source.content.slice(0,source.completeDocument?10000:1800);
    return {source:note||text.length!==source.content.length?{...source,completeDocument:false}:source,text};
@@ -51,7 +51,7 @@ export class TurnEvidenceIndex{
 }
 const exact=(value:unknown,keys:readonly string[]):value is Record<string,unknown>=>
  !!value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===keys.length&&keys.every(k=>Object.hasOwn(value,k));
-const clean=(value:unknown,max:number):value is string=>typeof value==='string'&&!!value.trim()&&value===value.trim()&&value.length<=max&&!hasInfrastructureSecrets(value);
+const clean=(value:unknown,max:number):value is string=>typeof value==='string'&&!!value.trim()&&value===value.trim()&&value.length<=max&&!hasKnowledgeSecrets(value);
 export const composeGroundedAnswerTool={
  type:'function',function:{name:'compose_grounded_answer',strict:true,
  description:'Conclua a consulta técnica numa proposta fundamentada. Escolha evidências aplicáveis, delimite a operação, planeje e redija em linguagem natural. Não copie documentos como estratégia de resposta. Use somente IDs do catálogo autorizado atual. Inclua todos os spans necessários, inclusive condições, escopo e valores. Não repita etapas concluídas. Se faltar conhecimento, pesquise, abra documentos ou esclareça antes de concluir. A proposta requer revisão independente.',
@@ -76,7 +76,7 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
  if(!exact(raw,['operation','coverage','units','progress'])||typeof raw.operation!=='string'||
     !['sufficient','partial'].includes(raw.coverage as string)||!Array.isArray(raw.units))return fail('invalid_plan_shape');
  const operation=raw.operation.trim();
- if(hasSecrets(operation)||hasInfrastructureSecrets(operation))return fail('injected_directive');
+ if(hasKnowledgeSecrets(operation))return fail('injected_directive');
  if(!clean(operation,200))return fail('invalid_plan_shape');
  if(raw.units.length<1||raw.units.length>20)return fail('answer_limit');
  const parsedProgress=parseProgressProposal(raw.progress);
@@ -85,7 +85,7 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
  for(const [i,item] of raw.units.entries()){
   if(!exact(item,['kind','text','refs'])||!kinds.includes(item.kind as UnitKind)||typeof item.text!=='string'||!Array.isArray(item.refs))return fail('invalid_plan_unit',i+1);
   const text=item.text.trim();
-  if(hasInfrastructureSecrets(text))return fail('injected_directive',i+1);
+  if(hasKnowledgeSecrets(text))return fail('injected_directive',i+1);
   if(!clean(text,700)||/[\r\n]/.test(text))return fail('invalid_plan_unit',i+1);
   if(/\[\s*\d+(?:\s*[,;]\s*\d+)*\s*\]/.test(text))return fail('fabricated_citation',i+1);
   if(item.refs.length>3||new Set(item.refs).size!==item.refs.length)return fail('invalid_reference',i+1);

@@ -225,3 +225,17 @@ test('a matching access note cannot preempt review of a competing procedure',asy
  assert.equal(out.metrics?.literalFallbacks,0);
  assert.equal(out.metrics?.plannedResponseAccepted,1);
 });
+
+test('a legacy mixed credential-bearing procedure cannot reach the generation or review context',async()=>{
+ const bad=source('Configuração','Abra o painel.\nSenha padrão: fixture-short',true);
+ const good=source('Inspeção','Confira a luz de estado.',true);
+ const calls:any[]=[];
+ const result=await respond(actor,randomUUID(),'Como inspeciono a bancada?',[],scripted([
+  req=>{assert.deepEqual(catalog(req).map(s=>s.versionId),[good.versionId]);
+   return plan(good.content,[catalog(req)[0].spans[0].id]);},
+  req=>{assert.deepEqual(JSON.parse(req.messages[1].content).evidence.map((s:any)=>s.versionId),[good.versionId]);return review();}
+ ],calls),async()=>[bad,good],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.match(result.answer,/Confira a luz de estado/);
+ assert.doesNotMatch(JSON.stringify(calls),/fixture-short/);
+ assert.deepEqual(result.sources.map(s=>s.versionId),[good.versionId]);
+});

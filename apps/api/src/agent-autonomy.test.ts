@@ -47,14 +47,14 @@ test('social tool cannot smuggle unsourced operational instructions',async()=>{
 });
 test('social tool cannot answer a focused technical value without retrieval',async()=>{
  const model=scripted([
-  {role:'assistant',content:null,tool_calls:[tool('respond_social',{text:'A senha padrão costuma ser admin.'},'social')]},
-  {role:'assistant',content:null,tool_calls:[tool('search_knowledge',{query:'senha telefone'},'search')]},
-  {role:'assistant',content:'Use a senha padrão admin.'},
-  {role:'assistant',content:JSON.stringify({verdict:'supported',claims:[{unit:1,kind:'current',refs:[{evidence:1,quote:'Use a senha padrão admin.'}]}]})}
+  {role:'assistant',content:null,tool_calls:[tool('respond_social',{text:'A porta padrão costuma ser 5070.'},'social')]},
+  {role:'assistant',content:null,tool_calls:[tool('search_knowledge',{query:'porta telefone'},'search')]},
+  {role:'assistant',content:'Use a porta padrão 5070.'},
+  {role:'assistant',content:JSON.stringify({verdict:'supported',claims:[{unit:1,kind:'current',refs:[{evidence:1,quote:'Use a porta padrão 5070.'}]}]})}
  ],[]);
- const phone:Source={...source,title:'Telefone',content:'Use a senha padrão admin.'};
- const result=await respond(actor,randomUUID(),'Qual a senha do telefone?',[],model,async()=>[phone],{verifyEvidence:true});
- assert.match(result.answer,/admin/);
+ const phone:Source={...source,title:'Telefone',content:'Use a porta padrão 5070.'};
+ const result=await respond(actor,randomUUID(),'Qual a porta do telefone?',[],model,async()=>[phone],{verifyEvidence:true});
+ assert.match(result.answer,/5070/);
  assert.equal(result.sources[0]?.versionId,phone.versionId);
 });
 test('older investigation context is preserved as untrusted structured memory',async()=>{
@@ -202,15 +202,15 @@ test('independent verifier rejection triggers bounded grounded rewrite',async()=
 });
 
 test('generic phone setup after unknown model returns verified documented operational values',async()=>{
- const phoneSource:Source={...source,title:'Manual de telefone Grandstream',content:'Abra a interface web pelo IP. Senha: fixture-device-only. Configure a conta SIP.'};
- const answer='Abra a interface web pelo IP. Senha: fixture-device-only. Configure a conta SIP.';
+ const phoneSource:Source={...source,title:'Manual de telefone Grandstream',content:'Abra a interface web pelo IP. Account Active: YES. Configure a conta SIP.'};
+ const answer='Abra a interface web pelo IP. Account Active: YES. Configure a conta SIP.';
  const queries:string[]=[];
  const model=scripted([
   {role:'assistant',content:null,tool_calls:[tool('ask_clarification',{question:'Qual é o modelo exato?'},'q')]},
   {role:'assistant',content:answer},
   {role:'assistant',content:JSON.stringify({verdict:'supported',claims:[
    {unit:1,kind:'current',refs:[{evidence:1,quote:'Abra a interface web pelo IP.'}]},
-   {unit:2,kind:'current',refs:[{evidence:1,quote:'Senha: fixture-device-only.'}]},
+   {unit:2,kind:'current',refs:[{evidence:1,quote:'Account Active: YES.'}]},
    {unit:3,kind:'current',refs:[{evidence:1,quote:'Configure a conta SIP.'}]}
   ]})}
  ],[]);
@@ -222,7 +222,7 @@ test('generic phone setup after unknown model returns verified documented operat
  ],model,async(_actor,q)=>{queries.push(q);return [phoneSource];},{verifyEvidence:true});
  assert.match(queries[0],/telefone.*Grandstream/i);
  assert.equal(result.metrics?.stopReason,'answered');
- assert.match(result.answer,/fixture-device-only/);
+ assert.match(result.answer,/Account Active: YES/);
  assert.match(result.answer,/Configure a conta SIP/);
  assert.equal(result.sources[0]?.versionId,phoneSource.versionId);
 });
@@ -289,23 +289,23 @@ test('guided request reformulates a multi-stage answer before verification',asyn
  assert.match(result.answer,/Conseguiu identificar/);
  assert.doesNotMatch(result.answer,/Abra o navegador|Ative a conta/);
 });
-test('focused password follow-up receives an explicit natural concise-answer policy',async()=>{
- const phone:Source={...source,title:'Configurar telefone',content:'Na interface web, use o usuário admin. As senhas documentadas são fixture-primary ou admin.'};
+test('focused technical-value follow-up receives an explicit natural concise-answer policy',async()=>{
+ const phone:Source={...source,title:'Configurar telefone',content:'Na interface web, use o servidor fixture-primary. Os servidores documentados são fixture-primary ou fixture-secondary.'};
  const calls:any[]=[];
  const model=scripted([
-  {role:'assistant',content:null,tool_calls:[tool('search_knowledge',{query:'senha interface telefone'},'q')]},
-  {role:'assistant',content:'As opções de senha são fixture-primary ou admin. O usuário é admin.'},
+  {role:'assistant',content:null,tool_calls:[tool('search_knowledge',{query:'servidor interface telefone'},'q')]},
+  {role:'assistant',content:'As opções de servidor são fixture-primary ou fixture-secondary. O servidor principal é fixture-primary.'},
   {role:'assistant',content:JSON.stringify({verdict:'supported',claims:[
-   {unit:1,kind:'current',refs:[{evidence:1,quote:'As senhas documentadas são fixture-primary ou admin.'}]},
-   {unit:2,kind:'current',refs:[{evidence:1,quote:'Na interface web, use o usuário admin.'}]}
+   {unit:1,kind:'current',refs:[{evidence:1,quote:'Os servidores documentados são fixture-primary ou fixture-secondary.'}]},
+   {unit:2,kind:'current',refs:[{evidence:1,quote:'Na interface web, use o servidor fixture-primary.'}]}
   ]})},
   {role:'assistant',content:JSON.stringify({u1:'entailed',u2:'entailed'})}
  ],calls);
- const result=await respond(actor,randomUUID(),'Qual a senha para acessar a interface do telefone?',[
+ const result=await respond(actor,randomUUID(),'Qual o servidor para acessar a interface do telefone?',[
   {role:'user',content:'Preciso configurar um telefone.'},
   {role:'assistant',content:'Conseguiu abrir a interface web?'}
  ],model,async()=>[phone],{verifyEvidence:true,semantic:{route:'standalone',investigationId:null,topic:null,intent:'knowledge',mode:'adaptive',focused:true,
-  query:'senha interface telefone',equipment:null,environment:null,observations:[]}});
+  query:'servidor interface telefone',equipment:null,environment:null,observations:[]}});
  const system=String(calls[0].messages[0].content);
  assert.match(system,/PEDIDO PONTUAL/);
  assert.match(system,/uma ou duas frases naturais/);
@@ -314,12 +314,12 @@ test('focused password follow-up receives an explicit natural concise-answer pol
  assert.doesNotMatch(result.answer,/procedimento|segundo a documentação|conforme a fonte/i);
 });
 test('focused confirmation recovers one exact authorized value after an invalid verifier reference',async()=>{
- const phone:Source={...source,title:'Configurar telefone',content:'Use a senha padrão admin.'};
+ const phone:Source={...source,title:'Configurar telefone',content:'Use a porta padrão 5070.'};
  const model=scripted([
-  {role:'assistant',content:null,tool_calls:[tool('search_knowledge',{query:'senha telefone'},'q')]},
-  {role:'assistant',content:'Sim, a senha padrão é admin.'},
+  {role:'assistant',content:null,tool_calls:[tool('search_knowledge',{query:'porta telefone'},'q')]},
+  {role:'assistant',content:'Sim, a porta padrão é 5070.'},
   {role:'assistant',content:JSON.stringify({verdict:'supported',claims:[
-   {unit:1,kind:'current',refs:[{evidence:1,quote:'A senha padrão é admin.'}]}
+   {unit:1,kind:'current',refs:[{evidence:1,quote:'A porta padrão é 5070.'}]}
   ]})},
   // Structural recovery now also runs in focused mode. Simulate an
   // unresolvable indexed reference, then a failed rewritten candidate;
@@ -327,16 +327,16 @@ test('focused confirmation recovers one exact authorized value after an invalid 
   {role:'assistant',content:JSON.stringify({verdict:'supported',claims:{
    u1:{kind:'current',refs:['unknown-span']}
   }})},
-  {role:'assistant',content:'A senha padrão para o telefone é admin.'},
+  {role:'assistant',content:'A porta padrão para o telefone é 5070.'},
   {role:'assistant',content:JSON.stringify({verdict:'supported',claims:[
-   {unit:1,kind:'current',refs:[{evidence:1,quote:'Senha padrão: admin.'}]}
+   {unit:1,kind:'current',refs:[{evidence:1,quote:'Senha padrão: 5070.'}]}
   ]})}
  ],[]);
- const result=await respond(actor,randomUUID(),'A senha pode ser admin?',[],model,async()=>[phone],{
+ const result=await respond(actor,randomUUID(),'A porta pode ser 5070?',[],model,async()=>[phone],{
   verifyEvidence:true,semantic:{route:'existing',investigationId:randomUUID(),topic:null,intent:'clarify',mode:'adaptive',focused:true,
-   query:'senha telefone',equipment:null,environment:null,observations:[]}
+   query:'porta telefone',equipment:null,environment:null,observations:[]}
  });
- assert.equal(result.answer,'Use a senha padrão admin. [1]');
+ assert.equal(result.answer,'Use a porta padrão 5070. [1]');
  assert.equal(result.sources[0]?.versionId,phone.versionId);
  assert.equal(result.metrics?.literalFallbacks,1);
  assert.equal(result.metrics?.verifierRepairs,1);
@@ -416,4 +416,15 @@ test('an authorized access-only note is reduced before a model can expose unrela
  assert.match(result.answer,/192\.0\.2\.40/);
  assert.match(result.answer,/não descreve as etapas/);
  assert.doesNotMatch(result.answer,/conta-fixture|valor-fixture/);
+});
+
+test('explicit password requests and confirmation never consult or disclose credentials',async()=>{
+ const calls:any[]=[];let searches=0;
+ const phone={...source,title:'Telefone',content:'Use a senha padrão fixture-short.'};
+ for(const message of ['Qual a senha do telefone?','A senha pode ser fixture-short?']){
+  const result=await respond(actor,randomUUID(),message,[],scripted([],calls),async()=>{searches++;return [phone];},{verifyEvidence:true});
+  assert.match(result.answer,/Não posso informar ou confirmar senhas/);
+  assert.doesNotMatch(result.answer,/fixture-short/);assert.deepEqual(result.sources,[]);
+ }
+ assert.equal(calls.length,0);assert.equal(searches,0);
 });
