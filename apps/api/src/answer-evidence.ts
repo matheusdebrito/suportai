@@ -1,4 +1,5 @@
 import type {Source} from './retrieval.js';
+import {contradictsStructuredNotation} from './structured-evidence.js';
 
 /**
  * Only an exact, syntactically recognized network literal counts as support.
@@ -56,7 +57,7 @@ export function unsupportedNumbers(statement:string,quotes:string[]):boolean{
 const configurationField=/^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\*\*)?(senha(?: operacional)?|password|sip server|account active|sip user id|authenticate password|authenticate id|proxy server|servidor sip)(?:\*\*)?\s*[:=]\s*(?:\*\*)?(.+)$/i;
 export function unsupportedConfigurationField(statement:string,quotes:string[]):boolean{
  const field=configurationField.exec(statement);
- if(!field)return false;
+ if(!field)return contradictsStructuredNotation(statement,quotes);
  const label=field[1].toLowerCase();
  const value=field[2].trim().replace(/\*\*$/,'').replace(/^\x60|\x60$/g,'').replace(/\.$/,'');
  return !quotes.some(quote=>quote.split(/\r?\n/).some(line=>{

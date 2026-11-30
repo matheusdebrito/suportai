@@ -42,3 +42,11 @@ test('internal list numbering is not a technical value when each numbered action
  assert.equal(unsupportedNumbers('Siga estes passos: 1. Configure a resolução para 600 DPI.',['1. Configure a resolução para 300 DPI.']),true);
  assert.equal(unsupportedNumbers('Configure a resolução para 300 DPI.',['1. Configure a resolução para 300 DPI.']),false);
 });
+
+test('generic explicit assignments and checkbox markers cannot silently change a documented value or state',()=>{
+ assert.equal(unsupportedConfigurationField('Formato: JSON',['Formato: CSV']),true);
+ assert.equal(unsupportedConfigurationField('Formato: CSV.',['Formato: CSV']),false);
+ assert.equal(unsupportedConfigurationField('- [x] Sincronização externa',['- [ ] Sincronização externa']),true);
+ assert.equal(unsupportedConfigurationField('- [ ] Sincronização externa',['- [ ] Sincronização externa']),false);
+ assert.equal(unsupportedConfigurationField('Escolha conforme necessidade.',['- [ ] Sincronização externa']),false); // semantic audit, not a literal comparison
+});

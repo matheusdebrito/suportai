@@ -45,6 +45,8 @@ export function incompatibleStructuredOutput(error:unknown):boolean{
  );
 }
 
+import {inlineChecklistSpans} from './structured-evidence.js';
+
 /** Structural recovery contract: every unit has a required server-generated
  * key. References select existing evidence spans; the model never reproduces
  * a quote. The same local grounding checks consume the resolved claims. */
@@ -56,7 +58,9 @@ export function indexEvidenceSpans(passages:readonly {text:string}[]):IndexedEvi
  const spans:IndexedEvidenceSpan[]=[];
  for(const [index,passage] of passages.entries()){
   let ordinal=0;
-  for(const line of passage.text.split(/\r?\n/)){
+  const existing=new Set<string>();
+  const lines=passage.text.split(/\r?\n/);
+  for(const line of lines){
    // Keep scope, fields and numbered steps together where possible. For
    // long lines use bounded overlapping exact substrings, without paraphrase.
    for(let start=0;start<line.length;){
@@ -66,10 +70,16 @@ export function indexEvidenceSpans(passages:readonly {text:string}[]):IndexedEvi
      if(space>start+140)end=space;
     }
     const quote=line.slice(start,end).trim();
-    if(quote.length>=4)spans.push({id:'e'+(index+1)+'s'+(++ordinal),evidence:index+1,quote});
+    if(quote.length>=4){spans.push({id:'e'+(index+1)+'s'+(++ordinal),evidence:index+1,quote});existing.add(quote);}
     if(end===line.length)break;
     start=Math.max(start+1,end-32);
    }
+  }
+  // Append rather than renumber existing spans. Bound supplementary entries.
+  let extra=0;
+  for(const line of lines)for(const quote of inlineChecklistSpans(line)){
+   if(extra>=16||existing.has(quote))continue;
+   spans.push({id:'e'+(index+1)+'s'+(++ordinal),evidence:index+1,quote});existing.add(quote);extra++;
   }
  }
  return spans;

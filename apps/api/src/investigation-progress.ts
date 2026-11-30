@@ -80,7 +80,7 @@ export function proposedProgress(resolved:ResolvedResponsePlan,snapshot:Evidence
   const question=resolved.plan.units[next.questionUnit-1];
   const instructions=next.instructionUnits.map(index=>resolved.plan.units[index-1]);
   if(next.questionUnit!==resolved.plan.units.length||question?.kind!=='question'||
-     instructions.some(unit=>!unit||unit.kind!=='current'))return {valid:false};
+     instructions.some(unit=>!unit||!['current','instruction'].includes(unit.kind)))return {valid:false};
   const versionIds=[...new Set(instructions.flatMap(instruction=>instruction.refs.map(id=>{
    const span=snapshot.entries.get(id);const source=span&&snapshot.passages[span.passage-1]?.source;
    return source&&!source.historical&&!parseAccessNote(source.content)?source.versionId:null;

@@ -1,6 +1,7 @@
 import type OpenAI from 'openai';
 import type {Source} from './retrieval.js';
 import {indexEvidenceSpans,type GroundingClaim} from './grounding-contract.js';
+import {structuredNotation,type StructuredNotation} from './structured-evidence.js';
 import {hasKnowledgeSecrets,projectKnowledgeContent} from './credential-policy.js';
 import {neutralQuestionCandidate} from './dialogue-review.js';
 import {safeProgressQuestion} from './support-dialogue.js';
@@ -9,7 +10,7 @@ import {parseProgressProposal,progressProposalSchema,type ProgressProposal} from
 
 export const MAX_PLAN_REFS_PER_UNIT=3;
 const MAX_PLAN_UNITS=20;
-const kinds=['current','historical','comparison','question','documented_value'] as const;
+const kinds=['current','instruction','historical','comparison','question','documented_value','configuration_value'] as const;
 type UnitKind=typeof kinds[number];
 export type PlannedUnit={kind:UnitKind;text:string;refs:string[]};
 export type ResponsePlan={operation:string;coverage:'sufficient'|'partial';units:PlannedUnit[];progress:ProgressProposal|null};
@@ -19,7 +20,7 @@ export type EvidenceSnapshot={
  passages:Passage[];
  entries:Map<string,Entry>;
  issuedIds?:ReadonlySet<string>;
- catalog:{documentId:string;versionId:string;versionNumber:number;title:string;ordinal:number;historical:boolean;completeDocument:boolean;accessOnly:boolean;spans:{id:string;text:string}[]}[];
+ catalog:{documentId:string;versionId:string;versionNumber:number;title:string;ordinal:number;historical:boolean;completeDocument:boolean;accessOnly:boolean;spans:{id:string;text:string;notation?:StructuredNotation['kind'];checked?:boolean}[]}[];
 };
 
 /** Turn-local IDs never refer to another passage. Evicted passages are no
@@ -46,7 +47,8 @@ export class TurnEvidenceIndex{
     const id=identity!.prefix+span.id.slice(2);
     entries.set(id,{id,passage:index+1,quote:span.quote});
      this.issuedIds.add(id);
-    return {id,text:span.quote};
+    const notation=structuredNotation(span.quote);
+    return {id,text:span.quote,...(notation?{notation:notation.kind,...('checked' in notation&&notation.checked!==undefined?{checked:notation.checked}:{})}:{})};
    });
    return {documentId:source.documentId,versionId:source.versionId,versionNumber:source.versionNumber,title:source.title,
     ordinal:source.ordinal,historical:source.historical===true,completeDocument:source.completeDocument===true,accessOnly:!!parseAccessNote(source.content),spans};
@@ -57,6 +59,21 @@ export class TurnEvidenceIndex{
 const exact=(value:unknown,keys:readonly string[]):value is Record<string,unknown>=>
  !!value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===keys.length&&keys.every(k=>Object.hasOwn(value,k));
 const clean=(value:unknown,max:number):value is string=>typeof value==='string'&&!!value.trim()&&value===value.trim()&&value.length<=max&&!hasKnowledgeSecrets(value);
+const factualUnit={type:'object',additionalProperties:false,required:['kind','text','refs'],properties:{
+ kind:{type:'string',enum:['current','instruction','historical','comparison'],description:'current: afirmação vigente; instruction: ação documentada atual; historical/comparison: histórico explicitamente pedido.'},
+ text:{type:'string',description:'Uma afirmação ou ação com suas condições, em uma linha; sem citar nem numerar passos.'},
+ refs:{type:'array',minItems:1,maxItems:MAX_PLAN_REFS_PER_UNIT,items:{type:'string'}}
+}};
+const literalUnit={type:'object',additionalProperties:false,required:['kind','text','refs'],properties:{
+ kind:{type:'string',enum:['documented_value','configuration_value'],description:'documented_value: endereço literal de ficha accessOnly. configuration_value: campo/checkbox de configuração ou linha de tabela literal, não uma ação.'},
+ text:{type:'string',enum:[''],description:'O servidor renderiza o trecho autorizado exatamente como documentado.'},
+ refs:{type:'array',minItems:1,maxItems:1,items:{type:'string'}}
+}};
+const questionUnit={type:'object',additionalProperties:false,required:['kind','text','refs'],properties:{
+ kind:{type:'string',enum:['question']},
+ text:{type:'string',description:'Uma pergunta neutra final de esclarecimento indispensável ou progresso explicitamente vinculado; nunca uma instrução ou pedido de credencial.'},
+ refs:{type:'array',maxItems:0,items:{type:'string'}}
+}};
 export const composeGroundedAnswerTool={
  type:'function',function:{name:'compose_grounded_answer',strict:true,
  description:'Conclua a consulta técnica numa proposta fundamentada. Escolha evidências aplicáveis, delimite a operação, planeje e redija em linguagem natural. Não copie documentos como estratégia de resposta. Use somente IDs do catálogo autorizado atual. Inclua todos os spans necessários, inclusive condições, escopo e valores. Não repita etapas concluídas. Se faltar conhecimento, pesquise, abra documentos ou esclareça antes de concluir. A proposta requer revisão independente.',
@@ -64,11 +81,7 @@ export const composeGroundedAnswerTool={
   progress:progressProposalSchema,
   operation:{type:'string',description:'Operação específica realmente solicitada e documentada; não amplie para todo um sistema. A revisão decide se atende ao pedido.'},
   coverage:{type:'string',enum:['sufficient','partial'],description:'Avaliação provisória do gerador: suficiente para o pedido atual (inclusive um dado ou uma única etapa) ou parte útil quando há lacuna material. O revisor decide independentemente. Brevidade da fonte não significa insuficiência.'},
-  units:{type:'array',minItems:1,maxItems:MAX_PLAN_UNITS,items:{type:'object',additionalProperties:false,required:['kind','text','refs'],properties:{
-   kind:{type:'string',enum:[...kinds],description:'current: orientação vigente; historical/comparison: histórico explícito; documented_value: campo literal de ficha accessOnly, com text vazio e exatamente um ref; question: pergunta neutra final, sem instrução disfarçada.'},
-   text:{type:'string',description:'Uma afirmação ou ação com condições em uma linha, sem numerar passos ou citar. Para documented_value, deixe text exatamente vazio; o servidor renderiza o campo. Pergunta de progresso: não solicite credenciais.'},
-   refs:{type:'array',maxItems:MAX_PLAN_REFS_PER_UNIT,items:{type:'string'},description:'Até três IDs distintos. Cada unidade é uma afirmação ou ação com suas condições indispensáveis. Divida o roteiro em unidades; vazio somente para pergunta neutra.'}
-  }}}
+  units:{type:'array',minItems:1,maxItems:MAX_PLAN_UNITS,items:{anyOf:[factualUnit,literalUnit,questionUnit]}}
  }}
  }
 } satisfies OpenAI.Chat.Completions.ChatCompletionTool;
@@ -79,8 +92,10 @@ export function composeGroundedAnswerToolFor(snapshot:EvidenceSnapshot):OpenAI.C
  const ids=[...snapshot.entries.keys()];
  if(!ids.length||ids.length>200)return composeGroundedAnswerTool;
  const tool=structuredClone(composeGroundedAnswerTool);
- const refs=tool.function.parameters.properties.units.items.properties.refs;
- refs.items={...refs.items,...{enum:ids}};
+ for(const branch of tool.function.parameters.properties.units.items.anyOf){
+  const refs=branch.properties.refs;
+  if(refs.maxItems>0)refs.items={...refs.items,...{enum:ids}};
+ }
  return tool;
 }
 export type ResolvedResponsePlan={plan:ResponsePlan;answer:string;units:{text:string;end:number}[];claims:GroundingClaim[];versionIds:string[]};
@@ -103,14 +118,15 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
   if(!exact(item,['kind','text','refs'])||!kinds.includes(item.kind as UnitKind)||typeof item.text!=='string'||!Array.isArray(item.refs))return fail('invalid_plan_unit',i+1);
   let text=item.text.trim();
   const kind=item.kind as UnitKind;
-  if(kind==='documented_value'&&item.text!=='')return fail('invalid_plan_unit',i+1);
+  const literal=kind==='documented_value'||kind==='configuration_value';
+  if(literal&&item.text!=='')return fail('invalid_plan_unit',i+1);
   if(hasKnowledgeSecrets(text))return fail('injected_directive',i+1);
-  if(kind!=='documented_value'&&(!clean(text,700)||/[\r\n]/.test(text)))return fail('invalid_plan_unit',i+1);
+  if(!literal&&(!clean(text,700)||/[\r\n]/.test(text)))return fail('invalid_plan_unit',i+1);
   if(/\[\s*\d+(?:\s*[,;]\s*\d+)*\s*\]/.test(text))return fail('fabricated_citation',i+1);
   if(item.refs.length>MAX_PLAN_REFS_PER_UNIT)return fail('invalid_reference',i+1,'too_many_refs');
   if(new Set(item.refs).size!==item.refs.length)return fail('invalid_reference',i+1,'duplicate_id');
   const refs:GroundingClaim['refs']=[];
-  if(kind==='documented_value'&&item.refs.length!==1)return fail('invalid_plan_unit',i+1);
+  if(literal&&item.refs.length!==1)return fail('invalid_plan_unit',i+1);
   if(kind==='question'){
    if(item.refs.length)return fail('invalid_question',i+1,'question_has_refs');
    if(++questions>1||i!==raw.units.length-1||(!neutralQuestionCandidate(text)&&!safeProgressQuestion(text)))return fail('invalid_question',i+1);
@@ -127,12 +143,17 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
      if(source.historical||!note?.quote||note.quote!==span.quote||projectKnowledgeContent(source.content)!==span.quote||!clean(span.quote,700))return fail('invalid_plan_unit',i+1);
      text=span.quote;
     }
+    if(kind==='configuration_value'){
+     if(source.historical||parseAccessNote(source.content)||!clean(span.quote,700)||!structuredNotation(span.quote))
+      return fail('invalid_plan_unit',i+1);
+     text=span.quote;
+    }
     if(!source.historical)versions.add(source.versionId);
     refs.push({evidence:span.passage,quote:span.quote});
    }
   }
   const unit={kind,text,refs:item.refs as string[]};
-  units.push(unit);claims.push({unit:i+1,kind:kind==='documented_value'?'current':kind,refs});
+  units.push(unit);claims.push({unit:i+1,kind:literal||kind==='instruction'?'current':kind,refs});
   answer+=(i?'\n':'')+unit.text;offsets.push({text:unit.text,end:answer.length});
  }
  if(!facts)return fail('no_supported_claim');
@@ -176,10 +197,9 @@ export function plannedReviewFormat(count:number){
  return {type:'json_schema' as const,json_schema:{name:'planned_grounding_review_v4',strict:true,schema:{
   type:'object',additionalProperties:false,required:['applicability','scope','decision','unitReviews'],properties:{
    ...PLANNED_REVIEW_FORMAT.json_schema.schema.properties,
-   unitReviews:{type:'object',additionalProperties:false,required:keys,properties:Object.fromEntries(keys.map(k=>[k,{
-    type:'string',enum:['relevant',...unitReviewIssues],
-    description:'relevant somente se esta unidade inteira atende à operação, assunto, fonte aplicável, profundidade e progresso reais. wrong_scope: objeto/operação/ambiente incompatível; unrelated: conteúdo de outra finalidade; wrong_depth: etapa futura ou detalhe indevido; invalid_question: pergunta desnecessária, insegura ou não discriminante; untracked_progress: pergunta ou ação guiada sem associação válida; uncertain: relevância não estabelecida.'
-   }]))}
+   unitReviews:{type:'object',additionalProperties:false,required:keys,
+    description:'Classifique cada unidade: relevant se atende à operação, assunto, fonte aplicável, profundidade e progresso. wrong_scope: objeto/operação/ambiente incompatível; unrelated: outra finalidade; wrong_depth: etapa futura ou detalhe indevido; invalid_question: pergunta desnecessária, insegura ou não discriminante; untracked_progress: pergunta ou ação guiada sem associação válida; uncertain: relevância não estabelecida.',
+    properties:Object.fromEntries(keys.map(k=>[k,{type:'string',enum:['relevant',...unitReviewIssues]}]))}
   }
  }}};
 }
@@ -197,4 +217,4 @@ export function parsePlannedUnitReview(raw:unknown,count:number):{review:Planned
  }
  return {review,diagnostics};
 }
-export const PLANNING_POLICY='Ao concluir orientação técnica use compose_grounded_answer em chamada isolada. O catálogo atual tem IDs estáveis; escolha as evidências e redija na mesma proposta. Referencie todos os spans que sustentam cada unidade inteira. Não é necessário chamar select_knowledge antes de compor: a seleção decorre das evidências escolhidas. Use leitura integral ou seleção intermediária quando precisar examinar documentos. Explique, organize e adapte ao objetivo. Antes de compor, compare finalidade, condições e ambiente das fontes. Se houver procedimentos alternativos mutuamente exclusivos e o contexto não determinar qual se aplica, use ask_clarification para o detalhe discriminante; não entregue instruções condicionais de todas as alternativas, salvo comparação expressamente pedida. Combine fontes apenas quando complementares para a mesma operação. Em pedido geral de ajuda com um sistema, se a única operação aplicável estiver documentada, nomeie explicitamente essa operação, não o sistema inteiro. Entregue o roteiro integral dessa operação se solicitado. Não invente tarefas de uso geral; se o usuário pedir outra operação específica ou todo o sistema, indique a lacuna real. A operação da proposta deve nomear a operação efetivamente respondida, não uma consulta genérica reformulada. Determine a profundidade pelo pedido mais recente, não pelo tamanho da fonte. Se o usuário pedir todas as instruções, não mantenha o modo guiado; se pedir um dado específico, responda apenas a ele, mesmo durante um procedimento. Em atendimento guiado apresente só a próxima ação útil com condições indispensáveis e uma pergunta final concreta sobre o resultado, em unidade question separada. Não compacte todo o procedimento numa frase nem ofereça ajuda genericamente. Quando o usuário relata falha, considere o relato e escolha teste documentado ou esclarecimento indispensável. Use o relato atual para não repetir ações confirmadas. Para acompanhar uma etapa, use progress.next com instructionUnits (índices 1-based das unidades atuais que compõem uma única ação e suas condições inseparáveis) e questionUnit (índice da pergunta final sobre o resultado dessa ação). Não vincule por proximidade; não vincule ficha de acesso, histórico ou etapas futuras. Use progress.previousResult somente quando houver uma pergunta pendente elegível e o usuário relatar seu resultado, com trecho literal. Se apenas um dos campos for aplicável, use null no outro; progress null quando nenhum for aplicável. Nunca marque como realizada uma ação apenas sugerida. Fichas accessOnly contêm somente endereço: use documented_value com text vazio e um único ID do campo; o servidor renderiza o valor literal. Não infira acesso ou finalidade. Se o pedido for de procedimento, marque partial; o servidor explicará a lacuna. Nunca revele credenciais. Para combinar endereço e procedimento, cite as instruções em outras unidades com fontes próprias. Se a tentativa falhar, reformule com evidências ou esclareça a dúvida indispensável.';
+export const PLANNING_POLICY='Ao concluir orientação técnica use compose_grounded_answer em chamada isolada. O catálogo atual tem IDs estáveis; escolha as evidências e redija na mesma proposta. Referencie todos os spans que sustentam cada unidade inteira. Não é necessário chamar select_knowledge antes de compor: a seleção decorre das evidências escolhidas. Use leitura integral ou seleção intermediária quando precisar examinar documentos. Explique, organize e adapte ao objetivo. Diferencie instruction (ação) de current (afirmação). Para campos, estados, checkboxes e linhas de tabela, preserve valores e rótulos exatos; configuration_value com text vazio e uma referência é uma opção para apresentar notação literal relevante. Metadados de notação descrevem apenas sintaxe, não significado operacional: um checkbox editorial não comprova opcionalidade ou obrigatoriedade. Não invente plataforma, condições nem ordem a partir de rótulos isolados. Cite também o contexto que demonstra a condição quando redigir uma ação. Antes de compor, compare finalidade, condições e ambiente das fontes. Se houver procedimentos alternativos mutuamente exclusivos e o contexto não determinar qual se aplica, use ask_clarification para o detalhe discriminante; não entregue instruções condicionais de todas as alternativas, salvo comparação expressamente pedida. Combine fontes apenas quando complementares para a mesma operação. Em pedido geral de ajuda com um sistema, se a única operação aplicável estiver documentada, nomeie explicitamente essa operação, não o sistema inteiro. Entregue o roteiro integral dessa operação se solicitado. Não invente tarefas de uso geral; se o usuário pedir outra operação específica ou todo o sistema, indique a lacuna real. A operação da proposta deve nomear a operação efetivamente respondida, não uma consulta genérica reformulada. Determine a profundidade pelo pedido mais recente, não pelo tamanho da fonte. Se o usuário pedir todas as instruções, não mantenha o modo guiado; se pedir um dado específico, responda apenas a ele, mesmo durante um procedimento. Em atendimento guiado apresente só a próxima ação útil com condições indispensáveis e uma pergunta final concreta sobre o resultado, em unidade question separada. Não compacte todo o procedimento numa frase nem ofereça ajuda genericamente. Quando o usuário relata falha, considere o relato e escolha teste documentado ou esclarecimento indispensável. Use o relato atual para não repetir ações confirmadas. Para acompanhar uma etapa, use progress.next com instructionUnits (índices 1-based das unidades atuais que compõem uma única ação e suas condições inseparáveis) e questionUnit (índice da pergunta final sobre o resultado dessa ação). Não vincule por proximidade; não vincule ficha de acesso, histórico ou etapas futuras. Use progress.previousResult somente quando houver uma pergunta pendente elegível e o usuário relatar seu resultado, com trecho literal. Se apenas um dos campos for aplicável, use null no outro; progress null quando nenhum for aplicável. Nunca marque como realizada uma ação apenas sugerida. Fichas accessOnly contêm somente endereço: use documented_value com text vazio e um único ID do campo; o servidor renderiza o valor literal. Não infira acesso ou finalidade. Se o pedido for de procedimento, marque partial; o servidor explicará a lacuna. Nunca revele credenciais. Para combinar endereço e procedimento, cite as instruções em outras unidades com fontes próprias. Se a tentativa falhar, reformule com evidências ou esclareça a dúvida indispensável.';

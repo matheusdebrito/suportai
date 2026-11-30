@@ -189,7 +189,12 @@ test('tool schema enforces the same bounded units and references as the resolver
  const schema=tool.function.parameters as any;
  assert.equal(schema.properties.units.minItems,1);
  assert.equal(schema.properties.units.maxItems,20);
- assert.equal(schema.properties.units.items.properties.refs.maxItems,3);
+ const branches=schema.properties.units.items.anyOf;
+ assert.equal(branches[0].properties.refs.maxItems,3);
+ assert.equal(branches[0].properties.refs.minItems,1);
+ assert.equal(branches[1].properties.refs.maxItems,1);
+ assert.deepEqual(branches[1].properties.text.enum,['']);
+ assert.equal(branches[2].properties.refs.maxItems,0);
  const spans=snap.catalog[0].spans;
  assert.equal(spans.length,4);
  const invalid=proposal(spans.map(s=>s.text).join(' '),spans.map(s=>s.id));
@@ -267,4 +272,27 @@ test('per-unit relevance is mandatory even for a literal plan and a positive glo
  assert.equal(parsePlannedUnitReview(global,2),null);
  assert.equal(parsePlannedUnitReview({...global,unitReviews:{u1:'relevant',u3:'relevant'}},2),null);
  assert.deepEqual(plannedReviewFormat(2).json_schema.schema.properties.unitReviews.required,['u1','u2']);
+});
+
+test('configuration values preserve literal notation and remain subject to independent scope review',async()=>{
+ const doc=source('Configuração do terminal','Formato: CSV\n- [ ] Sincronização externa\n| Categoria | Azul |',true);
+ const snap=new TurnEvidenceIndex().snapshot([doc]);
+ const spans=snap.catalog[0].spans;
+ assert.equal(spans[1].notation,'checkbox');assert.equal(spans[1].checked,false);
+ assert.equal(spans[2].notation,'table_row');
+ const raw={operation:'Configuração do terminal',coverage:'sufficient',units:spans.map(s=>({kind:'configuration_value',text:'',refs:[s.id]})),progress:null};
+ const r=resolveResponsePlan(raw,snap)!;
+ assert.ok(r);assert.equal(r.answer,doc.content);
+ assert.equal(validatePlannedGrounding(r,snap,'Informe os parâmetros').entailmentUnits.length,0);
+ assert.equal(resolveResponsePlan({...raw,units:[{kind:'configuration_value',text:'Ative a opção',refs:[spans[1].id]}]},snap),null);
+ const result=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'accepted'}),'Configuração do terminal',r,snap,validatePlannedGrounding(r,snap,'Configuração do terminal'),1000,1000,()=>{},'Configuração do terminal',true);
+ assert.equal(result.verdict,'supported');
+});
+test('flattened checklists expose bounded exact entries without removing original context',()=>{
+ const content='Na bancada fictícia - [ ] Abra o painel - [x] Confira a trava - [ ] Selecione a categoria';
+ const snap=new TurnEvidenceIndex().snapshot([source('Rotina',content)]);
+ const spans=snap.catalog[0].spans;
+ assert.equal(spans[0].text,content);
+ assert.ok(spans.some(s=>s.text==='- [x] Confira a trava'&&s.checked===true));
+ assert.ok(spans.every(s=>content.includes(s.text)));
 });
