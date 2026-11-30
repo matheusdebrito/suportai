@@ -100,3 +100,33 @@ test('full document review sees unindexed short lines and cannot certify a trunc
  const result=await verifyPlannedGrounding(provider({decision:'accepted'}),'Tudo',r,truncated,validatePlannedGrounding(r,truncated,'Tudo'),1000,1000,()=>{},'Tudo',true);
  assert.equal(result.verdict,'unsupported');
 });
+
+test('a short integral procedure can be certified, but an access-only record cannot',async()=>{
+ const cases=[
+  {doc:source('Inspeção','Abra o painel.',true),text:'Abra o painel.',complete:true},
+  {doc:source('Acesso','IP: 192.0.2.53',true),text:'IP: 192.0.2.53',complete:false}
+ ];
+ for(const {doc,text,complete} of cases){
+  const snap=new TurnEvidenceIndex().snapshot([doc]);
+  const resolved=resolveResponsePlan(proposal(text,[snap.catalog[0].spans[0].id]),snap)!;
+  const local=validatePlannedGrounding(resolved,snap,'Me passe tudo');
+  const calls:any[]=[];
+  const result=await verifyPlannedGrounding(provider({decision:'accepted'},calls),'Me passe tudo',resolved,snap,local,1000,1000,()=>{},'Tudo',true);
+  if(complete){
+   assert.equal(result.verdict,'supported');
+   if(result.verdict==='supported')assert.equal(result.completeProcedureVerified,true);
+   assert.equal(JSON.parse(calls[0].messages[1].content).evidence[0].fullText,doc.content);
+  }else assert.deepEqual(result,{verdict:'unsupported',reason:'incomplete_procedure',issue:'missing_coverage'});
+ }
+});
+test('complete plans require integral proof for every cited version, not just the first',async()=>{
+ const a=source('Inspeção','Abra o painel.',true),b=source('Proteção','Feche a proteção.');
+ const snap=new TurnEvidenceIndex().snapshot([a,b]);
+ const resolved=resolveResponsePlan({...proposal(a.content,[snap.catalog[0].spans[0].id]),
+  units:[{kind:'current',text:a.content,refs:[snap.catalog[0].spans[0].id]},
+   {kind:'current',text:b.content,refs:[snap.catalog[1].spans[0].id]}]},snap)!;
+ const local=validatePlannedGrounding(resolved,snap,'Tudo');
+ assert.equal(local.result.verdict,'supported');
+ const result=await verifyPlannedGrounding(provider({decision:'accepted'}),'Tudo',resolved,snap,local,1000,1000,()=>{},'Tudo',true);
+ assert.deepEqual(result,{verdict:'unsupported',reason:'incomplete_procedure',issue:'missing_coverage'});
+});

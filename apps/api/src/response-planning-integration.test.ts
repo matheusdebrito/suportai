@@ -210,3 +210,18 @@ test('a semantically rejected proposal is not sent back to the reviewer unchange
  assert.equal(calls.length,3);assert.equal(out.metrics?.verifierFailures?.repeated_rejected_plan,1);
  assert.deepEqual(out.sources,[]);assert.equal(out.metrics?.plannedResponseAccepted,0);
 });
+
+test('a matching access note cannot preempt review of a competing procedure',async()=>{
+ const note=source('Acesso bancada Jade','IP: 192.0.2.53 login: conta-fixture senha: valor-fixture',true);
+ const procedure=source('Acesso bancada Jade','Abra o painel de inspeção.',true);
+ const calls:any[]=[];
+ const out=await respond(actor,randomUUID(),'Como faço o acesso à bancada Jade?',[],scripted([
+  req=>{assert.equal(catalog(req).length,2);assert.doesNotMatch(JSON.stringify(req.messages),/valor-fixture|conta-fixture/);
+   return plan(procedure.content,[catalog(req)[1].spans[0].id]);},
+  req=>{assert.equal(JSON.parse(req.messages[1].content).evidence.length,2);return review();}
+ ],calls),async()=>[note,procedure],{semantic:decision({query:'acesso bancada Jade'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.match(out.answer,/Abra o painel de inspeção/);
+ assert.equal(out.sources[0].versionId,procedure.versionId);
+ assert.equal(out.metrics?.literalFallbacks,0);
+ assert.equal(out.metrics?.plannedResponseAccepted,1);
+});

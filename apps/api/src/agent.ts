@@ -297,12 +297,12 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    catch{messages.push({role:'user',content:JSON.stringify({kind:'initial_authorized_search_result',error:'Consulta inicial indisponível; use alternativa autorizada se houver.'})});}
  }
  for(let turn=0;turn<budget.limits.maxSteps;turn++){
-   // Deterministic access-note handling: when every retrieved source is an
-   // access-only record, never let the model fabricate a procedure or omit the
-   // address. Return the conservative access-note answer directly.
-   const accessNotes=sources.filter(s=>parseAccessNote(s.content));
-   if(accessNotes.length>0&&!pendingActions.length){
-     const accessOnly=accessNoteGroundingFallback(contextualQuery,accessNotes,preference==='complete');
+   // The planned HTTP path must review applicability against all candidates.
+   // Compatibility-only access notes may be returned literally before any
+   // substantive rejection, and only when the entire evidence pool qualifies.
+   if(!requirePlannedReply&&!pendingActions.length&&!semanticRejectionSeen&&!plan.metrics().conflicts&&
+      !plannedResponses&&(!semantic||semantic.intent==='knowledge')&&sources.length){
+     const accessOnly=accessNoteGroundingFallback(contextualQuery,[...sources,...historicalSources],preference==='complete');
      if(accessOnly){literalFallbacks++;return done({...accessOnly,pendingActions},'answered');}
    }
    const planningAvailable=Boolean(semantic&&shouldVerify&&['knowledge','clarify'].includes(semantic.intent)&&sources.some(s=>!s.historical)&&!pendingActions.length);
@@ -629,8 +629,6 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      let verifiedAnswer=message.content;
      let replySources=sources;
      if(sources.length>0&&shouldVerify){
-       const accessOnly=accessNoteGroundingFallback(fallbackQuery,selection?.versionIds.length?sources.filter(source=>selection!.versionIds.includes(source.versionId)):sources,preference==='complete');
-       if(accessOnly){literalFallbacks++;fallbackReason='model_rejected';return done({...accessOnly,pendingActions},'answered');}
        // Repair the same candidate once after structural reviewer failure, rather
        // than spending the remaining budget on a potentially worse rewrite.
        // Keep the evidence, selection and all local validation unchanged.

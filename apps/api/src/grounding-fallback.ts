@@ -105,6 +105,11 @@ function accessNoteFallback(question:string,source:Source,complete=false):Fallba
 /** Detect an access-only record before a model can turn its unrelated fields
  * into a procedure. Only the explicitly safe address is returned. */
 export function accessNoteGroundingFallback(question:string,sources:Source[],complete=false):FallbackResult|null{
+ // Do not filter out procedures, historical versions, or competing records.
+ // The caller supplies the full candidate pool, not a selected subset.
+ if(!sources.length||sources.some(source=>source.historical||!parseAccessNote(source.content)))return null;
+ const notes=sources.map(source=>parseAccessNote(source.content));
+ if(new Set(notes.map(note=>note?.ip)).size!==1)return null;
  const best=eligibleSource(question,sources);
  if(!best)return null;
  const access=accessNoteFallback(question,best,complete);
