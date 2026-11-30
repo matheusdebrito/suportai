@@ -231,3 +231,15 @@ test('literal diagnostics identify the failing unit without leaking the rejected
  assert.deepEqual(local.literalDiagnostic,{unit:1,issue:'unsupported_number'});
  assert.doesNotMatch(JSON.stringify(local),/5071/);
 });
+
+test('an access-only value never certifies a procedure even when the full version contains other instructions',async()=>{
+ const full=source('Inspeção','IP: 192.0.2.53\nAbra o painel.',true);
+ const partial={...full,ordinal:0,completeDocument:false,content:'IP: 192.0.2.53'};
+ const snap=new TurnEvidenceIndex().snapshot([partial,full]);
+ const raw={operation:'Inspeção',coverage:'sufficient',units:[{kind:'documented_value',text:'',refs:[snap.catalog[0].spans[0].id]}],progress:null};
+ const resolved=resolveResponsePlan(raw,snap)!;
+ const local=validatePlannedGrounding(resolved,snap,'Me passe o procedimento todo');
+ assert.equal(local.result.verdict,'supported');
+ const result=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'accepted'}),'Me passe o procedimento todo',resolved,snap,local,1000,1000,()=>{},'Inspeção',true);
+ assert.deepEqual(result,{verdict:'unsupported',reason:'incomplete_procedure',issue:'missing_coverage'});
+});

@@ -48,6 +48,7 @@ test('a wrong-scope plan is rejected and a new proposal can select another autho
  {semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.match(out.answer,/painel Jade/);assert.doesNotMatch(out.answer,/Coral/);assert.equal(out.metrics?.plannedResponseRejections,1);
  assert.equal(out.metrics?.literalFallbacks,0);assert.equal(out.metrics?.plannedResponseAccepted,1);
+ assert.equal(out.metrics?.unresolvedScope,undefined);
 });
 test('an accepted primary plan still fails closed on an invented cause',async()=>{
  const doc=source('Inspeção','Confira a luz de estado.');
@@ -293,4 +294,17 @@ test('a reformulated search is not treated as user scope by the independent revi
   req=>{const data=JSON.parse(req.messages[1].content);assert.equal(data.question,'Qual é o primeiro passo da inspeção?');assert.doesNotMatch(data.context,/benefícios comerciais e operação global/);return review();}
  ]),async(_actor,q)=>{searches.push(q);return [doc];},{semantic:decision({query:expanded,focused:true}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.deepEqual(searches,[expanded]);assert.match(output.answer,/Abra o painel/);
+});
+
+test('unrepaired independent scope mismatch is reported for safe persistence',async()=>{
+ const doc=source('Painel','Abra o painel.');
+ const calls:any[]=[];
+ const output=await respond(actor,randomUUID(),'O terminal não emite etiquetas.',[],scripted([
+  req=>plan(doc.content,[catalog(req)[0].spans[0].id]),
+  ()=>review('wrong_scope')
+ ],calls),async()=>[doc],{semantic:decision({route:'existing',investigationId:randomUUID(),mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(3),verifyEvidence:true});
+ assert.equal(output.metrics?.unresolvedScope,true);
+ assert.equal(output.metrics?.plannedResponseAccepted,0);
+ assert.deepEqual(output.sources,[]);
+ assert.equal(calls.length,2);
 });

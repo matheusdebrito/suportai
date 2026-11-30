@@ -110,7 +110,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  let fallbackReason:GroundingFailure|AgentStopReason|undefined;
  // A later structural failure cannot erase a substantive safety rejection.
  const semanticRejectionReasons=new Set<GroundingFailure>(['model_rejected','model_uncertain','conflicting_evidence','selection_mismatch','historical_mismatch','unsupported_literal','invalid_question','no_supported_claim','injected_directive','fabricated_citation','incomplete_procedure','entailment_rejected','entailment_unavailable']);
- let semanticRejectionSeen=false,completeProcedureVerified=false;
+ let semanticRejectionSeen=false,completeProcedureVerified=false,scopeMismatchSeen=false;
  const recordVerifierFailure=(reason:GroundingFailure)=>{verifierRejections++;lastVerifierFailure=reason;verifierFailures[reason]=(verifierFailures[reason]??0)+1;if(semanticRejectionReasons.has(reason))semanticRejectionSeen=true;};
  const auditGrounding=async(p:OpenAI,result:GroundingResult,units:readonly EntailmentUnit[],candidate:string):Promise<GroundingResult>=>{
    if(result.verdict!=='supported'||!units.length)return result;
@@ -143,7 +143,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      selectionRequired,conflictRecoveries,clarificationChecks,
      knowledgeSelectionAttempts,knowledgeSelections,knowledgeSelectionRejections,knowledgeSelectionInvalidations,
      selectedKnowledgeVersions:selection?.versionIds.length??0,...(selection?{knowledgeSufficiency:selection.sufficiency}:{}),
-     verifierFailures,...(Object.keys(referenceFailures).length?{referenceFailures}:{}),...(lastVerifierFailure?{lastVerifierFailure}:{}),...(fallbackReason?{fallbackReason}:{})}
+     verifierFailures,...(requirePlannedReply&&scopeMismatchSeen&&!plannedResponseAccepted?{unresolvedScope:true}:{}),...(Object.keys(referenceFailures).length?{referenceFailures}:{}),...(lastVerifierFailure?{lastVerifierFailure}:{}),...(fallbackReason?{fallbackReason}:{})}
  });
  };
  const budgetReply=(reason:AgentStopReason):AgentOutput=>tryFallback(reason)??done({
@@ -461,6 +461,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
                review=await verifyPlannedGrounding(provider,userMessage,proposed,reviewSnapshot,local,
                  Math.min(10_000,allocation.timeoutMs),allocation.maxTokens,u=>{usage=u;},verificationContext??userMessage,requireComplete,
                  trace=>{diagnostic={...diagnostic,...trace};},previousProgress,progress.valid?progress.state:undefined);
+               if(review.verdict!=='supported'&&diagnostic.scope==='mismatch')scopeMismatchSeen=true;
                budget.recordModelUsage(usage,JSON.stringify(reviewSnapshot.catalog).length+reviewSnapshot.passages.reduce((n,p)=>n+(p.source.completeDocument?p.text.length:0),0)+proposed.answer.length+(verificationContext?.length??0)+2200,180);
                if(process.env.NODE_ENV==='test')options.evaluationObserver?.({candidate:proposed.answer,proposedVersionIds:proposed.versionIds,verdict:review.verdict,
                  ...(review.verdict!=='supported'?{reason:review.reason,...(review.issue?{issue:review.issue}:{})}:{}),diagnostic,

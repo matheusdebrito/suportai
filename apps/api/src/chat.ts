@@ -290,13 +290,21 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
      if(output.metrics)req.log.info({agent:output.metrics,...(interpreted.status==='accepted'&&interpreted.auxiliaryDiagnostics?{semanticAuxiliary:interpreted.auxiliaryDiagnostics}:{})},'Agent turn finished');
      // Hold a shared account lock while saving the reply. Permission changes
      // must serialize either entirely before or after this commit.
+     const persistedInvestigationId=output.metrics?.unresolvedScope?null:investigationId;
      const sources=output.sources.map(s=>({documentId:s.documentId,versionId:s.versionId,versionNumber:s.versionNumber,title:s.title,ordinal:s.ordinal,
        ...(s.historical?{historical:true}:{}),...(s.excerpts?{excerpts:s.excerpts}:{})}));
      const saved=await transaction(async c=>{
        await requireCurrentActor(c,a);
        const conversation=await c.query('SELECT id FROM conversations WHERE id=$1 AND user_id=$2 FOR SHARE',[id,a.id]);
        if(!conversation.rowCount)throw Object.assign(new Error('Conversa removida'),{statusCode:404});
-       if(investigationId && draft){
+       if(investigationId&&!persistedInvestigationId){
+         // The independently reviewed scope did not match and no corrected
+         // plan was accepted. Preserve the user turn unscoped, without
+         // contaminating the selected investigation's notes or progress.
+         const detached=await c.query("UPDATE messages SET investigation_id=NULL WHERE id=$1 AND conversation_id=$2 AND auth_revision=$3 AND investigation_id=$4 AND role='user'",[userMessageId,id,a.auth_revision,investigationId]);
+         if(detached.rowCount!==1)throw Object.assign(new Error('Contexto do turno alterado'),{statusCode:409});
+       }
+       if(persistedInvestigationId && draft){
          // Store the model's approved step state only with all its provenance.
          // A capacity limit may omit the new snapshot, never its dependencies.
          // A new reply supersedes a pending question unless it installs a new
@@ -306,7 +314,7 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
            const dependencies=[...new Set([...draft.sourceVersionIds,...progressSourceVersions(output.progress)])];
            if(dependencies.length<=12){draft.progress=output.progress;draft.sourceVersionIds=dependencies;}
          }
-         const state=await saveInvestigationState(a,id,draft,{id:investigationId,expectedRevision:investigation?.revision??null},c);
+         const state=await saveInvestigationState(a,id,draft,{id:persistedInvestigationId,expectedRevision:investigation?.revision??null},c);
          if(state.status!=='saved')return null;
        }
        // Serializing on each cited document prevents an archived or superseded
@@ -329,7 +337,7 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
        }
        const result=await c.query(`INSERT INTO messages(conversation_id,role,content,sources,auth_revision,investigation_id,context_source_version_ids,reply_to_message_id)
          VALUES($1,'assistant',$2,$3,$4,$5,$6::uuid[],$7) RETURNING id`,
-       [id,output.answer,JSON.stringify(sources),a.auth_revision,investigationId,investigation?.sourceVersionIds??[],userMessageId]);
+       [id,output.answer,JSON.stringify(sources),a.auth_revision,persistedInvestigationId,investigation?.sourceVersionIds??[],userMessageId]);
        return result.rows[0].id as string;
      });
      if(!saved)return reply.code(409).send({error:'O estado da investigação mudou ou ficou indisponível. Reenvie a pergunta para retomar o assunto.'});

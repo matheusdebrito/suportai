@@ -460,6 +460,51 @@ if(!process.env.TEST_DATABASE_URL){
     }finally{await app.close();await query('DELETE FROM users WHERE id=$1',[actor.id]);}
   });
 
+  test('unresolved independent scope mismatch cannot contaminate an existing investigation',async()=>{
+    const {actor,headers}=await createSession();
+    const doc=await createPublishedSource(actor.id,'SHARED');
+    await query('UPDATE document_versions SET content=$2 WHERE id=$1',[doc.version,'Abra o painel.']);
+    let selectedId:string|undefined;
+    const app=await buildApp({
+      turnInterpreter:async(input,budget)=>{
+        budget.startModelTurn();
+        selectedId=input.subjects[0]?.id;
+        return {status:'accepted',decision:{route:'existing',investigationId:selectedId!,topic:null,intent:'knowledge',mode:'guided',
+          focused:false,query:'inspeção de terminal',equipment:null,environment:null,observations:[{kind:'fact',quote:input.message,result:null}]}};
+      },
+      agentResponder:async(a,c,message,history,_provider,_search,options)=>{
+        const fake={chat:{completions:{create:async(req:any)=>{
+          const review=req.response_format?.json_schema?.name==='planned_grounding_review_v3';
+          const content=review?{role:'assistant',content:JSON.stringify({applicability:'applicable',scope:'mismatch',decision:'wrong_scope'})}:
+            {role:'assistant',content:null,tool_calls:[{id:'proposal',type:'function',function:{name:'compose_grounded_answer',arguments:JSON.stringify({operation:'Inspeção',coverage:'sufficient',units:[{kind:'current',text:'Abra o painel.',refs:[JSON.parse(req.messages.at(-1).content).evidence[0].spans[0].id]}],progress:null})}}]};
+          return {choices:[{message:content,finish_reason:review?'stop':'tool_calls'}],usage:{prompt_tokens:100,completion_tokens:30}};
+        }}}} as unknown as OpenAI;
+        return respond(a,c,message,history,fake,async authorizedActor=>{
+          const material=await getPublishedDocument(authorizedActor,doc.document);
+          return material?[documentToSource(material)]:[];
+        },{...options,verifyEvidence:true});
+      }
+    });
+    try{
+      const conversation=await openConversation(app,headers);
+      const seeded=await saveInvestigationState(actor,conversation,{topic:'Inspeção da bancada',reportedFacts:['O indicador está aceso.'],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[]});
+      assert.equal(seeded.status,'saved');if(seeded.status!=='saved')throw Error('fixture state missing');
+      const before=await readInvestigationState(actor,conversation,seeded.state.id);
+      const result=await postTurn(app,headers,conversation,'A balança não imprime o comprovante.');
+      assert.equal(result.statusCode,200,result.body);assert.equal(selectedId,seeded.state.id);
+      assert.deepEqual(result.json().sources,[]);
+      assert.deepEqual(await readInvestigationState(actor,conversation,seeded.state.id),before);
+      const messages=await query('SELECT role,content,investigation_id FROM messages WHERE conversation_id=$1',[conversation]);
+      assert.equal(messages.rowCount,2);
+      assert.ok(messages.rows.every(row=>row.investigation_id===null));
+      assert.equal(messages.rows.find(row=>row.role==='user')?.content,'A balança não imprime o comprovante.');
+    }finally{
+      await app.close();
+      await query('DELETE FROM documents WHERE id=$1',[doc.document]);
+      await query('DELETE FROM users WHERE id=$1',[actor.id]);
+    }
+  });
+
   test('chat hides a reply derived from a source after that source is archived',async()=>{
     const {actor,headers}=await createSession();
     const document=randomUUID();
