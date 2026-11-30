@@ -432,7 +432,7 @@ if(!process.env.TEST_DATABASE_URL){
           decision.observations=[{kind:'hypothesis',quote:'acho que ela travou',result:null}];
         }
         const {mode,focused,...rest}=decision;
-        const fake={chat:{completions:{create:async()=>({choices:[{message:{content:JSON.stringify({...rest,responseGoal:responseGoalOf(decision)})},finish_reason:'stop'}]})}}} as unknown as OpenAI;
+        const fake={chat:{completions:{create:async()=>({choices:[{message:{content:JSON.stringify({...rest,responseGoal:responseGoalOf(decision),currentObjective:decision.query,subjectRelation:decision.route==='existing'?'same_operation':'new_operation',relationQuote:null})},finish_reason:'stop'}]})}}} as unknown as OpenAI;
         return interpretSemanticTurn(fake,input,budget);
       },
       agentResponder:async(_actor,_conversation,_message,history,_provider,_search,options)=>{

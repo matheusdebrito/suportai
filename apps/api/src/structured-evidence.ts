@@ -57,3 +57,11 @@ export function inlineChecklistSpans(line:string):string[]{
   return quote.length>=4&&quote.length<=220?[quote]:[];
  });
 }
+
+/** A bounded excerpt must be a complete original line or complete inline item.
+ * Do not render an overlapping/truncated substring as an exact field value. */
+export function completeStructuredNotation(content:string,quote:string):StructuredNotation|null{
+ const notation=structuredNotation(quote);
+ if(!notation)return null;
+ return content.split(/\r?\n/).some(line=>line.trim()===quote||inlineChecklistSpans(line).includes(quote))?notation:null;
+}

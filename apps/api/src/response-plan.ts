@@ -1,7 +1,7 @@
 import type OpenAI from 'openai';
 import type {Source} from './retrieval.js';
 import {indexEvidenceSpans,type GroundingClaim} from './grounding-contract.js';
-import {structuredNotation,type StructuredNotation} from './structured-evidence.js';
+import {completeStructuredNotation,type StructuredNotation} from './structured-evidence.js';
 import {hasKnowledgeSecrets,projectKnowledgeContent} from './credential-policy.js';
 import {neutralQuestionCandidate} from './dialogue-review.js';
 import {safeProgressQuestion} from './support-dialogue.js';
@@ -47,7 +47,7 @@ export class TurnEvidenceIndex{
     const id=identity!.prefix+span.id.slice(2);
     entries.set(id,{id,passage:index+1,quote:span.quote});
      this.issuedIds.add(id);
-    const notation=structuredNotation(span.quote);
+    const notation=completeStructuredNotation(source.content,span.quote);
     return {id,text:span.quote,...(notation?{notation:notation.kind,...('checked' in notation&&notation.checked!==undefined?{checked:notation.checked}:{})}:{})};
    });
    return {documentId:source.documentId,versionId:source.versionId,versionNumber:source.versionNumber,title:source.title,
@@ -144,7 +144,7 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
      text=span.quote;
     }
     if(kind==='configuration_value'){
-     if(source.historical||parseAccessNote(source.content)||!clean(span.quote,700)||!structuredNotation(span.quote))
+     if(source.historical||parseAccessNote(source.content)||!clean(span.quote,700)||!completeStructuredNotation(source.content,span.quote))
       return fail('invalid_plan_unit',i+1);
      text=span.quote;
     }

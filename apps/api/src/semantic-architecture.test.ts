@@ -275,7 +275,7 @@ test('semantic interpreter repairs an invalid decision within the shared budget 
  const budget=new AgentBudget();
  const invalid=semantic({investigationId:randomUUID()});
  const result=await interpretSemanticTurn(scripted([assistant(JSON.stringify(providerTurn(invalid))),assistant(JSON.stringify(providerTurn(semantic())))],calls),input,budget);
- assert.deepEqual(result,{status:'accepted',decision:semantic()});
+ assert.deepEqual(result,{status:'accepted',decision:{...semantic(),currentObjective:semantic().query,subjectRelation:'same_operation',relationQuote:null}});
  assert.equal(budget.steps,2);
  assert.match(calls[1].messages[0].content,/rejeitada pelo contrato/);
  const rejected=await interpretSemanticTurn(scripted([assistant(JSON.stringify(providerTurn(invalid))),assistant(JSON.stringify(providerTurn(invalid)))]),input,new AgentBudget());

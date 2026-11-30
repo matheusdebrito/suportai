@@ -47,3 +47,17 @@ test('a credential-policy fixture preserves the old article but publishes only i
  assert.equal(hasKnowledgeSecrets(phonePolicyV2.article),false);
  assert.equal(phonePolicyV2.messages.length,5);
 });
+
+test('only canonical authorized support references are allowed in password fields; mixed literals remain blocked',()=>{
+ for(const text of ['Senha de acesso: Consulte o canal autorizado de suporte.','Authenticate Password: Obtenha pelo canal autorizado de suporte.']){
+   const article='Abra o painel.\n'+text;
+   assert.equal(hasKnowledgeSecrets(article),false);
+   assert.equal(projectKnowledgeContent(article),article);
+   assert.equal(projectKnowledgeContent(article+'\nSenha: fixture-only'),null);
+   assert.equal(projectKnowledgeContent(article+' fixture-only'),null);
+ }
+ for(const text of ['Login (fixture-user - fixture-short)','Usuário/senha: fixture-user/fixture-short','Authenticate Password: Ver no sistema fictício','Senha: Consulte o canal autorizado de suporte. fixture-only']){
+   assert.equal(hasKnowledgeSecrets(text),true,text);
+   assert.equal(projectKnowledgeContent('Abra o painel.\n'+text),null);
+ }
+});
