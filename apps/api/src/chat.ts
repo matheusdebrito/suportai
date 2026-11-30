@@ -42,7 +42,7 @@ async function protectStoredHistory<T extends StoredHistory>(actorId:string,rows
    return !source||hasKnowledgeSecrets(source.title)||projectKnowledgeContent(source.content)===null||
     containsAccessSecret(row.content,source.content)||containsAccessSecret(citationText,source.content);
   });
-  return blocked?{...row,content:credentialHistoryPlaceholder,sources:[]}:row;
+  return blocked?{...row,content:credentialHistoryPlaceholder,sources:[],feedback_comment:null}:row;
  });
 }
 
@@ -206,7 +206,7 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
        if(protectedReply.content!==cached.content)return reply.code(409).send({error:'Resposta anterior indisponível. Inicie uma nova mensagem.'});
        await recordTurnTelemetry({requestId:req.id,conversationId:id,userId:a.id,
          latencyMs:Date.now()-(req as any).telemetryStart,httpStatus:200,idempotentHit:true});
-       return {id:cached.id,answer:cached.content,sources:cached.sources,pendingActions:[],idempotent:true};
+       return {id:cached.id,answer:protectedReply.content,sources:protectedReply.sources,pendingActions:[],idempotent:true};
      }
    }
    // Retain a bounded older window for derived memory. Never reuse inaccessible

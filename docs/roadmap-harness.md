@@ -332,3 +332,8 @@ Diagnóstico por turno: `docs/diagnostico-suportai-43aa15c.md` (arquivo na raiz 
 
 
 Correção do harness: a métrica histórica `partialWarning` não reconhecia o novo aviso de limitação, comprovado no JSON 43aa15c. A métrica adicional `explicitLimitation` reconhece os avisos atuais, mantém null quando indisponível no baseline e reforça a checagem de completude. Não reescrever relatórios históricos.
+
+
+## Checkpoint de estabilização do PR #84 — 29/11/2026
+
+Estado: implementação em revisão, **não homologada**. Consulte [relatório de estabilização](relatorio-estabilizacao-pr84.md) para o inventário, CI, decisões e riscos. Os contratos de completude e seleção foram restaurados em `641ad9c`; a sequência `05187a2`, `8bc7eda`, `070e6a9`, `0bbbdf2` e `f9247c4` acrescentou proteção de credenciais, histórico, memória, simplificação semântica e uma versão separada do episódio de telefone. O CI completo de `641ad9c` e `05187a2` passou; `070e6a9` apresentou uma falha de expectativa de citação (419 aprovados, 1 reprovado, 4 ignorados), corrigida em `0bbbdf2`, cuja suíte, typecheck e build passaram. O CI do HEAD final precisa ser conferido antes de qualquer merge. Não foram executadas chamadas pagas, deploy ou alterações da main. Não declarar BRA-03, fase 5 ou homologação do modelo concluídas. A comparação do telefone v2 com a referência histórica v1 é não comparável; preserve os relatórios anteriores.

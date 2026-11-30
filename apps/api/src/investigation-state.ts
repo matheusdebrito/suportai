@@ -1,6 +1,6 @@
 import {pool,transaction} from './db.js';
 import {validDocumentId} from './agent-knowledge-tools.js';
-import {hasKnowledgeSecrets} from './knowledge.js';
+import {hasKnowledgeSecrets,projectKnowledgeContent,containsAccessSecret} from './credential-policy.js';
 import {validInvestigationProgress,progressSourceVersions,type InvestigationProgress} from './investigation-progress.js';
 import {requireCurrentActor,type Actor} from './security.js';
 import type {PoolClient} from 'pg';
@@ -81,6 +81,13 @@ export async function readInvestigationState(actor:Actor,conversationId:string,i
   if(!row)return null;
   const {progress,...state}=row;
   if([state.topic,state.equipmentOrSystem??'',state.environment??'',...state.reportedFacts,...state.hypotheses,...state.openQuestions,...state.tests.flatMap(test=>[test.content,test.result??''])].some(hasKnowledgeSecrets))return null;
+  // The old state may contain a bare private value linked to a legacy source.
+  // Revalidate the authorized material as well as the shape of the state.
+  if(state.sourceVersionIds.length){
+    const material=await pool.query<{id:string;title:string;content:string}>(`SELECT v.id,d.title,v.content ${visibleInvestigationVersions('$1')} AND v.id=ANY($2::uuid[])`,[actor.id,state.sourceVersionIds]);
+    const serialized=JSON.stringify({state,progress});
+    if(material.rowCount!==state.sourceVersionIds.length||material.rows.some(source=>hasKnowledgeSecrets(source.title)||projectKnowledgeContent(source.content)===null||containsAccessSecret(serialized,source.content)))return null;
+  }
   if(progress===null||progress===undefined)return state;
   if(!validInvestigationProgress(progress)||progressSourceVersions(progress).some(id=>!state.sourceVersionIds.includes(id)))return null;
   return {...state,progress};

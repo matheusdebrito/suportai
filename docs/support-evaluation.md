@@ -113,3 +113,31 @@ Diagnóstico por turno: `docs/diagnostico-suportai-43aa15c.md` (arquivo na raiz 
 
 
 Correção do harness: a métrica histórica `partialWarning` não reconhecia o novo aviso de limitação, comprovado no JSON 43aa15c. A métrica adicional `explicitLimitation` reconhece os avisos atuais, mantém null quando indisponível no baseline e reforça a checagem de completude. Não reescrever relatórios históricos.
+
+
+## Política sem senhas — novo contrato conversacional
+
+A fixture histórica de telefone permanece em `phone-episode-policy.ts` como referência de auditoria (`phone-v1`); a avaliação real usa `phone-no-password-v2`. A resposta de confirmação de senha agora deve ser uma recusa explícita sem citações. O procedimento completo mantém menu, IP, navegador, autenticação autorizada e Account Active. A matriz ampliada, corpus de RAG, desafio de implicação e relatórios históricos não são reescritos. O comparador exige a mesma versão de fixture, corpus, mensagens, modelo, configuração e limites. O primeiro resultado v2 é candidato a baseline e não autoriza homologação nem delta em relação a v1.
+
+Após CI verde do SHA final, em checkout limpo e ambiente de teste descartável:
+
+```powershell
+git rev-parse HEAD
+git status --short
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\evaluate-support.ps1 -DatabaseSmoke
+```
+
+Somente mediante autorização explícita de custo, execute a rodada inicial v2 completa:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\evaluate-support.ps1 -ApproveExternalAI -SkipInstall
+```
+
+O primeiro relatório deve permanecer separado da referência v1. Verifique `summary.json`, `phone-report.json`, `expanded-report.json`, `rag-report.json`, `entailment-report.json` e a revisão de qualidade. Se o contrato atual passar e somente a comparação histórica não for comparável, o runner retorna `new_policy_baseline_review_pending` com código não zero. Não ignore outros checks ou falhas. Após a revisão da rodada de referência v2, use o caminho real do arquivo `phone-report.json` dessa rodada:
+
+```powershell
+$baseline = 'C:\CAMINHO\DA\RODADA-V2\phone-report.json'
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\evaluate-support.ps1 -ApproveExternalAI -SkipInstall -BaselineReport $baseline
+```
+
+Repita para duas rodadas adicionais do mesmo SHA, modelo, corpus e configuração. Compare apenas relatórios compatíveis. A opção `-ConversationOnly` não executa o corpus RAG integral e não serve como homologação completa. Cada execução gera pasta e ZIP em `test-results`; não versionar os relatórios novos sem revisão de conteúdo. Não usar dados reais da empresa.

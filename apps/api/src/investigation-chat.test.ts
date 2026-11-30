@@ -50,6 +50,11 @@ if(!process.env.TEST_DATABASE_URL){
       const history=await app.inject({method:'GET',url:`/conversations/${conversation}`,headers});
       assert.equal(history.statusCode,200);assert.doesNotMatch(history.body,/fixture-short/);
       assert.match(history.body,/revisão de credenciais/);
+      await query("INSERT INTO messages(conversation_id,role,content,auth_revision,sources) VALUES($1,'assistant',$2,0,$3)",[conversation,'IP: 192.0.2.15',JSON.stringify([{documentId:source.document,versionId:source.version,versionNumber:1,title:'Fonte sintética',ordinal:0,excerpts:['IP: 192.0.2.15']}])]);
+      const safeHistory=await app.inject({method:'GET',url:`/conversations/${conversation}`,headers});
+      assert.equal(safeHistory.statusCode,200);
+      assert.ok(safeHistory.json<{messages:{content:string}[]}>().messages.some(m=>m.content==='IP: 192.0.2.15'));
+      assert.doesNotMatch(safeHistory.body,/fixture-short/);
       const replay=await app.inject({method:'POST',url:`/conversations/${conversation}/messages`,headers:{...headers,'idempotency-key':key},payload:{message:'Oi'}});
       assert.equal(replay.statusCode,409);assert.doesNotMatch(replay.body,/fixture-short/);
       const next=await postTurn(app,headers,conversation,'Oi, tudo bem?');
