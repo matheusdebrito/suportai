@@ -73,3 +73,47 @@ Falha de DNS local impediu clone e execução local. Alterações via GitHub API
 ### Segunda revisão do runner
 
 O commit `4b827fdc1250679bdba6c2c7b63a0c72eec4f157` registrou a auditoria e a métrica histórica, mas o [CI 46337322135](https://github.com/matheusdebrito/suportai/actions/runs/46337322135) detectou erro de parse PowerShell no gate sem chamadas externas: o mecanismo de substituição de texto interpretou a âncora de regex seguida de aspas como metacaractere de substituição e duplicou o sufixo do script. A correção restaura o runner a partir de `4ccb5d4`, reaplica somente a inserção literal, confere âncoras e não altera opt-in, smoke, corpus, gates ou chamadas externas. Revalidação obrigatória do CI final. A suíte, typecheck, RAG sem IA e build de `4ccb5d4` passaram antes desta correção documental. Não inferir aprovação do SHA final.
+
+
+## Terceira estabilização estrutural — 30/11/2026
+
+Base de implementação: `c4b212c27bf20128bed3d923d2c5b913659406ce`, CI [46337421808](https://github.com/matheusdebrito/suportai/actions/runs/46337421808) e auditoria [46337421797](https://github.com/matheusdebrito/suportai/actions/runs/46337421797) aprovados antes das mudanças. Evidências originais: `support-eval-20261129-222640-cef658b-8c1471aa.zip` e `support-eval-20261130-081523-c4b212c-264fb5ce.zip`. Execução com chave expirada excluída; não reescrever artefatos.
+
+| Métrica | cef658b | c4b212c |
+|---|---:|---:|
+| Falhas primárias | 17 | 17 |
+| Falhas complementares | 20 | 16 |
+| Interpretações inválidas | 2 | 1 |
+| Referências inválidas | 2 | 6 |
+| Propostas aceitas | 18 | 19 |
+| Propostas rejeitadas | 10 | 15 |
+| Completudes certificadas | 2 | 1 |
+| Episódios sem falhas | 4/10 | 5/10 |
+| Tokens de entrada | 199274 | 226997 |
+| Tokens de saída | 7102 | 7966 |
+| Latência média | 6,17 s | 6,76 s |
+| Desafio independente de implicação textual | 10/10 | 10/10 |
+
+A segunda rodada foi conversacional; comparador de telefone compatível não implica comparação automática da matriz nem homologação do RAG. Falhas primárias legadas também totalizaram 17. Uma rodada não prova significância estatística.
+
+### Diagnóstico, implementação e auditoria
+
+- P0 — Referências: as seis rejeições `too_many_refs` (telefone 1/5, impressora 1/2, digitalizador 1/4) estavam sem payload integral registrado; não é possível reconstituir as seis propostas originais. Confirmado desalinhamento estrutural: limite três no backend, ausente como maxItems no schema. `response-plan.ts`: schema usa os mesmos limites 3 refs/20 unidades, IDs continuam sujeitos ao catálogo e à validação local. Orientação para unidades independentes com condições e diagnóstico por unidade; regressão simulada quatro passos, excesso e reparo no mesmo orçamento. Compatibilidade do provedor real permanece gate.
+- P0 — Literais: quatro rejeições tinham enumeração interna. O primeiro turno do telefone e a proposta ERP com duas etapas exemplificam falsos bloqueios de números de apresentação; duas propostas longas também omitiam suporte para parte das ações, portanto remover ordinais não deve aprová-las. A quinta rejeição (ficha de acesso) acrescentava ação indevida: rejeição correta. `answer-evidence.ts`: somente ordinal de lista introduzida e ação vinculada à citação pode ser desconsiderado; números técnicos, IP, URL, configuração, e implicação continuam validados. Categorias `LiteralDiagnostic` sem valor rejeitado; testes positivos/negativos. Não alegar que todo bloqueio literal era falso.
+- P1 — Interpretação: `invalid_observation_shape` no digitalizador. `semantic-turn.ts` valida primeiro núcleo da decisão; descarta observações auxiliares inválidas individualmente, mantendo limite quatro, trecho literal e proibição de credenciais. Identidade/rota/intenção/consulta continuam obrigatórias. `semanticContext` e contexto de revisão não recebem query reformulada; recuperação ainda usa os termos da busca. Isso reduz ampliação de escopo (observada no ERP), sem prometer corrigir toda intenção do modelo.
+- P1 — Identidade e persistência: retomada RIS foi vinculada indevidamente ao ERP; a validação de retomada explícita agora considera conectivos na comparação com rótulos de assuntos existentes, sem escolher um ID por heurística. Casos ambíguos continuam sem escolha arbitrária. O escopo independente considera o assunto selecionado; se rejeitado e nenhuma proposta corrigida é aprovada, `unresolvedScope` evita gravar draft, desvincula o turno dentro da transação e preserva histórico original, proveniência e controles de autorização. Regressão HTTP com PostgreSQL descartável, fonte publicada e modelo simulado verifica que ambas as mensagens permanecem sem assunto e o estado anterior é idêntico. Não resolve automaticamente trocas mal interpretadas quando ambos os modelos não identificam o erro; verificar crachá/impressão e retomadas em avaliação real.
+- P1 — Dados documentais: `documented_value` usa texto vazio no tool call e exatamente uma referência atual a campo de ficha de acesso projetado pelo backend. O valor seguro é renderizado sem reescrita; texto injetado, referências erradas, fontes históricas, credenciais e uso para simular ações continuam rejeitados. Aplicabilidade, escopo e suficiência permanecem sob revisão independente. A ficha não comprova conclusão de procedimento, não cria recomendação pendente; testes com conflitos, fonte mista, leitura integral e acesso. A certificação completa exige unidade de orientação atual além da prova de leitura/citação integral.
+- P1 — Profundidade/progresso: modo efetivo direto é separado da preferência persistida, sem nova regex para interpretar pedido. A proposta já permite derivar recomendação pendente de orientação aprovada seguida de pergunta; não gerar execução fictícia nem ampliar quatro resultados. Captura expandida distingue estado acessado sem progresso de estado não lido. Os relatórios não provam uso efetivo de progresso pelo modelo; medir geração, validação, vínculo, persistência e continuidade. Mudança de preferência e resposta negativa continuam casos obrigatórios.
+- P2 — Aplicabilidade e custo: revisão preserva alternativas relevantes, distingue fontes de escopo diferente e reforça pergunta discriminante. Não criar chamadas obrigatórias adicionais, truncar citação, elevar orçamento nem refatorar sem causa. Ganhos de custo/latência não demonstrados. RAG, modelo, thresholds e limites permanecem inalterados. `scripts/evaluate-support.ps1`: preflight GET de modelos configurados somente após opt-in e antes da preparação; gate de CI testa preflight com mock, sem chamadas externas. A disponibilidade de metadados não garante saldo ou funcionamento de inferência.
+
+### Commits e validação observada
+
+| Commit | Alteração | CI observado |
+|---|---|---|
+| `3e769ef` | Schema, literais, auxiliar e captura | [46413189905](https://github.com/matheusdebrito/suportai/actions/runs/46413189905): TS2339 em teste de união de tools, corrigido no próximo commit |
+| `9f176c0` | Dados documentais, escopo, diagnóstico | [46413419372](https://github.com/matheusdebrito/suportai/actions/runs/46413419372): TS7006 em callback de teste, corrigido no próximo commit |
+| `9fd6109` | Retomada, modo efetivo, preflight | [46413796932](https://github.com/matheusdebrito/suportai/actions/runs/46413796932): typecheck aprovado, 443 aprovados/1 reprovado/4 ignorados; teste esperava query reformulada no revisor |
+| `1b49a7c` | Veto de persistência para escopo rejeitado e teste HTTP | [46414067958](https://github.com/matheusdebrito/suportai/actions/runs/46414067958): typecheck, smoke do runner e migrations aprovados; 446 aprovados/1 reprovado/4 ignorados (mesma asserção antiga) |
+| `2b126f6` | Teste passa a verificar pedido original e ausência da query no revisor, sem remover verificações de fontes concorrentes e busca | [46414255856](https://github.com/matheusdebrito/suportai/actions/runs/46414255856): consultar conclusão; execução iniciada |
+
+Auditoria de dependências aprovada nesses cinco SHAs. Revisão pós-implementação identificou e corrigiu as regressões de tipagem e de contrato de teste acima e o risco de persistir turno rejeitado no assunto incorreto. DNS indisponível impediu clone e execução local; evidência de execução é GitHub Actions, não simulação de resultados. Nenhuma chamada paga, operação em produção, merge, deploy ou mudança na main. Conferir CI completo do HEAD final inclusive build, RAG sem IA, Compose/Docker, sandbox, E2E e backup/restore, antes de declarar etapa técnica concluída. Segurança de backend e revisão independente permanecem gates, não garantias absolutas do modelo. A missão ainda não demonstra melhora real, estabilidade semântica ou conclusão de BRA-03/fase 5. Próximo protocolo: [avaliação após c4b212c](support-evaluation.md#rodada-seguinte-à-avaliação-real-de-c4b212c).

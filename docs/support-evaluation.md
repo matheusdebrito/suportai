@@ -165,3 +165,29 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\evaluate-support.p
 ```
 
 Inspecione `summary.json`, `phone-report.json`, `expanded-report.json`, `comparison.json` e `entailment-report.json`: novas categorias de roteamento/referências, descarte auxiliar, aplicabilidade e escopo, comprovação integral, rejeições de implicação, resultado negativo persistido e diferença entre progresso ausente e captura ausente. Os checks atuais e legados devem ser apresentados separadamente. Examine as respostas completas; números não substituem revisão humana. Regressões confirmadas bloqueiam avanço. Somente após melhora sustentada da conversação, faça a avaliação integral com o mesmo baseline, sem `-ConversationOnly`, em três rodadas comparáveis do mesmo SHA, incluindo RAG pilot/holdout e segurança. `-ConversationOnly` não homologa o RAG integral.
+
+
+## Rodada seguinte à avaliação real de `c4b212c`
+
+Preserve `support-eval-20261129-222640-cef658b-8c1471aa.zip` e `support-eval-20261130-081523-c4b212c-264fb5ce.zip` sem edição. A execução intermediária com chave expirada não é evidência comportamental. O relatório `phone-report.json` do último ZIP (SHA-256 `7bbcc5022f56dfa0056332efba6ea71b15dd24c1b0d5997deae836f61fd04ec8`) é o baseline preferencial da próxima rodada; o comparador deve confirmar compatibilidade de fixture, mensagens, corpus, modelo, temperatura e limites. O baseline de `cef658b` permanece como referência adicional. O comparador do telefone não prova automaticamente a comparabilidade de todos os episódios expandidos: examine fixture, critérios, fontes, mensagens e configuração, incluindo métricas primárias, complementares e legadas. Não repita uma rodada paga apenas para trocar o baseline; compare os relatórios existentes offline.
+
+Após CI completo verde no SHA final e revisão, prepare o checkout limpo:
+
+```powershell
+git switch natural-support-responses
+git pull --ff-only
+git rev-parse HEAD
+git status --short
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\evaluate-support.ps1 -DatabaseSmoke
+```
+
+Após autorização explícita de custo, com o `phone-report.json` original extraído para Downloads e renomeado sem modificar seu conteúdo:
+
+```powershell
+$baseline = (Resolve-Path "$HOME\Downloads\phone-report-c4b212c.json").Path
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\evaluate-support.ps1 -ApproveExternalAI -ConversationOnly -BaselineReport $baseline
+```
+
+Use `-SkipInstall` somente se as dependências corretas já estiverem instaladas. O preflight consulta os metadados dos modelos configurados por GET antes de preparar banco/relatórios da avaliação externa; não gera completions ou embeddings. Erros de autenticação, modelo não disponível, rate limit e falha de conexão são diagnosticados sem registrar credenciais ou corpo upstream. Sucesso no preflight não comprova saldo, capacidade de inferência ou compatibilidade real de todas as restrições do schema. O smoke e o CI usam validação sem chamadas externas.
+
+Na análise, conte `referenceIssue=too_many_refs`, `literalIssue` por categoria/unidade, `auxiliaryDiagnostics`, `unresolvedScope`, preferências e objetivo efetivo, planos propostos/aprovados, fontes escolhidas e progresso observado/persistido. Progresso sem campo após leitura autorizada é ausência; falta de leitura continua não capturada. Reavalie os cinco turnos do telefone, os 26 expandidos, implicação textual, falso bloqueio, aceitação indevida e cenários antes aprovados. Meta: reduzir falhas (17 primárias, 16 complementares, seis referências inválidas, uma interpretação inválida e cinco episódios sem falhas de dez no baseline atual), manter desafio 10/10, zero credenciais e fontes não autorizadas. Compare custo, latência e chamadas; não alterar gates para atingir metas. Só após melhora sustentada executar avaliação integral do RAG e rodadas comparáveis do mesmo SHA, com revisão humana.
