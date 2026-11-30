@@ -126,7 +126,11 @@ test('semantic responder requires explicit selection of competing knowledge and 
  assert.equal(final.question,message);
  assert.deepEqual(final.proposedSelection.versionIds,[green.versionId]);
  assert.deepEqual(new Set(final.evidence.map((s:any)=>s.versionId)),new Set([blue.versionId,green.versionId]));
- assert.match(final.conversationContext,/emitir acesso temporário rede Verde/);
+ const context=JSON.parse(final.conversationContext);
+ assert.equal(context.message,message);
+ assert.equal(Object.hasOwn(context,'query'),false);
+ assert.doesNotMatch(context.decision,/emitir acesso temporário rede Verde/);
+ assert.ok(requests.some((request:any)=>JSON.stringify(request.messages).includes('emitir acesso temporário rede Verde')));
 });
 test('the LLM can ask a reviewed, discriminating question without selecting an arbitrary source',async()=>{
  const question='Você utiliza o controlador Azul ou Verde?';
