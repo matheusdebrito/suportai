@@ -6,7 +6,8 @@ const outcomes=['reported_success','reported_failure','reported_unknown'] as con
 type Outcome=typeof outcomes[number];
 type Step={operation:string;instruction:string;question:string;versionIds:string[]};
 export type InvestigationProgress={pending:Step|null;reports:{step:Step;outcome:Outcome;quote:string}[]};
-export type ProgressProposal={previousResult:{outcome:Outcome;quote:string}|null};
+type NextStep={instructionUnits:number[];questionUnit:number};
+export type ProgressProposal={previousResult:{outcome:Outcome;quote:string}|null;next:NextStep|null};
 const exact=(v:unknown,keys:readonly string[]):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&
  Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 // Do not store proposed/observed credentials in long-lived step state.
@@ -27,16 +28,26 @@ export function validInvestigationProgress(value:unknown):value is Investigation
 export function progressSourceVersions(progress:InvestigationProgress):string[]{
  return [...new Set([...(progress.pending?.versionIds??[]),...progress.reports.flatMap(r=>r.step.versionIds)])];
 }
-export const progressProposalSchema={anyOf:[{type:'null'},{type:'object',additionalProperties:false,required:['previousResult'],properties:{
+export const progressProposalSchema={anyOf:[{type:'null'},{type:'object',additionalProperties:false,required:['previousResult','next'],properties:{
+ next:{anyOf:[{type:'null'},{type:'object',additionalProperties:false,required:['instructionUnits','questionUnit'],properties:{
+  instructionUnits:{type:'array',minItems:1,maxItems:3,items:{type:'integer',minimum:1,maximum:20},description:'Índices 1-based das unidades atuais, em ordem, que compõem uma única ação útil e suas condições inseparáveis. Não inclua etapas futuras.'},
+  questionUnit:{type:'integer',minimum:1,maximum:20,description:'Índice 1-based da pergunta final que verifica o resultado da ação indicada.'}
+ }}]},
  previousResult:{anyOf:[{type:'null'},{type:'object',additionalProperties:false,required:['outcome','quote'],properties:{
   outcome:{type:'string',enum:[...outcomes]},quote:{type:'string',description:'Trecho literal da mensagem atual que relata o resultado da pergunta pendente elegível. Se não houver pergunta pendente elegível ou relato, use null. Nunca invente um relato.'}
  }}]}
 }}]};
 export function parseProgressProposal(value:unknown):ProgressProposal|null|undefined{
  if(value===null)return null;
- if(!exact(value,['previousResult']))return undefined;
+ if(!exact(value,['previousResult','next']))return undefined;
  const previous=value.previousResult;
  if(previous!==null&&(!exact(previous,['outcome','quote'])||!outcomes.includes(previous.outcome as Outcome)||!safe(previous.quote,160)))return undefined;
+ const next=value.next;
+ if(next!==null&&(!exact(next,['instructionUnits','questionUnit'])||!Array.isArray(next.instructionUnits)||
+    next.instructionUnits.length<1||next.instructionUnits.length>3||
+    !next.instructionUnits.every((i,index,all)=>Number.isInteger(i)&&i>=1&&i<=20&&(index===0||i>all[index-1]))||
+    typeof next.questionUnit!=='number'||!Number.isInteger(next.questionUnit)||next.questionUnit<1||next.questionUnit>20||
+    next.instructionUnits.some(i=>i>=Number(next.questionUnit))))return undefined;
  return value as ProgressProposal;
 }
 
@@ -62,18 +73,22 @@ export function proposedProgress(resolved:ResolvedResponsePlan,snapshot:Evidence
   if(!previous?.pending||!message.includes(proposal.previousResult.quote)||!safe(proposal.previousResult.quote,160))return {valid:false};
   reports=[...reports,{step:previous.pending,outcome:proposal.previousResult.outcome,quote:proposal.previousResult.quote}].slice(-4);
  }
- // A final progress question binds to the immediately preceding factual unit.
- // The independent reviewer must approve the association and reported outcome.
- const question=resolved.plan.units.at(-1),instruction=resolved.plan.units.at(-2);
- if(question?.kind==='question'&&instruction?.kind==='current'){
-  const versionIds=[...new Set(instruction.refs.map(id=>{
+ // A question is not evidence that the preceding action was the one asked
+ // about. Require explicit, bounded links to the approved current units.
+ const next=proposal?.next;
+ if(next){
+  const question=resolved.plan.units[next.questionUnit-1];
+  const instructions=next.instructionUnits.map(index=>resolved.plan.units[index-1]);
+  if(next.questionUnit!==resolved.plan.units.length||question?.kind!=='question'||
+     instructions.some(unit=>!unit||unit.kind!=='current'))return {valid:false};
+  const versionIds=[...new Set(instructions.flatMap(instruction=>instruction.refs.map(id=>{
    const span=snapshot.entries.get(id);const source=span&&snapshot.passages[span.passage-1]?.source;
    return source&&!source.historical&&!parseAccessNote(source.content)?source.versionId:null;
-  }))];
-  if(versionIds.length&&versionIds.every(validDocumentId)){
-   const step={operation:resolved.plan.operation,instruction:instruction.text,question:question.text,versionIds:versionIds as string[]};
-   if(validStep(step))pending=step;
-  }
+  })))];
+  if(!versionIds.length||!versionIds.every(validDocumentId))return {valid:false};
+  const step={operation:resolved.plan.operation,instruction:instructions.map(unit=>unit.text).join(' '),question:question.text,versionIds:versionIds as string[]};
+  if(!validStep(step))return {valid:false};
+  pending=step;
  }
  if(!previous&&!pending&&!reports.length)return {valid:true};
  const state={pending,reports};

@@ -379,7 +379,7 @@ if(!process.env.TEST_DATABASE_URL){
           const text=index?'Verifique se há obstrução.':'Confira a proteção.';
           const question=index?'A área está livre?':'A proteção está fechada?';
           const args={operation:'Inspeção de bancada',coverage:'sufficient',units:[{kind:'current',text,refs:[catalog[0].spans[index].id]},{kind:'question',text:question,refs:[]}],
-           progress:index?{previousResult:{outcome:'reported_failure',quote:'Não fechou'}}:null};
+           progress:{previousResult:index?{outcome:'reported_failure',quote:'Não fechou'}:null,next:{instructionUnits:[1],questionUnit:2}}};
           return {choices:[{message:{role:'assistant',content:null,tool_calls:[{id:'plan',type:'function',function:{name:'compose_grounded_answer',arguments:JSON.stringify(args)}}]},finish_reason:'tool_calls'}],usage:{prompt_tokens:100,completion_tokens:30}};
         }}}} as unknown as OpenAI;
         return respond(a,c,message,history,fake,async(actor)=>{

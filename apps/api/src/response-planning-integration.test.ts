@@ -82,7 +82,7 @@ test('a guided proposal records only the recommended step and then the specific 
  const doc=source('Inspeção','Confira a luz de estado.\nAbra o painel.');
  const mk=(req:any,text:string,index:number,question:string,previousResult:unknown)=>tool('compose_grounded_answer',{
   operation:'Inspeção',coverage:'sufficient',units:[{kind:'current',text,refs:[catalog(req)[0].spans[index].id]},
-  {kind:'question',text:question,refs:[]}],progress:previousResult?{previousResult}:null});
+  {kind:'question',text:question,refs:[]}],progress:{previousResult,next:{instructionUnits:[1],questionUnit:2}}});
  const first=await respond(actor,randomUUID(),'Me guie na inspeção',[],scripted([req=>mk(req,'Confira a luz de estado.',0,'A luz está acesa?',null),req=>review(req)]),async()=>[doc],
  {semantic:decision({route:'new',topic:'Inspeção',mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.ok(first.progress?.pending);assert.deepEqual(first.progress.reports,[]);
@@ -165,8 +165,8 @@ test('a stale pending step cannot be confirmed after switching subjects; a new v
  const investigation={topic:'Inspeção',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[doc.versionId],supportPreference:'guided' as const,
   progress:{pending:{operation:'Inspeção',instruction:'Confira a luz de estado.',question:'A luz está acesa?',versionIds:[doc.versionId]},reports:[]}};
  const out=await respond(actor,randomUUID(),'Sim',[{role:'assistant',content:'Confira a luz de estado. [1]\nA luz está acesa?'}],scripted([
-  req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',units:[{kind:'current',text:'Confira a luz de estado.',refs:[catalog(req)[0].spans[0].id]},{kind:'question',text:'A luz está acesa?',refs:[]}],progress:{previousResult:{outcome:'reported_success',quote:'Sim'}}}),
-  req=>{const data=JSON.parse(req.messages[1].content);assert.equal(data.previousProgress.pending,null);assert.equal(data.progress,null);return review(req);}
+  req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',units:[{kind:'current',text:'Confira a luz de estado.',refs:[catalog(req)[0].spans[0].id]},{kind:'question',text:'A luz está acesa?',refs:[]}],progress:{previousResult:{outcome:'reported_success',quote:'Sim'},next:{instructionUnits:[1],questionUnit:2}}}),
+  req=>{const data=JSON.parse(req.messages[1].content);assert.equal(data.previousProgress.pending,null);assert.deepEqual(data.progress,{previousResult:null,next:{instructionUnits:[1],questionUnit:2}});return review(req);}
  ]),async()=>[doc],{semantic:decision({mode:'guided'}),investigation,continuesActiveSubject:false,executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(out.metrics?.memoryProposalsDiscarded,1);assert.equal(out.progress?.reports.length,0);assert.equal(out.progress?.pending?.question,'A luz está acesa?');
 });

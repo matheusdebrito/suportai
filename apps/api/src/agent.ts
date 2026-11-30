@@ -98,7 +98,8 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  const previousProgress=storedProgress&&pendingMatchesReply(storedProgress,priorAssistant)?storedProgress:
    storedProgress?{...storedProgress,pending:null}:undefined;
  const contextInvestigation=options.investigation?{...options.investigation,progress:previousProgress}:undefined;
- const priorProgress=priorAssistant&&!hasSecrets(priorAssistant)&&!hasInfrastructureSecrets(priorAssistant)?lastProgressQuestion(priorAssistant):undefined;
+ const priorProgress=requirePlannedReply?previousProgress?.pending?.question:
+   priorAssistant&&!hasSecrets(priorAssistant)&&!hasInfrastructureSecrets(priorAssistant)?lastProgressQuestion(priorAssistant):undefined;
  const verificationContext=semantic?JSON.stringify({message:userMessage,decision:semanticContext(semantic),
    supportMode:effectiveMode,focused,responseGoal:responseGoalOf(semantic),previousProgressQuestion:priorProgress??null,
    previousAssistant:priorAssistant&&!hasSecrets(priorAssistant)&&!hasInfrastructureSecrets(priorAssistant)?priorAssistant.slice(0,1400):null,
@@ -301,7 +302,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  // Tool selection no longer depends on a regex-based intention classifier.
  const messages:OpenAI.Chat.Completions.ChatCompletionMessageParam[]=[
   {role:'system',content:SYSTEM+'\n'+responseContract},
-  {role:'user',content:supportContext(userMessage,history,contextInvestigation,preference)},
+  {role:'user',content:supportContext(userMessage,history,contextInvestigation,preference,requirePlannedReply)},
   ...(semantic?[{role:'user' as const,content:semanticContext(semantic)+(options.subjectCandidates?.length?'\nAssuntos visíveis para esclarecer (rótulos, não evidência): '+JSON.stringify(options.subjectCandidates):'')}]:[]),
   ...(contextInvestigation?[{role:'user' as const,content:investigationContextMessage(contextInvestigation)}]:[]),
   ...(olderMemory?[{role:'user' as const,content:memoryMessage(olderMemory)}]:[]),
@@ -441,8 +442,15 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
              // Invalid auxiliary metadata is not a technical claim. Discard it
              // before review; never persist the invalid state or skip review.
              memoryIssue='invalid_progress_relation';
-             proposed={...proposed,plan:{...proposed.plan,progress:null}};
+             const next=proposed.plan.progress?.next;
+             // A stale/invalid report must not confirm a step, but need not
+             // erase an independently valid new recommendation.
+             proposed={...proposed,plan:{...proposed.plan,progress:next?{previousResult:null,next}:null}};
              progress=proposedProgress(proposed,reviewSnapshot,userMessage,previousProgress);
+             if(!progress.valid){
+               proposed={...proposed,plan:{...proposed.plan,progress:null}};
+               progress=proposedProgress(proposed,reviewSnapshot,userMessage,previousProgress);
+             }
            }
            if(memoryIssue)memoryProposalsDiscarded++;
            let review:GroundingResult=local.result;

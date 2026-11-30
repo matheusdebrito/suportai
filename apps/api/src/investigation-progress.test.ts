@@ -7,15 +7,17 @@ import {proposedProgress,validInvestigationProgress,progressSourceVersions,pendi
 const doc:Source={documentId:randomUUID(),versionId:randomUUID(),versionNumber:1,title:'Rotina',content:'Confira a proteção.\nAbra o painel.',ordinal:0,score:1};
 const snapshot=new TurnEvidenceIndex().snapshot([doc]);
 const units=[{kind:'current',text:'Confira a proteção.',refs:[snapshot.catalog[0].spans[0].id]},{kind:'question',text:'A proteção está fechada?',refs:[]}];
+const next={instructionUnits:[1],questionUnit:2};
 function resolve(progress:unknown,withQuestion=true){return resolveResponsePlan({operation:'Inspeção',coverage:'sufficient',units:withQuestion?units:units.slice(0,1),progress},snapshot)!;}
+const recommendation=()=>resolve({previousResult:null,next});
 test('recommendations are pending, not user-confirmed results',()=>{
- const result=proposedProgress(resolve(null),snapshot,'Me ajude');
+ const result=proposedProgress(recommendation(),snapshot,'Me ajude');
  assert.equal(result.valid,true);assert.ok(result.state?.pending);
  assert.deepEqual(result.state.reports,[]);assert.deepEqual(progressSourceVersions(result.state),[doc.versionId]);
 });
 test('report origin and pending relation cannot be invented',()=>{
- const previous=proposedProgress(resolve(null),snapshot,'Me ajude').state!;
- const valid=resolve({previousResult:{outcome:'reported_failure',quote:'Não fechou'}},false);
+ const previous=proposedProgress(recommendation(),snapshot,'Me ajude').state!;
+ const valid=resolve({previousResult:{outcome:'reported_failure',quote:'Não fechou'},next:null},false);
  assert.equal(proposedProgress(valid,snapshot,'Não fechou',undefined).valid,false);
  assert.equal(proposedProgress(valid,snapshot,'Sim',previous).valid,false);
  const result=proposedProgress(valid,snapshot,'Não fechou',previous);
@@ -25,25 +27,25 @@ test('report origin and pending relation cannot be invented',()=>{
 test('malformed or credential-containing step state is rejected',()=>{
  assert.equal(validInvestigationProgress({pending:{operation:'Inspeção',instruction:'Use a senha padrão admin.',question:'Funcionou?',versionIds:[doc.versionId]},reports:[]}),false);
  const malformed=resolve({previousResult:null,next:{instructionUnit:2,questionUnit:1}});
- assert.equal(malformed.plan.progress,null);assert.equal(proposedProgress(malformed,snapshot,'Me ajude').state?.reports.length,0);
+ assert.equal(malformed.plan.progress,null);assert.deepEqual(proposedProgress(malformed,snapshot,'Me ajude'),{valid:true});
  assert.equal(resolveResponsePlan({operation:'Inspeção',coverage:'sufficient',units,progress:{previousResult:{outcome:'confirmed',quote:'sim'},next:null}},snapshot)?.plan.progress,null);
 });
 
 test('a pending question is eligible only for the exact last delivered reply; stale questions cannot be confirmed',()=>{
- const p=proposedProgress(resolve(null),snapshot,'Me ajude').state!;
+ const p=proposedProgress(recommendation(),snapshot,'Me ajude').state!;
  assert.equal(pendingMatchesReply(p,'Confira a proteção. [1]\nA proteção está fechada?'),true);
  assert.equal(pendingMatchesReply(p,'Confira a proteção. [1]\nA proteção está fechada?\n\nA orientação se limita à parte documentada do pedido.'),true);
  assert.equal(pendingMatchesReply(p,'A proteção está fechada?\nOutro assunto.'),false);
  assert.equal(pendingMatchesReply(p,undefined),false);
- assert.equal(proposedProgress(resolve({previousResult:{outcome:'reported_success',quote:'Sim'}},false),snapshot,'Sim',{...p,pending:null}).valid,false);
+ assert.equal(proposedProgress(resolve({previousResult:{outcome:'reported_success',quote:'Sim'},next:null},false),snapshot,'Sim',{...p,pending:null}).valid,false);
 });
 
 
 test('progress retains four recent reports without turning a failure into a success',()=>{
- let state=proposedProgress(resolve(null),snapshot,'Me ajude').state!;
+ let state=proposedProgress(recommendation(),snapshot,'Me ajude').state!;
  for(let i=0;i<5;i++){
   const quote='Resultado '+i;
-  const next=proposedProgress(resolve({previousResult:{outcome:i%2?'reported_success':'reported_failure',quote}}),snapshot,quote,state);
+  const next=proposedProgress(resolve({previousResult:{outcome:i%2?'reported_success':'reported_failure',quote},next}),snapshot,quote,state);
   assert.equal(next.valid,true);
   state=next.state!;
  }
@@ -59,4 +61,25 @@ test('an address-only record is not an executed or pending instruction',()=>{
   {kind:'question',text:'Qual é o equipamento?',refs:[]}],progress:null},snap)!;
  assert.ok(resolved);
  assert.deepEqual(proposedProgress(resolved,snap,'Me ajude'),{valid:true});
+});
+
+test('a final question without an explicit relation does not bind the preceding unit',()=>{
+ assert.deepEqual(proposedProgress(resolve(null),snapshot,'Me ajude'),{valid:true});
+});
+test('only explicitly linked current units become a single pending step',()=>{
+ const article={...doc,content:'Confira a proteção.\nObserve a indicação.\nAbra o painel.'};
+ const snap=new TurnEvidenceIndex().snapshot([article]);
+ const plan={operation:'Inspeção',coverage:'partial',units:[
+  ...snap.catalog[0].spans.map(s=>({kind:'current',text:s.text,refs:[s.id]})),
+  {kind:'question',text:'A proteção está fechada?',refs:[]}
+ ],progress:{previousResult:null,next:{instructionUnits:[1,2],questionUnit:4}}};
+ const r=resolveResponsePlan(plan,snap)!;
+ const state=proposedProgress(r,snap,'Me ajude').state!;
+ assert.equal(state.pending?.instruction,'Confira a proteção. Observe a indicação.');
+ assert.doesNotMatch(state.pending!.instruction,/Abra o painel/);
+ for(const bad of [{instructionUnits:[4],questionUnit:4},{instructionUnits:[1],questionUnit:3},{instructionUnits:[1,1],questionUnit:4}]){
+  const candidate=resolveResponsePlan({...plan,progress:{previousResult:null,next:bad}},snap)!;
+  const result=proposedProgress(candidate,snap,'Me ajude');
+  assert.ok(!result.valid||!result.state?.pending);
+ }
 });
