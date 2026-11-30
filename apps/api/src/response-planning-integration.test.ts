@@ -333,3 +333,15 @@ test('entailment recovery identifies the rejected unit and its current reference
  assert.doesNotMatch(out.answer,/sem conferir/);
  assert.equal(out.metrics?.literalFallbacks,0);
 });
+
+test('a rejected redundant clarification never becomes a generic unreviewed question',async()=>{
+ const doc=source('Painel','Abra o painel.');
+ const out=await respond(actor,randomUUID(),'Como abro o painel no terminal Azul?',[],scripted([
+  ()=>tool('ask_clarification',{question:'Qual terminal você usa?'}),
+  ()=>assistant({accepted:false})
+ ]),async()=>[doc],{semantic:decision({query:'abrir painel terminal Azul'}),executeInterpretedLookup:true,budget:interpretedBudget(3),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'unsafe_answer');
+ assert.equal(out.metrics?.verifierFailures?.invalid_question,1);
+ assert.deepEqual(out.sources,[]);
+ assert.doesNotMatch(out.answer,/Qual detalhe|\?/);
+});

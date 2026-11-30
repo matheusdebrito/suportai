@@ -154,7 +154,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  });
  };
  const budgetReply=(reason:AgentStopReason):AgentOutput=>tryFallback(reason)??done({
-   answer:'O limite seguro da investigação foi atingido. Posso continuar com uma pergunta mais específica, mas não vou apresentar um procedimento incompleto como confirmado.',
+   answer:semantic?'A consulta atingiu o limite seguro de investigação. Não consegui concluir uma orientação validada nesta tentativa.':'O limite seguro da investigação foi atingido. Posso continuar com uma pergunta mais específica, mas não vou apresentar um procedimento incompleto como confirmado.',
    sources:[],pendingActions
  },reason);
  if(requestsPasswordValue(userMessage)||hasKnowledgeSecrets(userMessage))return done({answer:'Não posso informar ou confirmar senhas. Consulte o canal autorizado de suporte.',sources:[],pendingActions:[]},'answered');
@@ -190,9 +190,17 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    return null;
  };
  const fallbackReply=():AgentOutput=>tryFallback(lastVerifierFailure??'unsafe_answer')??done({
-   answer:semantic?'Encontrei documentação, mas não consegui validar a orientação gerada nesta consulta. Não posso confirmar o procedimento completo ou recomendar etapas sem fundamentação. Você pode pedir uma etapa específica ou reformular o pedido.':
+   answer:semantic?'Não consegui concluir uma orientação validada nesta consulta. Não execute etapas sem confirmação. Você pode tentar novamente ou consultar o suporte responsável.':
      'Encontrei documentos, mas não consegui validar uma orientação aplicável. Informe o equipamento ou ambiente para refinar a consulta.',
    sources:[],pendingActions},'unsafe_answer');
+ const failedClarification=():AgentOutput=>{
+   recordVerifierFailure('invalid_question');
+   const unresolved=unresolvedReply();
+   if(unresolved)return unresolved;
+   if(sources.length)return fallbackReply();
+   if(semanticLookupRequired&&plan.metrics().emptyReads>0)return done({answer:groundedReply('',true,0),sources:[],pendingActions},'no_evidence');
+   return done({answer:'Não consegui identificar com segurança a informação necessária para continuar esta consulta.',sources:[],pendingActions},'unsafe_answer');
+ };
  const runRead=async <T>(read:()=>Promise<T>):Promise<T>=>{
    const remaining=budget.remainingMs();
    if(remaining<1_000)throw new ReadDeadlineError();
@@ -483,7 +491,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
                   unitReviewDiagnostics.push({attempt:plannedResponses,units:diagnostic.unitReviewDiagnostics});
                   unitReviewRepair=diagnostic.unitReviewDiagnostics.map(d=>({...d,refs:[...proposed!.plan.units[d.unit-1].refs]}));
                 }
-               budget.recordModelUsage(usage,JSON.stringify(reviewSnapshot.catalog).length+reviewSnapshot.passages.reduce((n,p)=>n+(p.source.completeDocument?p.text.length:0),0)+proposed.answer.length+(verificationContext?.length??0)+2200,180);
+               budget.recordModelUsage(usage,JSON.stringify(reviewSnapshot.catalog).length+reviewSnapshot.passages.reduce((n,p)=>n+(p.source.completeDocument?p.text.length:0),0)+proposed.answer.length+(verificationContext?.length??0)+2200+proposed.plan.units.length*64,180+proposed.plan.units.length*8);
                if(process.env.NODE_ENV==='test')options.evaluationObserver?.({candidate:proposed.answer,proposedVersionIds:proposed.versionIds,verdict:review.verdict,
                  ...(review.verdict!=='supported'?{reason:review.reason,...(review.issue?{issue:review.issue}:{})}:{}),diagnostic,
                  durationMs:Date.now()-started,promptTokens:budget.promptTokens-p,completionTokens:budget.completionTokens-c,usageObserved:usage!==undefined});
@@ -513,7 +521,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
        synthesisRecoveryAttempted=true;recoveryReadOnly=true;selection=undefined;
        for(const call of message.tool_calls??[])messages.push({role:'tool',tool_call_id:call.id,content:JSON.stringify({
          error:'Proposta não aprovada',reason:failure,...(issue?{issue}:{}),...(failedUnit?{unit:failedUnit}:{}),...(referenceIssue?{referenceIssue}:{}),...(literalDiagnostic?{literalDiagnostic}:{}),...(entailmentRepair.length?{entailmentRepair}:{}),...(unitReviewRepair.length?{unitReviewRepair}:{}),note:plannedRecoveryInstruction(failure,issue)})});
-       finalAnswerNext=budget.steps+3===budget.limits.maxSteps;continue;
+       finalAnswerNext=budget.steps+3===budget.limits.maxSteps||['invalid_question','invalid_plan_shape','invalid_reference','missing_reference','mixed_terminal_calls','plan_required'].includes(failure);continue;
      }
      return failure==='conflicting_evidence'?done({answer:'Encontrei orientações divergentes. Qual é o ambiente ou a versão em uso?',sources:[],pendingActions},'source_conflict'):fallbackReply();
    }
@@ -541,10 +549,10 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      // Never combine a clarification with a write or another tool call.
      // A clarification ends this turn without attaching previous excerpts.
      if(message.tool_calls.length!==1)
-       return done({answer:'Você pode esclarecer qual sistema ou problema deseja consultar?',sources:[],pendingActions:[]},'clarified');
+       return semantic?failedClarification():done({answer:'Você pode esclarecer qual sistema ou problema deseja consultar?',sources:[],pendingActions:[]},'clarified');
      const clarifyCall=message.tool_calls[0];
      if(clarifyCall.type!=='function'||clarifyCall.function.name!=='ask_clarification')
-       return done({answer:'Pode explicar um pouco melhor o que precisa consultar?',sources:[],pendingActions:[]},'clarified');
+       return semantic?failedClarification():done({answer:'Pode explicar um pouco melhor o que precisa consultar?',sources:[],pendingActions:[]},'clarified');
      let question:unknown;
      try{question=JSON.parse(clarifyCall.function.arguments).question;}catch{}
      // Clarification must never solicit credentials; request the error
@@ -558,7 +566,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
         !question.trim().endsWith('?')||(question.match(/\?/g)?.length??0)!==1||
         /[\r\n]/.test(question)||hasSecrets(question)||asksForSecret||proposesAction||
         unsupportedNetworkLiterals(question,[]).length>0)
-       return done({answer:'Pode explicar um pouco melhor o que precisa consultar?',sources:[],pendingActions:[]},'clarified');
+       return semantic?failedClarification():done({answer:'Pode explicar um pouco melhor o que precisa consultar?',sources:[],pendingActions:[]},'clarified');
      const issue=plan.readIssue();
      if(issue==='timeout'||issue==='unavailable'){
        const unresolved=unresolvedReply();
@@ -573,7 +581,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
            messages.push({role:'tool',tool_call_id:clarifyCall.id,content:JSON.stringify({error:'Pergunta não validada. Revise o contexto e as evidências. Faça uma pergunta neutra indispensável ou continue pesquisando; não repita dados nem solicite segredos.'})});
            finalAnswerNext=budget.steps+3>budget.limits.maxSteps;continue;
          }
-         return done({answer:'Qual detalhe do pedido você ainda pode informar?',sources:[],pendingActions},'clarified');
+         return failedClarification();
        }
      }
      return done({answer:question.trim(),sources:[],pendingActions:[]},'clarified');
@@ -615,7 +623,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
          messages.push({role:'system',content:'A pergunta proposta não passou pela revisão. Use as evidências aplicáveis ou formule um esclarecimento indispensável, sem repetir informações já recebidas.'});
          finalAnswerNext=budget.steps+3>budget.limits.maxSteps;continue;
        }
-       return done({answer:'Não consegui esclarecer o pedido com segurança. Pode detalhar o que precisa consultar?',sources:[],pendingActions},'clarified');
+       return failedClarification();
      }
      if(semantic&&semantic.intent==='social'&&!sources.length&&!pendingActions.length){
        const accepted=await reviewDialogueReply(provider,budget,'social',message.content,verificationContext??userMessage,[]);
