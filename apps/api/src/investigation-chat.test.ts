@@ -369,10 +369,10 @@ if(!process.env.TEST_DATABASE_URL){
       },
       agentResponder:async(a,c,message,history,_provider,_search,options)=>{
         const fake={chat:{completions:{create:async(req:any)=>{
-          if(req.response_format?.json_schema?.name==='planned_grounding_review_v2'){
+          if(req.response_format?.json_schema?.name==='planned_grounding_review_v3'){
             const data=JSON.parse(req.messages[1].content);
             if(message==='Não fechou')assert.equal(data.previousProgress.pending.question,'A proteção está fechada?');
-            return {choices:[{message:{content:JSON.stringify({decision:'accepted'})},finish_reason:'stop'}],usage:{prompt_tokens:100,completion_tokens:10}};
+            return {choices:[{message:{content:JSON.stringify({applicability:'applicable',scope:'matched',decision:'accepted'})},finish_reason:'stop'}],usage:{prompt_tokens:100,completion_tokens:10}};
           }
           const catalog=JSON.parse(req.messages.at(-1).content).evidence;
           const index=message==='Não fechou'?1:0;

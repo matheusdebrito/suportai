@@ -31,7 +31,7 @@ test('complete procedure requires actual full evidence, not a generator or revie
   const resolved=resolveResponsePlan(proposal('Abra o painel.',[snap.catalog[0].spans[0].id],coverage),snap)!;
   const local=validatePlannedGrounding(resolved,snap,'Me passe tudo');
   assert.equal(local.result.verdict,'supported');
-  const result=await verifyPlannedGrounding(provider({decision:'accepted'}),'Me passe tudo',resolved,snap,local,1000,1000,()=>{},'Me passe tudo',true);
+  const result=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'accepted'}),'Me passe tudo',resolved,snap,local,1000,1000,()=>{},'Me passe tudo',true);
   assert.deepEqual(result,{verdict:'unsupported',reason:'incomplete_procedure',issue:'missing_coverage'});
  }
 });
@@ -39,7 +39,7 @@ test('independent reviewer sees alternatives and can reject a perfectly cited wr
  const a=source('Bancada Coral','Abra o painel Coral.'),b=source('Bancada Jade','Abra o painel Jade.');
  const snap=new TurnEvidenceIndex().snapshot([a,b]),calls:any[]=[];
  const resolved=resolveResponsePlan(proposal('Abra o painel Coral.',[snap.catalog[0].spans[0].id]),snap)!;
- const result=await verifyPlannedGrounding(provider({decision:'wrong_scope'},calls),
+ const result=await verifyPlannedGrounding(provider({applicability:'inapplicable',scope:'mismatch',decision:'wrong_scope'},calls),
  'Bancada Jade',resolved,snap,validatePlannedGrounding(resolved,snap,'Bancada Jade'),1000,1000,()=>{},'Bancada Jade',false);
  assert.deepEqual(result,{verdict:'unsupported',reason:'model_rejected',issue:'wrong_scope'});
  assert.deepEqual(JSON.parse(calls[0].messages[1].content).evidence.map((s:any)=>s.versionId),[a.versionId,b.versionId]);
@@ -52,8 +52,10 @@ test('planned access-only note cannot disclose a login or password through answe
  const resolved=resolveResponsePlan(proposal('Use valor-fixture.',[snap.catalog[0].spans[0].id]),snap)!;
  assert.deepEqual(validatePlannedGrounding(resolved,snap,'Como acesso?').result,{verdict:'unsupported',reason:'unsupported_literal'});
 });
-test('planned review contract has exactly one decision; unknown, malformed and old contradictory objects fail closed',()=>{
- for(const decision of plannedReviewDecisions)assert.deepEqual(parsePlannedReview({decision}),{decision});
+test('planned review requires explicit applicability, scope and a single sufficiency decision; old or malformed objects fail closed',()=>{
+ for(const decision of plannedReviewDecisions){const review={applicability:'applicable',scope:'matched',decision};assert.deepEqual(parsePlannedReview(review),review);}
+ assert.equal(parsePlannedReview({decision:'accepted'}),null);
+ assert.equal(parsePlannedReview({applicability:'maybe',scope:'matched',decision:'accepted'}),null);
  for(const value of [null,{}, {decision:'probably'}, {decision:'accepted',issue:'unsafe_content'},
   {verdict:'supported',coverage:'complete',issue:'missing_coverage'},
   {verdict:'unsupported',coverage:'not_applicable',issue:'none'}])assert.equal(parsePlannedReview(value),null);
@@ -63,7 +65,7 @@ test('independent review decides sufficiency for the current question, not agree
  for(const [hint,decision,expected] of [['partial','accepted','sufficient'],['sufficient','accepted_partial','partial']] as const){
   const resolved=resolveResponsePlan(proposal('Abra o painel.',[snap.catalog[0].spans[0].id],hint),snap)!;
   const local=validatePlannedGrounding(resolved,snap,'Qual a primeira ação?');
-  const result=await verifyPlannedGrounding(provider({decision}),'Qual a primeira ação?',resolved,snap,local,1000,1000,()=>{},'Pedido pontual',false);
+  const result=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision}),'Qual a primeira ação?',resolved,snap,local,1000,1000,()=>{},'Pedido pontual',false);
   assert.equal(result.verdict,'supported');if(result.verdict!=='supported')throw Error('Expected supported');
   assert.equal(result.reviewedSufficiency,expected);assert.equal(result.completeProcedureVerified,undefined);
   assert.equal(result.answer.includes('parte documentada'),expected==='partial');
@@ -73,7 +75,7 @@ test('a reviewer-approved partial full-procedure request never certifies complet
  const snap=new TurnEvidenceIndex().snapshot([source('Inspeção','Abra o painel.')]);
  const resolved=resolveResponsePlan(proposal('Abra o painel.',[snap.catalog[0].spans[0].id]),snap)!;
  const local=validatePlannedGrounding(resolved,snap,'Me passe tudo');
- const result=await verifyPlannedGrounding(provider({decision:'accepted_partial'}),'Me passe tudo',resolved,snap,local,1000,1000,()=>{},'Me passe tudo',true);
+ const result=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'accepted_partial'}),'Me passe tudo',resolved,snap,local,1000,1000,()=>{},'Me passe tudo',true);
  assert.equal(result.verdict,'supported');if(result.verdict!=='supported')throw Error('Expected supported');
  assert.equal(result.reviewedSufficiency,'partial');assert.equal(result.completeProcedureVerified,undefined);assert.match(result.answer,/parte documentada/);
 });
@@ -92,12 +94,12 @@ test('full document review sees unindexed short lines and cannot certify a trunc
  const doc=source('Rotina','Abra o painel.\nOK\nFeche a proteção.',true);
  const snap=new TurnEvidenceIndex().snapshot([doc]),calls:any[]=[];
  const resolved=resolveResponsePlan(proposal('Abra o painel.',[snap.catalog[0].spans[0].id]),snap)!;
- await verifyPlannedGrounding(provider({decision:'missing_coverage'},calls),'Tudo',resolved,snap,validatePlannedGrounding(resolved,snap,'Tudo'),1000,1000,()=>{},'Tudo',true);
+ await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'missing_coverage'},calls),'Tudo',resolved,snap,validatePlannedGrounding(resolved,snap,'Tudo'),1000,1000,()=>{},'Tudo',true);
  assert.equal(JSON.parse(calls[0].messages[1].content).evidence[0].fullText,doc.content);
  const truncated=new TurnEvidenceIndex().snapshot([{...doc,content:'Abra o painel.\n'+'x'.repeat(10000)}]);
  assert.equal(truncated.catalog[0].completeDocument,false);
  const r=resolveResponsePlan(proposal('Abra o painel.',[truncated.catalog[0].spans[0].id]),truncated)!;
- const result=await verifyPlannedGrounding(provider({decision:'accepted'}),'Tudo',r,truncated,validatePlannedGrounding(r,truncated,'Tudo'),1000,1000,()=>{},'Tudo',true);
+ const result=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'accepted'}),'Tudo',r,truncated,validatePlannedGrounding(r,truncated,'Tudo'),1000,1000,()=>{},'Tudo',true);
  assert.equal(result.verdict,'unsupported');
 });
 
@@ -111,7 +113,7 @@ test('a short integral procedure can be certified, but an access-only record can
   const resolved=resolveResponsePlan(proposal(text,[snap.catalog[0].spans[0].id]),snap)!;
   const local=validatePlannedGrounding(resolved,snap,'Me passe tudo');
   const calls:any[]=[];
-  const result=await verifyPlannedGrounding(provider({decision:'accepted'},calls),'Me passe tudo',resolved,snap,local,1000,1000,()=>{},'Tudo',true);
+  const result=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'accepted'},calls),'Me passe tudo',resolved,snap,local,1000,1000,()=>{},'Tudo',true);
   if(complete){
    assert.equal(result.verdict,'supported');
    if(result.verdict==='supported')assert.equal(result.completeProcedureVerified,true);
@@ -127,7 +129,7 @@ test('complete plans require integral proof for every cited version, not just th
    {kind:'current',text:b.content,refs:[snap.catalog[1].spans[0].id]}]},snap)!;
  const local=validatePlannedGrounding(resolved,snap,'Tudo');
  assert.equal(local.result.verdict,'supported');
- const result=await verifyPlannedGrounding(provider({decision:'accepted'}),'Tudo',resolved,snap,local,1000,1000,()=>{},'Tudo',true);
+ const result=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'accepted'}),'Tudo',resolved,snap,local,1000,1000,()=>{},'Tudo',true);
  assert.deepEqual(result,{verdict:'unsupported',reason:'incomplete_procedure',issue:'missing_coverage'});
 });
 
@@ -150,4 +152,26 @@ test('reference diagnostics distinguish stale, duplicate and excessive IDs; sche
  const schema=composeGroundedAnswerToolFor(current);
  assert.ok(JSON.stringify(schema).includes(JSON.stringify([id])));
  assert.ok(!JSON.stringify(schema).includes(JSON.stringify(old)));
+});
+
+test('an accepted or partial verdict cannot override unresolved applicability or mismatched scope',async()=>{
+ const a=source('Terminal Safira','Somente na edição Safira. Abra o painel.'),b=source('Terminal Topázio','Somente na edição Topázio. Feche a proteção.');
+ const snap=new TurnEvidenceIndex().snapshot([a,b]);
+ const resolved=resolveResponsePlan(proposal('Abra o painel.',[snap.catalog[0].spans.at(-1)!.id]),snap)!;
+ const local=validatePlannedGrounding(resolved,snap,'Como configuro o terminal?');
+ assert.equal(local.result.verdict,'supported');
+ for(const decision of ['accepted','accepted_partial']){
+  const result=await verifyPlannedGrounding(provider({applicability:'ambiguous',scope:'matched',decision}),'Como configuro o terminal?',resolved,snap,local,1000,1000,()=>{},'Sem edição informada',false);
+  assert.deepEqual(result,{verdict:'conflict',reason:'conflicting_evidence',issue:'unresolved_conflict'});
+  const wrong=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'mismatch',decision}),'Como configuro o terminal?',resolved,snap,local,1000,1000,()=>{},'Outro objetivo',false);
+  assert.deepEqual(wrong,{verdict:'unsupported',reason:'model_rejected',issue:'wrong_scope'});
+ }
+});
+test('access records ground only the exact literal address, never an action',()=>{
+ const snap=new TurnEvidenceIndex().snapshot([source('Ficha de acesso','IP: 192.0.2.53')]);
+ const id=snap.catalog[0].spans[0].id;
+ const bad=resolveResponsePlan(proposal('Acesse o sistema em 192.0.2.53.',[id]),snap)!;
+ assert.deepEqual(validatePlannedGrounding(bad,snap,'Como faço o procedimento?').result,{verdict:'unsupported',reason:'unsupported_literal'});
+ const good=resolveResponsePlan(proposal('IP: 192.0.2.53',[id],'partial'),snap)!;
+ assert.equal(validatePlannedGrounding(good,snap,'Como faço o procedimento?').result.verdict,'supported');
 });

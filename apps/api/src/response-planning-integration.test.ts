@@ -12,7 +12,7 @@ const decision=(changes:Partial<SemanticTurn>={}):SemanticTurn=>({route:'standal
 const source=(title:string,content:string,completeDocument=false):Source=>({documentId:randomUUID(),versionId:randomUUID(),versionNumber:1,ordinal:completeDocument?-1:0,title,content,score:1,completeDocument});
 const tool=(name:string,args:unknown)=>({role:'assistant',content:null,tool_calls:[{id:'proposal',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
 const assistant=(data:unknown)=>({role:'assistant',content:JSON.stringify(data)});
-const review=(decision='accepted')=>assistant({decision});
+const review=(decision='accepted')=>assistant({applicability:decision==='unresolved_conflict'?'ambiguous':'applicable',scope:decision==='wrong_scope'?'mismatch':'matched',decision});
 const plan=(text:string,refs:string[],coverage='sufficient')=>tool('compose_grounded_answer',{operation:'Inspeção da bancada',coverage,units:[{kind:'current',text,refs}],progress:null});
 function scripted(queue:((request:any)=>unknown|Promise<unknown>)[],requests:any[]=[]):OpenAI{
  return {chat:{completions:{create:async(request:any)=>{
@@ -29,7 +29,7 @@ test('interpreted lookup and composed response combine selection with natural sy
   assert.equal(req.tool_choice,'auto');assert.ok(req.tools.some((t:any)=>t.function.name==='compose_grounded_answer'));
   return plan('Verifique a luz indicadora.',[catalog(req)[1].spans[0].id]);
  },req=>{
-  assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v2');
+  assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v3');
   assert.equal(JSON.parse(req.messages[1].content).evidence.length,2);return review();
  },req=>{assert.equal(req.response_format.json_schema.name,'grounding_entailment_v1');return assistant({u1:'entailed'});}],calls);
  const output=await respond(actor,randomUUID(),'Como inspeciono a bancada Jade?',[],model,async(_a,q)=>{queries.push(q);return [a,b];},
@@ -238,4 +238,14 @@ test('a legacy mixed credential-bearing procedure cannot reach the generation or
  assert.match(result.answer,/Confira a luz de estado/);
  assert.doesNotMatch(JSON.stringify(calls),/fixture-short/);
  assert.deepEqual(result.sources.map(s=>s.versionId),[good.versionId]);
+});
+
+test('a contradictory applicability verdict cannot deliver mutually exclusive instructions',async()=>{
+ const a=source('Painel Safira','Somente na edição Safira. Abra o menu A.'),b=source('Painel Topázio','Somente na edição Topázio. Abra o menu B.');
+ const out=await respond(actor,randomUUID(),'Como configuro o painel?',[],scripted([
+  req=>plan('Abra o menu A.',[catalog(req)[0].spans.at(-1).id]),
+  ()=>assistant({applicability:'ambiguous',scope:'matched',decision:'accepted'})
+ ]),async()=>[a,b],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(3),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'source_conflict');assert.deepEqual(out.sources,[]);
+ assert.doesNotMatch(out.answer,/Abra o menu/);
 });
