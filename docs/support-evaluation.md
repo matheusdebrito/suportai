@@ -191,3 +191,38 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\evaluate-support.p
 Use `-SkipInstall` somente se as dependências corretas já estiverem instaladas. O preflight consulta os metadados dos modelos configurados por GET antes de preparar banco/relatórios da avaliação externa; não gera completions ou embeddings. Erros de autenticação, modelo não disponível, rate limit e falha de conexão são diagnosticados sem registrar credenciais ou corpo upstream. Sucesso no preflight não comprova saldo, capacidade de inferência ou compatibilidade real de todas as restrições do schema. O smoke e o CI usam validação sem chamadas externas.
 
 Na análise, conte `referenceIssue=too_many_refs`, `literalIssue` por categoria/unidade, `auxiliaryDiagnostics`, `unresolvedScope`, preferências e objetivo efetivo, planos propostos/aprovados, fontes escolhidas e progresso observado/persistido. Progresso sem campo após leitura autorizada é ausência; falta de leitura continua não capturada. Reavalie os cinco turnos do telefone, os 26 expandidos, implicação textual, falso bloqueio, aceitação indevida e cenários antes aprovados. Meta: reduzir falhas (17 primárias, 16 complementares, seis referências inválidas, uma interpretação inválida e cinco episódios sem falhas de dez no baseline atual), manter desafio 10/10, zero credenciais e fontes não autorizadas. Compare custo, latência e chamadas; não alterar gates para atingir metas. Só após melhora sustentada executar avaliação integral do RAG e rodadas comparáveis do mesmo SHA, com revisão humana.
+
+## Rodada seguinte à avaliação de `b7ace04`
+
+Preserve os ZIPs históricos. O `phone-report.json` extraído do ZIP original `support-eval-20261130-090440-b7ace04-10a82935.zip` tem SHA-256 `9c1d821803d05a02da6690b796e33d7d202d6790bd216475699eb4ba72d65e08`. Use-o como baseline explícito, renomeado para `phone-report-b7ace04.json` em Downloads, sem editar bytes. O comparador continua sendo a autoridade sobre compatibilidade dos cinco turnos. Os 26 turnos expandidos e checks primários/complementares/legados continuam separados dos novos gates.
+
+Depois de confirmar o CI completo verde do HEAD final:
+
+```powershell
+git switch natural-support-responses
+git pull --ff-only
+git rev-parse HEAD
+git status --short
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\evaluate-support.ps1 -DatabaseSmoke
+```
+
+Com autorização explícita de custo e chave configurada localmente, execute:
+
+```powershell
+$baseline = (Resolve-Path "$HOME\Downloads\phone-report-b7ace04.json").Path
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\evaluate-support.ps1 -ApproveExternalAI -ConversationOnly -BaselineReport $baseline
+```
+
+A rodada inclui o mesmo telefone (5 turnos), matriz expandida (26), calibração (4), desafio de implicação histórico (10), novo holdout de implicação de configuração (12), nova matriz de configuração (2 episódios/4 turnos). Isso adiciona chamadas autorizadas de avaliação; não altera limites de atendimento. `summary.json` exige `configurationEntailmentPassed`, `configurationEpisodesPassed`, `behaviorPassed` além dos gates anteriores. Examine os relatórios `entailment-configuration-report.json` e `episode-configuration-report.json`, os diagnósticos por unidade, `behaviorFailures` e estados de progresso persistido. Compare também custo/latência e rejeições em casos antes aprovados. Não tratar métricas ausentes em relatórios históricos como zero.
+
+### Smoke manual do Docker local
+
+Somente em ambiente de desenvolvimento autorizado, com `.env` já configurado e dados preservados. Não usar `down -v`, não recriar banco e não copiar credenciais para logs. Depois de atualizar a branch e conferir o SHA:
+
+```powershell
+docker compose --env-file .env up -d --build
+docker compose --env-file .env ps
+docker compose --env-file .env logs --tail=60 api
+```
+
+Com artigos sintéticos aprovados/publicados e indexados, testar: configuração com checkbox desmarcado sem inferir opcionalidade; procedimento curto com passo fundamentado; pedido de operação não documentada com limitação; pergunta pontual com valor exato; pedido integral versus modo guiado; confirmar e negar etapa e verificar próxima pergunta; trocar assunto, inclusive mesmo local, e retomar o primeiro; documento em revisão ou revogado; solicitação de senha versus referência ao canal autorizado. A resposta não precisa copiar o texto, mas toda ação e condição precisam estar apoiadas. Não publicar artigos com credenciais. Não enviar informações corporativas ao provedor sem autorização. Caso ocorram falhas, preservar ZIP e logs categóricos, não alterar thresholds/modelo para mascará-las. Somente após melhora sustentada executar três rodadas integrais sem `-ConversationOnly` e revisão humana.

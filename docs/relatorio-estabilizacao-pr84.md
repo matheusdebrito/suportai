@@ -117,3 +117,40 @@ A segunda rodada foi conversacional; comparador de telefone compatível não imp
 | `2b126f6` | Teste passa a verificar pedido original e ausência da query no revisor, sem remover verificações de fontes concorrentes e busca | [46414255856](https://github.com/matheusdebrito/suportai/actions/runs/46414255856): consultar conclusão; execução iniciada |
 
 Auditoria de dependências aprovada nesses cinco SHAs. Revisão pós-implementação identificou e corrigiu as regressões de tipagem e de contrato de teste acima e o risco de persistir turno rejeitado no assunto incorreto. DNS indisponível impediu clone e execução local; evidência de execução é GitHub Actions, não simulação de resultados. Nenhuma chamada paga, operação em produção, merge, deploy ou mudança na main. Conferir CI completo do HEAD final inclusive build, RAG sem IA, Compose/Docker, sandbox, E2E e backup/restore, antes de declarar etapa técnica concluída. Segurança de backend e revisão independente permanecem gates, não garantias absolutas do modelo. A missão ainda não demonstra melhora real, estabilidade semântica ou conclusão de BRA-03/fase 5. Próximo protocolo: [avaliação após c4b212c](support-evaluation.md#rodada-seguinte-à-avaliação-real-de-c4b212c).
+
+## Missão de estabilização pós-b7ace04 — 30/11/2026
+
+### Evidência e diagnóstico
+
+- Relatório original `support-eval-20261130-090440-b7ace04-10a82935.zip`: 31 turnos (telefone 5, matriz 26), 10 falhas primárias + 4 complementares, 7/10 episódios sem falhas nos checks atuais; desafio de implicação 10/10. Conversação melhorou frente às 33 falhas de c4b212c, mas não passou. O corpus RAG integral foi omitido por solicitação. Progresso guiado não estava suficientemente coberto pelos checks antigos: houve despejo de passos e confirmação não vinculada; troca de incidente informal misturou fontes e retomada nominal falhou.
+- Teste local de configuração: resposta aceita (1 busca, 1 evidência, 4 passos do agente, duas verificações e auditoria de entailment aceita), mas texto atribuiu opcionalidade não demonstrada a checkboxes. Teste de outro procedimento: dois turnos, cada um com 1 busca, 1 evidência, 7 passos, 2 propostas rejeitadas por entailment, sem resposta factual aprovada. Há evidência de recuperação ineficaz; não há prova de que a rejeição foi incorreta, pois fonte original e propostas rejeitadas não estão disponíveis. Não reproduzir dados privados.
+- Causa confirmada no código: auditoria identificava unidades rejeitadas mas comunicava apenas razão genérica ao gerador. Revisão global podia ignorar irrelevância de uma unidade literal. Vínculo de progresso posicional podia associar pergunta à instrução errada. Contrato de geração misturava perguntas, afirmações e valores. Forma de configuração podia ser convertida em política não documentada.
+- A execução local anterior com imagem desatualizada e artigo em revisão não constitui falha do RAG atual. Artigos não publicados e senhas explícitas devem continuar bloqueados.
+
+### Implementação rastreável
+
+| Commit | Alteração |
+|---|---|
+| 0336bae | Entailment v2, categorias por unidade, reparo direcionado com referências e teste integrado de recuperação |
+| 161ac5e | Revisão v4, relevância obrigatória por unidade, inclusive literal, sem nova chamada |
+| 34a7833 | Vínculo explícito de progresso por índices de instrução/pergunta, relato literal e confirmação revisada |
+| 8676d73 | Tipos discriminados de unidade, notação campo/checkbox/tabela, valores literais renderizados pelo servidor e spans de checklist |
+| b311ad7 | Objetivo/relação semântica v3, correção orientada de retomada nominal, teste de associação |
+| f64e32c | Referências canônicas de autenticação, bloqueio de credenciais pareadas, notação completa e atualização de fixtures de transporte |
+| 2573c3f | Abstenções sem perguntas genéricas após falha, fechamento de reparo estrutural, contabilização proporcional da revisão |
+| e4cdcc2 | Holdout de configuração 12 casos, 2 episódios HTTP / 4 turnos, checks de progresso persistido, gates separados no runner |
+| aecfdce | Bloqueio de afirmação rejeitada repetida sem novo apoio, reparo parcial verificado e regressões adicionais |
+
+Arquivos principais: `apps/api/src/{agent,agent-verifier,agent-budget,response-plan,grounding-entailment,structured-evidence,grounding-contract,answer-evidence,investigation-progress,support-dialogue,semantic-turn,credential-policy,llm-policy}.ts`; respectivos testes, `investigation-chat.test.ts`, `episode-fixtures.ts`, `episode-behavior.ts`, `grounding-entailment-benchmark.ts` e `scripts/evaluate-support.ps1`. Não há alterações de modelo, limiares RAG, limites globais, política de acesso ou migrations. Aumentou apenas a reserva de saída da revisão em função das unidades, dentro do orçamento preexistente; a medição de custo real é pendente. Não se executou nenhuma chamada paga, acesso ao banco real, merge ou deploy.
+
+### Auditoria e validação
+
+- `0336bae` (CI 46427597350) e `161ac5e` (46427893401): CI completo verde.
+- CI 46428211348/46428548628: erro de tipagem TS2448/TS2454 por nome de variável em teste; corrigido em b311ad7. CI 46428817504: 454 aprovados, 2 falhas e 4 opt-in ignorados; as duas falhas eram simulações/expectativas do contrato anterior de interpretação; corrigidas em f64e32c sem relaxar comportamento.
+- CI [46429459059](https://github.com/matheusdebrito/suportai/actions/runs/46429459059) de f64e32c passou integralmente: 461 testes, 457 aprovados, zero falhas, 4 avaliações reais opt-in ignoradas; E2E 3/3; typecheck, migração idempotente, runner/smoke sem IA, RAG sem IA, build, Compose, sandbox PDF e backup/restauração aprovados. Auditoria de dependências aprovada.
+- As alterações posteriores também devem passar pelo CI completo do HEAD final; não transferir automaticamente o resultado de um SHA anterior. Os testes determinísticos exercitam contratos com provedor simulado e banco isolado, não precisão real do modelo. O ambiente de execução desta missão não conseguiu clonar via Git por DNS; alterações e validações foram realizadas via conector GitHub e Actions. Não declarar execução local de npm/PowerShell/Docker.
+- Revisão de segurança: referências canônicas ao canal autorizado são estreitas e ancoradas por linha; outras partes do artigo continuam analisadas, e valores explícitos continuam em quarentena. Valores de configuração só podem ser reproduzidos como literais a partir de linha/item completo; seleção e relevância independente continuam obrigatórias. A comparação literal genérica de atribuições breves não substitui verificação semântica de prosa. Recuperação não elimina revisões; repetições exatas com o mesmo apoio são rejeitadas, paráfrases e novos apoios devem ser reavaliados. Não se promete detectar equivalência semântica arbitrária de toda reformulação.
+
+### Gate e limitações
+
+Próxima rodada com o modelo real depende de autorização de custo pelo responsável. O novo harness mantém os 31 turnos anteriores e adiciona 4 turnos e 12 verificações independentes de entailment. A comparação histórica preserva os checks antigos e mostra separadamente as novas falhas de comportamento, configuração e implicação. A presença do novo contrato não prova que o modelo irá classificar bem, seguir o modo guiado, recuperar uma resposta correta ou não gerar falso bloqueio. A reprodução exata do incidente local depende de fonte publicada sanitizada e captura autorizada, nunca de logs com credenciais. A homologação integral exige avaliação RAG pilot/holdout/segurança, três rodadas comparáveis e revisão humana, sem regressões. Não aprovar produção apenas pelo CI.
