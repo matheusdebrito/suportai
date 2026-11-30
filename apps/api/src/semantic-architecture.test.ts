@@ -19,7 +19,12 @@ const semantic=(changes:Partial<SemanticTurn>={}):SemanticTurn=>({
  route:'existing',investigationId:caseId,topic:null,intent:'knowledge',mode:'adaptive',focused:false,
  query:'emitir acesso temporário rede Verde',equipment:null,environment:null,observations:[],...changes
 });
-const providerTurn=(decision:SemanticTurn)=>{const {mode,focused,...rest}=decision;return {...rest,responseGoal:responseGoalOf(decision)};};
+const metadata=(decision:SemanticTurn)=>({
+ currentObjective:decision.intent==='social'?null:decision.query||null,
+ subjectRelation:({existing:'same_operation',new:'new_operation',standalone:'independent',uncertain:'ambiguous'} as const)[decision.route],
+ relationQuote:null
+});
+const providerTurn=(decision:SemanticTurn)=>{const {mode,focused,...rest}=decision;return {...rest,responseGoal:responseGoalOf(decision),...metadata(decision)};};
 const assistant=(content:string)=>({role:'assistant',content});
 const tool=(name:string,args:unknown,id=name)=>({role:'assistant',content:null,tool_calls:[{id,type:'function',function:{name,arguments:JSON.stringify(args)}}]});
 function scripted(messages:unknown[],requests:any[]=[]):OpenAI{
@@ -74,7 +79,9 @@ test('semantic interpreter repairs a conflicting named resume instead of the bac
  const wrong=semantic({investigationId:erp,query:'RIS de laboratório'}),correct=semantic({investigationId:ris,query:'RIS de laboratório'});
  assert.equal(parseSemanticTurn(wrong,resumeInput),null);
  const budget=new AgentBudget();
- assert.deepEqual(await interpretSemanticTurn(scripted([assistant(JSON.stringify(providerTurn(wrong))),assistant(JSON.stringify(providerTurn(correct)))]),resumeInput,budget),{status:'accepted',decision:correct});
+ const calls:any[]=[];
+ assert.deepEqual(await interpretSemanticTurn(scripted([assistant(JSON.stringify(providerTurn(wrong))),assistant(JSON.stringify(providerTurn(correct)))],calls),resumeInput,budget),{status:'accepted',decision:{...correct,...metadata(correct)}});
+ assert.deepEqual(JSON.parse(calls[1].messages[1].content).repairHint,{kind:'unique_named_resume',investigationId:ris});
  assert.equal(budget.steps,2);
 });
 test('semantic turn isolates an explicit additional incident and resumes a uniquely named subject',()=>{
@@ -97,7 +104,7 @@ test('semantic interpreter uses strict structured outputs and charges the shared
  const budget=new AgentBudget();
  const decision=semantic();
  const result=await interpretSemanticTurn(scripted([assistant(JSON.stringify(providerTurn(decision)))],calls),input,budget);
- assert.deepEqual(result,{status:'accepted',decision});
+ assert.deepEqual(result,{status:'accepted',decision:{...decision,...metadata(decision)}});
  assert.equal(budget.steps,1);
  assert.equal(budget.promptTokens,100);
  assert.equal(budget.completionTokens,30);
@@ -487,7 +494,7 @@ test('the interpreter receives only bounded context for visible subjects and the
  const data=JSON.parse(calls[0].messages[1].content);
  assert.equal(data.subjects[0].lastUserMessage,'Emitir autorização de visita');
  assert.doesNotMatch(JSON.stringify(data),/inacessível/);
- assert.equal(calls[0].response_format.json_schema.name,'semantic_turn_v2');
+ assert.equal(calls[0].response_format.json_schema.name,'semantic_turn_v3');
  assert.equal(calls[0].response_format.json_schema.schema.required.includes('focused'),false);
 });
 
@@ -553,5 +560,15 @@ test('named resume with grammatical connectors rejects a contradictory descripti
  assert.ok(right.ok);assert.equal(right.decision.investigationId,terminal);
  const ambiguous={...request,subjects:[...request.subjects,{id:randomUUID(),topic:'Falha terminal recepção'}]};
  // With two matching subjects the backend cannot decide which one is meant.
- assert.ok(validateProviderSemanticTurn({...wrong,route:'uncertain',investigationId:null,intent:'clarify',query:''},ambiguous).ok);
+ assert.ok(validateProviderSemanticTurn({...wrong,route:'uncertain',investigationId:null,intent:'clarify',query:'',currentObjective:null,subjectRelation:'ambiguous'},ambiguous).ok);
+});
+
+test('structured relation cannot link an independent objective to an existing investigation or fabricate a dependency',()=>{
+ const base=providerTurn(semantic());
+ assert.deepEqual(validateProviderSemanticTurn({...base,subjectRelation:'new_operation'},input),{ok:false,reason:'invalid_subject_relation'});
+ assert.deepEqual(validateProviderSemanticTurn({...base,subjectRelation:'related_dependency',relationQuote:'Vínculo inventado'},input),{ok:false,reason:'invalid_subject_relation'});
+ const followUp={...input,message:'A emissão falhou porque o leitor desse acesso não reconheceu o código.'};
+ const related=validateProviderSemanticTurn({...base,subjectRelation:'related_dependency',relationQuote:followUp.message},followUp);
+ assert.ok(related.ok);assert.equal(related.decision.relationQuote,followUp.message);
+ assert.deepEqual(validateProviderSemanticTurn({...base,currentObjective:null},input),{ok:false,reason:'invalid_objective'});
 });

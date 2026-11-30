@@ -28,7 +28,8 @@ export type AgentMetrics={
  knowledgeSelectionAttempts?:number;knowledgeSelections?:number;knowledgeSelectionRejections?:number;knowledgeSelectionInvalidations?:number;
  selectedKnowledgeVersions?:number;knowledgeSufficiency?:'sufficient'|'partial';
  semanticTurnStatus?:'accepted'|'disabled'|'invalid'|'unavailable'|'budget';
- semanticRoute?:'new'|'existing'|'standalone'|'uncertain';semanticIntent?:'knowledge'|'social'|'write'|'clarify';
+ semanticSubjectRelation?:import('./semantic-turn.js').SubjectRelation;
+  semanticRoute?:'new'|'existing'|'standalone'|'uncertain';semanticIntent?:'knowledge'|'social'|'write'|'clarify';
  unresolvedScope?:boolean;semanticObservations?:number;semanticResponseGoal?:import('./semantic-turn.js').ResponseGoal;selectionRequired?:number;conflictRecoveries?:number;clarificationChecks?:number;
  adaptiveRewrites?:number;nonclaimsRemoved?:number;unsupportedUnits?:number;supportPreference?:'adaptive'|'guided'|'complete';
 };

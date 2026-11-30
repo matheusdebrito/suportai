@@ -146,7 +146,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    }else result={...result,sources:safeSources.filter((s):s is Source=>s!==null)};
    return ({
    ...result,metrics:{...budget.metrics(reason),...plan.metrics(),verifierChecks,verifierRejections,verifierRepairs,sourceAlignedReviews,entailmentChecks,entailmentRejections,plannedResponses,plannedResponseRejections,plannedResponseAccepted,interpretedLookups,memoryProposalsDiscarded,completeProcedureVerified,recoverySearches,literalFallbacks,adaptiveRewrites,nonclaimsRemoved,unsupportedUnits,supportPreference:preference,
-     ...(options.semanticTurnStatus?{semanticTurnStatus:options.semanticTurnStatus}:{}),...(semantic?{semanticRoute:semantic.route,semanticIntent:semantic.intent,semanticObservations:semantic.observations.length,semanticResponseGoal:responseGoalOf(semantic)}:{}),
+     ...(options.semanticTurnStatus?{semanticTurnStatus:options.semanticTurnStatus}:{}),...(semantic?{semanticRoute:semantic.route,semanticIntent:semantic.intent,semanticObservations:semantic.observations.length,semanticResponseGoal:responseGoalOf(semantic),...(semantic.subjectRelation?{semanticSubjectRelation:semantic.subjectRelation}:{})}:{}),
      selectionRequired,conflictRecoveries,clarificationChecks,
      knowledgeSelectionAttempts,knowledgeSelections,knowledgeSelectionRejections,knowledgeSelectionInvalidations,
      selectedKnowledgeVersions:selection?.versionIds.length??0,...(selection?{knowledgeSufficiency:selection.sufficiency}:{}),

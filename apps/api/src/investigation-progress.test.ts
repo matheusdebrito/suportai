@@ -45,9 +45,9 @@ test('progress retains four recent reports without turning a failure into a succ
  let state=proposedProgress(recommendation(),snapshot,'Me ajude').state!;
  for(let i=0;i<5;i++){
   const quote='Resultado '+i;
-  const next=proposedProgress(resolve({previousResult:{outcome:i%2?'reported_success':'reported_failure',quote},next}),snapshot,quote,state);
-  assert.equal(next.valid,true);
-  state=next.state!;
+  const updated=proposedProgress(resolve({previousResult:{outcome:i%2?'reported_success':'reported_failure',quote},next}),snapshot,quote,state);
+  assert.equal(updated.valid,true);
+  state=updated.state!;
  }
  assert.deepEqual(state.reports.map(report=>report.quote),['Resultado 1','Resultado 2','Resultado 3','Resultado 4']);
  assert.equal(state.reports.at(-1)?.outcome,'reported_failure');
