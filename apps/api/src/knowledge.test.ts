@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {hasSecrets,chunks} from './knowledge.js';
+import {hasSecrets,hasKnowledgeSecrets,chunks} from './knowledge.js';
+import {requestsPasswordValue} from './credential-policy.js';
 test('detects private keys and credential-like assignments',()=>{
  assert.equal(hasSecrets('-----BEGIN PRIVATE KEY-----'),true);
  assert.equal(hasSecrets('api_key = abcdefghijklmnop'),true);
@@ -17,4 +18,16 @@ test('chunks do not drop final bytes',()=>{
  const parts=chunks(text);
  assert.ok(parts.length>2);
  assert.equal(parts.at(-1)?.endsWith('a'),true);
+});
+
+test('publication policy detects short/default passwords without forbidding password-reset instructions',()=>{
+ for(const text of ['Senha: x','**Senha padrão:** fixture-short','Use a senha padrão fixture-short.',
+  'As senhas documentadas são fixture-short ou fixture-other.','Password = "short"','A senha padrão é fixture-short.'])
+  assert.equal(hasKnowledgeSecrets(text),true,text);
+ for(const text of ['Senha deve ter pelo menos 12 caracteres.','Qual é a senha?','Redefina a senha pelo menu Segurança.',
+  'Use a senha do usuário.','A senha é obrigatória.','IP: 192.0.2.53','Account Active: YES'])
+  assert.equal(hasKnowledgeSecrets(text),false,text);
+ assert.equal(requestsPasswordValue('Qual a senha do equipamento?'),true);
+ assert.equal(requestsPasswordValue('A senha pode ser fixture-short?'),true);
+ assert.equal(requestsPasswordValue('Como redefinir a senha do equipamento?'),false);
 });

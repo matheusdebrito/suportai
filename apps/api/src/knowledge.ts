@@ -3,12 +3,18 @@ import {query,transaction,audit} from './db.js';
 import {requireActor} from './auth.js';
 import {spacePermission,requireCurrentActor,canApprove,type Actor} from './security.js';
 import {findSimilarPublished, validDuplicateReason, SimilarArticlesError} from './similar.js';
+import {hasPasswordLiteral} from './credential-policy.js';
 export function hasSecrets(text:string) {
  return /-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----|(?:api[_-]?key|secret|senha|password|token|authorization)\s*[:=]\s*(?:bearer\s+)?(?:["'][^"'\r\n]{12,}["']|[^\s"']{12,})|(?:ghp|gho|ghu|ghs|ghr)_[a-z0-9]{30,}|github_pat_[a-z0-9_]{25,}|sk-[a-z0-9_-]{20,}|AKIA[0-9A-Z]{16}/i.test(text);
 }
-// Operational equipment passwords are knowledge, not application authentication secrets.
+// Infrastructure secrets are a separate category; knowledge must exclude both.
 export function hasInfrastructureSecrets(text:string){
  return /-----BEGIN [^\r\n]*PRIVATE KEY-----|(?:api[_-]?key|secret|token|authorization)\s*[:=]\s*(?:bearer\s+)?(?:["'][^"'\r\n]{12,}["']|[^\s"']{12,})|(?:ghp|gho|ghu|ghs|ghr)_[a-z0-9]{30,}|github_pat_[a-z0-9_]{25,}|sk-[a-z0-9_-]{20,}|AKIA[0-9A-Z]{16}/i.test(text);
+}
+/** Content intended for publication or delivery cannot contain passwords,
+ * including documented equipment defaults. */
+export function hasKnowledgeSecrets(text:string):boolean{
+ return hasSecrets(text)||hasInfrastructureSecrets(text)||hasPasswordLiteral(text);
 }
 async function readPdfBytes(file:{mimetype:string;filename:string;toBuffer:()=>Promise<Buffer>}|undefined):Promise<Buffer>{
  if(!file) throw Object.assign(new Error('PDF obrigatório'),{statusCode:400});
@@ -55,7 +61,7 @@ export function chunks(text:string,size=1100,overlap=150):string[]{
 async function createVersion(actor:Actor,spaceId:string,title:string,content:string,kind:'ARTICLE'|'PDF',pdfBytes?:Buffer,documentId?:string,baseVersionId?:string,duplicateReason?:string) {
  const p=await spacePermission(actor,spaceId);
  if(!p?.edit) throw Object.assign(new Error('Sem permissão para escrever neste espaço'),{statusCode:403});
- if(hasSecrets(title)||hasInfrastructureSecrets(content)) throw Object.assign(new Error('Possível credencial no título ou conteúdo. Remova-a antes de enviar'),{statusCode:422});
+ if(hasKnowledgeSecrets(title)||hasKnowledgeSecrets(content)) throw Object.assign(new Error('Possível credencial no título ou conteúdo. Remova-a antes de enviar'),{statusCode:422});
  if(duplicateReason && hasSecrets(duplicateReason)) throw Object.assign(new Error('Remova credenciais da justificativa'),{statusCode:422});
  if(kind==='ARTICLE' && !p.read)throw Object.assign(new Error('Permissão de leitura obrigatória para verificar artigos existentes'),{statusCode:403});
  const result=await transaction(async c=>{
@@ -323,13 +329,14 @@ export function registerKnowledge(app:FastifyInstance) {
    if(b?.confirm!==true) return reply.code(400).send({error:'Confirmação humana obrigatória'});
    const outcome=await transaction(async c=>{
      await requireCurrentActor(c,a);
-     const r=await c.query(`SELECT v.*,d.space_id,d.current_version_id,d.archived_at,s.visibility,g.can_read,g.can_approve
+     const r=await c.query(`SELECT v.*,d.title,d.space_id,d.current_version_id,d.archived_at,s.visibility,g.can_read,g.can_approve
         FROM document_versions v JOIN documents d ON d.id=v.document_id JOIN spaces s ON s.id=d.space_id
         LEFT JOIN space_grants g ON g.space_id=s.id AND g.user_id=$2 WHERE v.id=$1 FOR UPDATE OF v,d`,[id,a.id]);
      const v=r.rows[0];
      if(!v) return 'NOT_FOUND';
      if(!canApprove(a.role,v.visibility,v)) return 'FORBIDDEN';
      if(v.archived_at)return 'ARCHIVED';
+     if(hasKnowledgeSecrets(v.title)||hasKnowledgeSecrets(v.content))return 'SECRETS';
      if(v.status==='PUBLISHED'&&v.current_version_id===v.id) return 'OK';
      if(v.status!=='IN_REVIEW'||v.index_status!=='READY') return 'NOT_READY';
      if(v.current_version_id!==v.base_version_id) return 'STALE';
@@ -341,6 +348,7 @@ export function registerKnowledge(app:FastifyInstance) {
    });
    if(outcome==='NOT_FOUND') return reply.code(404).send({error:'Versão não encontrada'});
    if(outcome==='FORBIDDEN') return reply.code(403).send({error:'Aprovação não autorizada'});
+   if(outcome==='SECRETS') return reply.code(422).send({error:'Possível credencial na versão. Prepare uma versão corrigida, sem senhas.'});
    if(outcome==='NOT_READY') return reply.code(409).send({error:'Versão não está revisada/indexada'});
    if(outcome==='STALE') return reply.code(409).send({error:'Outra versão foi publicada. Atualize a revisão antes de publicar'});
    if(outcome==='ARCHIVED') return reply.code(409).send({error:'Documento arquivado. Restaure-o antes de publicar outra versão'});
@@ -380,7 +388,7 @@ export function registerKnowledge(app:FastifyInstance) {
    const id=(req.params as {id:string}).id;
    const b=req.body as {content?:unknown}|undefined;
    const content=typeof b?.content==='string'?b.content.trim():'';
-   if(content.length<20||content.length>100000||hasInfrastructureSecrets(content))
+   if(content.length<20||content.length>100000||hasKnowledgeSecrets(content))
      return reply.code(400).send({error:'Artigo corrigido inválido ou contém possível credencial'});
    const result=await transaction(async c=>{
      await requireCurrentActor(c,actor);
@@ -504,7 +512,7 @@ export function registerKnowledge(app:FastifyInstance) {
      if(pending.expires_at<=new Date()) return {error:'EXPIRED'};
      const p=await spacePermission(a,pending.space_id);
      if(!p?.edit) return {error:'FORBIDDEN'};
-     if(hasSecrets(pending.title)||hasInfrastructureSecrets(pending.content)) return {error:'SECRETS'};
+     if(hasKnowledgeSecrets(pending.title)||hasKnowledgeSecrets(pending.content)) return {error:'SECRETS'};
      let docId=pending.document_id;let version=1;
      let similarCount=0;
      if(docId){
