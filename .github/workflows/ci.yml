@@ -37,6 +37,33 @@ jobs:
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path scripts/evaluate-support.ps1).Path, [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count -gt 0) { $errors | Out-String | Write-Error; exit 1 }
+          # Exercise the preflight function with a local mock only. No HTTP
+          # request or real key is allowed in the CI gate.
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path scripts/evaluate-support.ps1).Path, [ref]$tokens, [ref]$errors)
+          $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Confirm-EvalModelAccess' }, $true)
+          if (-not $fn) { throw 'Missing preflight function' }
+          . ([scriptblock]::Create($fn.Extent.Text))
+          $script:preflightUris = @()
+          $script:preflightStatus = 200
+          function Invoke-WebRequest {
+            param([switch]$UseBasicParsing, $Uri, $Method, $Headers, $TimeoutSec, $MaximumRedirection, $ErrorAction)
+            if ($Method -ne 'Get' -or $Uri -notlike 'https://api.openai.com/v1/models/*') { throw 'Unexpected preflight request' }
+            $script:preflightUris += $Uri
+            if ($script:preflightStatus -ne 200) {
+              $exception = [System.Exception]::new('fixture private upstream body')
+              $exception | Add-Member -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{StatusCode=$script:preflightStatus})
+              throw $exception
+            }
+            return [pscustomobject]@{StatusCode=200}
+          }
+          Confirm-EvalModelAccess -Key 'fixture-only' -Models @('gpt-4.1-mini','text-embedding-3-small')
+          if ($script:preflightUris.Count -ne 2) { throw 'Both configured models must be checked' }
+          $script:preflightStatus = 401
+          $blocked = $false
+          try { Confirm-EvalModelAccess -Key 'fixture-only' -Models @('gpt-4.1-mini') }
+          catch { $blocked = $_.Exception.Message -match 'HTTP 401' -and $_.Exception.Message -notmatch 'fixture' }
+          if (-not $blocked) { throw 'Invalid credentials must fail with a sanitized diagnostic' }
+          Remove-Item Function:Invoke-WebRequest
           $PSNativeCommandUseErrorActionPreference = $false
           pwsh -NoProfile -File scripts/evaluate-support.ps1
           if ($LASTEXITCODE -ne 2) { throw 'Real evaluation must require explicit external AI opt-in' }

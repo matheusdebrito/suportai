@@ -89,7 +89,8 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
   ? '\nPEDIDO PONTUAL: responda apenas ao dado solicitado na mensagem mais recente, em uma ou duas frases naturais. Não recapitule o artigo ou o procedimento, não use títulos, não acrescente ofertas genéricas de ajuda ou perguntas de progresso e não explique que consultou uma fonte.'
   : '';
  const plannedSupportPolicy='ATENDIMENTO: sintetize em português natural, não copie títulos, estrutura ou redação do documento; preserve condições, ordem e valores técnicos necessários. Conhecimento autorizado fundamenta fatos, histórico contextualiza o pedido. Não invente causas, valores, hipóteses ou etapas. Nunca informe nem confirme senhas, inclusive as padrão de equipamentos; nunca solicite credenciais. Não reproduza fichas de acesso como procedimentos. O objetivo mais recente define a profundidade.';
- const responseContract=(requirePlannedReply?plannedSupportPolicy:SUPPORT_POLICY)+'\nMODO ATUAL: '+preference+focusedAnswerPolicy+
+ const effectiveMode=focused?'direct':preference;
+ const responseContract=(requirePlannedReply?plannedSupportPolicy:SUPPORT_POLICY)+'\nMODO ATUAL: '+effectiveMode+focusedAnswerPolicy+
   (preference!=='complete'&&!focused?'\nCONTINUIDADE: em pedido aberto de ajuda com configuração, comece pela primeira etapa útil e pergunte pelo resultado concreto, não por uma oferta genérica de ajuda. Em resposta afirmativa a uma oferta de ajuda, comece a orientação; em confirmação de uma etapa, avance somente quando o relato confirmar o resultado. Não repita o manual ou a pergunta anterior.':'')+
   (preference==='complete'&&!focused?'\nMODO COMPLETO: entregue os passos documentados com suas condições, em ordem. Evite introduções e encerramentos genéricos, promessas de ajuda ou perguntas de progresso. Não acrescente ações implícitas; se faltar uma condição de aplicabilidade ou parte do procedimento, indique a lacuna em vez de apresentar a resposta como completa.':'');
  const priorAssistant=options.continuesActiveSubject!==false&&history.at(-1)?.role==='assistant'?history.at(-1)?.content:undefined;
@@ -99,7 +100,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  const contextInvestigation=options.investigation?{...options.investigation,progress:previousProgress}:undefined;
  const priorProgress=priorAssistant&&!hasSecrets(priorAssistant)&&!hasInfrastructureSecrets(priorAssistant)?lastProgressQuestion(priorAssistant):undefined;
  const verificationContext=semantic?JSON.stringify({message:userMessage,decision:semanticContext(semantic),
-   supportMode:preference,focused,responseGoal:responseGoalOf(semantic),previousProgressQuestion:priorProgress??null,
+   supportMode:effectiveMode,focused,responseGoal:responseGoalOf(semantic),previousProgressQuestion:priorProgress??null,
    previousAssistant:priorAssistant&&!hasSecrets(priorAssistant)&&!hasInfrastructureSecrets(priorAssistant)?priorAssistant.slice(0,1400):null,
    reportedHistory:history.filter(m=>m.role==='user'&&!hasSecrets(m.content)&&!hasInfrastructureSecrets(m.content)).slice(-6).map(m=>m.content.slice(0,400)),
    investigation:contextInvestigation?investigationContextMessage(contextInvestigation):null,subjects:options.subjectCandidates??[]}):undefined;

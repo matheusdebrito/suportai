@@ -538,3 +538,16 @@ test('malformed auxiliary observation payloads do not invalidate an authorized g
  assert.deepEqual(validateProviderSemanticTurn({...raw,investigationId:randomUUID()},question),{ok:false,reason:'unknown_subject'});
  assert.deepEqual(validateProviderSemanticTurn({...raw,query:'Senha padrão: fixture-secret'},question),{ok:false,reason:'unsafe_query'});
 });
+
+test('named resume with grammatical connectors rejects a contradictory descriptive subject without selecting another ID',()=>{
+ const terminal=randomUUID(),printer=randomUUID();
+ const request:SemanticTurnInput={message:'Voltando ao terminal de recepção',activeId:printer,history:[],subjects:[
+  {id:terminal,topic:'Configuração terminal recepção'},{id:printer,topic:'Configuração impressora recepção'}]};
+ const wrong=providerTurn(semantic({investigationId:printer,query:'terminal recepção'}));
+ assert.deepEqual(validateProviderSemanticTurn(wrong,request),{ok:false,reason:'named_resume_conflict'});
+ const right=validateProviderSemanticTurn({...wrong,investigationId:terminal},request);
+ assert.ok(right.ok);assert.equal(right.decision.investigationId,terminal);
+ const ambiguous={...request,subjects:[...request.subjects,{id:randomUUID(),topic:'Falha terminal recepção'}]};
+ // With two matching subjects the backend cannot decide which one is meant.
+ assert.ok(validateProviderSemanticTurn({...wrong,route:'uncertain',investigationId:null,intent:'clarify',query:''},ambiguous).ok);
+});

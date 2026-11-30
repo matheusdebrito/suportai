@@ -60,11 +60,13 @@ function validateSemanticTurn(value:unknown,input:SemanticTurnInput):SemanticVal
   const subject=input.subjects.find(s=>s.id===investigationId);
   if(!subject)return fail('unknown_subject');
   const normalized=(text:string)=>text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  const labelTokens=(text:string)=>normalized(text).split(/\s+/).filter(token=>!['a','o','as','os','de','da','do','das','dos','em','no','na','nos','nas'].includes(token)).join(' ');
   const resumePattern=/^(?:vamos\s+)?(?:voltar|retomar|voltando|retomando)\b/i;
   if(resumePattern.test(input.message)){
    const requested=normalized(input.message).replace(/^(?:(?:vamos )?(?:voltar|retomar)|voltando|retomando)\s+(?:(?:ao|a|o|as|os|para|no|na)\s+)*/,'');
-   const matches=input.subjects.filter(s=>[s.topic,s.equipmentOrSystem??''].map(normalized)
-    .some(name=>requested.length>=3&&name&&(' '+name+' ').includes(' '+requested+' ')));
+   const label=labelTokens(requested);
+   const matches=input.subjects.filter(s=>[s.topic,s.equipmentOrSystem??''].map(labelTokens)
+    .some(name=>label.length>=3&&name&&(' '+name+' ').includes(' '+label+' ')));
    if(matches.length===1&&matches[0].id!==investigationId)return fail('named_resume_conflict');
   }
   if(value.topic!==null&&value.topic!==subject.topic)return fail('incompatible_subject_field');

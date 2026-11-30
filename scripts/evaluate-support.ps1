@@ -99,6 +99,27 @@ function Wait-EvalDatabase {
     return $false
 }
 
+# Verify access to the exact models used by this runner, without creating
+# completions or embeddings. Model visibility does not establish billing quota.
+function Confirm-EvalModelAccess([string]$Key, [string[]]$Models) {
+    foreach ($model in $Models) {
+        $uri = 'https://api.openai.com/v1/models/' + [Uri]::EscapeDataString($model)
+        try {
+            $response = Invoke-WebRequest -UseBasicParsing -Uri $uri -Method Get -Headers @{ Authorization = "Bearer $Key" } -TimeoutSec 15 -MaximumRedirection 0 -ErrorAction Stop
+            if ([int]$response.StatusCode -ne 200) { throw 'Unexpected status' }
+        } catch {
+            $code = 0
+            if ($_.Exception.Response -and $_.Exception.Response.StatusCode) {
+                $code = [int]$_.Exception.Response.StatusCode
+            }
+            if ($code -eq 401) { throw 'Preflight OpenAI: chave invalida ou expirada (HTTP 401). Substitua a chave.' }
+            if ($code -eq 403 -or $code -eq 404) { throw "Preflight OpenAI: modelo indisponivel ou nao autorizado: $model (HTTP $code)." }
+            if ($code -eq 429) { throw 'Preflight OpenAI: limite de requisicoes ou acesso temporariamente indisponivel (HTTP 429).' }
+            throw "Preflight OpenAI: nao foi possivel verificar o acesso ao modelo $model (HTTP $code). Verifique rede e provedor."
+        }
+    }
+}
+
 function Read-Report([string]$Name) {
     $path = Join-Path $reportDir $Name
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
@@ -145,6 +166,8 @@ try {
         }
         if ([string]::IsNullOrWhiteSpace($apiKey)) { throw 'Chave da API ausente.' }
         $apiKey = $apiKey.Trim()
+        Confirm-EvalModelAccess -Key $apiKey -Models @($summary.chatModel, $summary.embeddingModel)
+        $summary.stages.apiPreflight = 0
     }
 
     $runId = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $commit.Substring(0,7) + '-' + [guid]::NewGuid().ToString('N').Substring(0,8)

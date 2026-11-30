@@ -20,7 +20,7 @@ function scripted(queue:((request:any)=>unknown|Promise<unknown>)[],requests:any
   return {choices:[{message:await next(request),finish_reason:'stop'}],usage:{prompt_tokens:100,completion_tokens:30}};
  }}}} as unknown as OpenAI;
 }
-const catalog=(request:any)=>JSON.parse(request.messages.at(-1).content).evidence as any[];
+const catalog=(request:any)=>JSON.parse(request.messages.at(-1).content).evidence as import('./response-plan.js').EvidenceSnapshot['catalog'];
 function interpretedBudget(maxSteps=8){const b=new AgentBudget({...DEFAULT_AGENT_LIMITS,maxSteps});b.startModelTurn();return b;}
 test('interpreted lookup and composed response combine selection with natural synthesis while retaining independent review',async()=>{
  const a=source('Bancada Coral','Abra o painel Coral.'),b=source('Bancada Jade','Confira a luz de estado.');
