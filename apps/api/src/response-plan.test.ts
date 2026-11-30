@@ -296,3 +296,12 @@ test('flattened checklists expose bounded exact entries without removing origina
  assert.ok(spans.some(s=>s.text==='- [x] Confira a trava'&&s.checked===true));
  assert.ok(spans.every(s=>content.includes(s.text)));
 });
+
+test('a truncated configuration line cannot be rendered as a complete literal',()=>{
+ const doc=source('Configuração','Campo: '+('texto longo '.repeat(40)),true);
+ const snap=new TurnEvidenceIndex().snapshot([doc]);
+ assert.ok(snap.catalog[0].spans.length>1);
+ assert.ok(snap.catalog[0].spans.every(s=>s.notation===undefined));
+ const raw={operation:'Configuração',coverage:'partial',units:[{kind:'configuration_value',text:'',refs:[snap.catalog[0].spans[0].id]}],progress:null};
+ assert.equal(resolveResponsePlan(raw,snap),null);
+});

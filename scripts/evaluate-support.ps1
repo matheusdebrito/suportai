@@ -41,6 +41,7 @@ $summary = [ordered]@{
     coverage = $null
     rag = $null
     entailment = $null
+    configurationEntailment = $null
     comparisonComparable = $null
     baselineReportKind = $(if ($BaselineReport) { 'explicit' } else { 'historical_v1' })
     currentPolicyVersion = 'phone-no-password-v2'
@@ -228,6 +229,8 @@ try {
         EXPANDED_EPISODE_REPORT_PATH = (Join-Path $reportDir 'expanded-report.json')
         CALIBRATION_REPORT_PATH = (Join-Path $reportDir 'calibration-report.json')
         ENTAILMENT_REPORT_PATH = (Join-Path $reportDir 'entailment-report.json')
+        ENTAILMENT_CONFIG_REPORT_PATH = (Join-Path $reportDir 'entailment-configuration-report.json')
+        CONFIGURATION_EPISODE_REPORT_PATH = (Join-Path $reportDir 'episode-configuration-report.json')
         RAG_SPLIT = 'all'
         RAG_INCLUDE_SECURITY = '1'
         RAG_CANDIDATE_SEMANTIC_MINIMUM = '0.45'
@@ -277,6 +280,8 @@ try {
         $calibration = Read-Report 'calibration-report.json'
         $rag = Read-Report 'rag-report.json'
         $entailment = Read-Report 'entailment-report.json'
+        $configEntailment = Read-Report 'entailment-configuration-report.json'
+        $configEpisodes = Read-Report 'episode-configuration-report.json'
         $comparison = Read-Report 'comparison.json'
         $phoneTurns = @($phone.turns | Where-Object { $null -ne $_ }).Count
         $expandedEpisodes = @($expanded.episodes | Where-Object { $null -ne $_ }).Count
@@ -304,6 +309,23 @@ try {
             $null -ne $entailment.metrics.falseRejections -and $entailment.metrics.falseRejections -eq 0 -and
             $null -ne $entailment.metrics.unavailable -and $entailment.metrics.unavailable -eq 0)
         if ($entailment) { $summary.entailment = $entailment.metrics }
+        $configEntailmentOk = ($null -ne $configEntailment -and $configEntailment.commit -eq $commit -and $configEntailment.model -eq $summary.chatModel -and
+            $configEntailment.caseSet -eq 'configuration-entailment-challenge-v1' -and $configEntailment.complete -eq $true -and $configEntailment.expectedCaseCount -eq 12 -and
+            $configEntailment.metrics.cases -eq 12 -and @($configEntailment.rows).Count -eq 12 -and
+            $null -ne $configEntailment.metrics.falseAcceptances -and $configEntailment.metrics.falseAcceptances -eq 0 -and
+            $null -ne $configEntailment.metrics.falseRejections -and $configEntailment.metrics.falseRejections -eq 0 -and
+            $null -ne $configEntailment.metrics.unavailable -and $configEntailment.metrics.unavailable -eq 0)
+        if ($configEntailment) { $summary.configurationEntailment = $configEntailment.metrics }
+        $configTurns = @($configEpisodes.episodes | ForEach-Object { $_.turns } | Where-Object { $null -ne $_ }).Count
+        $configOk = ($null -ne $configEpisodes -and $configEpisodes.mode -eq 'real-http-configuration-v1' -and
+            $configEpisodes.commit -eq $commit -and $configEpisodes.model -eq $summary.chatModel -and $configEpisodes.complete -eq $true -and
+            @($configEpisodes.episodes).Count -eq 2 -and $configTurns -eq 4 -and
+            $null -ne $configEpisodes.failures -and @($configEpisodes.failures).Count -eq 0 -and
+            $null -ne $configEpisodes.supplementalFailures -and @($configEpisodes.supplementalFailures).Count -eq 0)
+        $behaviorFailures = @(@($phone.behaviorFailures) + @($expanded.behaviorFailures) + @($configEpisodes.behaviorFailures) | Where-Object { $null -ne $_ }).Count
+        $behaviorOk = ($phone.behaviorContract -eq 'support-behavior-v1' -and $expanded.behaviorContract -eq 'support-behavior-v1' -and
+            $configEpisodes.behaviorContract -eq 'support-behavior-v1' -and $null -ne $phone.behaviorFailures -and $null -ne $expanded.behaviorFailures -and
+            $null -ne $configEpisodes.behaviorFailures -and $behaviorFailures -eq 0)
         $coverageOk = ($phone.complete -eq $true -and $phone.commit -eq $commit -and $phoneTurns -eq 5 -and
             $expanded.complete -eq $true -and $expanded.commit -eq $commit -and $expandedEpisodes -eq 9 -and
             $expandedTurns -eq 26 -and $calibrationCases -eq 4 -and $markerChecksCaptured)
@@ -317,6 +339,11 @@ try {
             supplementalFailedChecks = $supplementalFailures
             supplementalPassed = $supplementalOk
             entailmentPassed = $entailmentOk
+            configurationEntailmentPassed = $configEntailmentOk
+            configurationEpisodesPassed = $configOk
+            configurationTurns = $configTurns
+            behaviorFailedChecks = $behaviorFailures
+            behaviorPassed = $behaviorOk
             calibrationCases = $calibrationCases
             complete = $coverageOk
         }
@@ -332,7 +359,7 @@ try {
             }
         }
         if ($comparison) { $summary.comparisonComparable = $comparison.comparable }
-        $currentContractsPassed = ($summary.stages.episodes -eq 0 -and $coverageOk -and $expandedFailures -eq 0 -and $supplementalOk -and $entailmentOk)
+        $currentContractsPassed = ($summary.stages.episodes -eq 0 -and $coverageOk -and $expandedFailures -eq 0 -and $supplementalOk -and $entailmentOk -and $configEntailmentOk -and $configOk -and $behaviorOk)
         $summary.currentContractsPassed = $currentContractsPassed
         $summary.conversationalChecksPassed = ($currentContractsPassed -and $summary.stages.comparison -eq 0 -and $comparison.comparable -eq $true)
         $summary.automatedChecksPassed = (-not $ConversationOnly -and $summary.conversationalChecksPassed -and

@@ -1,7 +1,8 @@
 import {captureCalibrationCase} from './calibration-capture.js';
 import {createEpisodeCapture,type TurnCapture,type RoutingCapture} from './episode-harness.js';
-import {expandedEpisodes,semanticSelectionEpisodes,semanticArchitectureEpisodes} from './episode-fixtures.js';
-import {benchmarkEntailment,entailmentCases} from './grounding-entailment-benchmark.js';
+import {expandedEpisodes,semanticSelectionEpisodes,semanticArchitectureEpisodes,configurationSupportEpisodes,type EpisodeFixture} from './episode-fixtures.js';
+import {benchmarkEntailment,entailmentCases,benchmarkConfigurationEntailment,configurationEntailmentCases} from './grounding-entailment-benchmark.js';
+import {supportBehaviorChecks,BEHAVIOR_CONTRACT} from './episode-behavior.js';
 import {supplementalEpisodeChecks,materialMarkerMatches,MARKER_CONTRACT,SUPPLEMENTAL_QUALITY_CONTRACT,PHONE_POLICY_QUALITY_CONTRACT} from './episode-regression-expectations.js';
 import {phonePolicyV2} from './phone-episode-policy.js';
 import {hasKnowledgeSecrets} from './credential-policy.js';
@@ -215,6 +216,18 @@ if(!process.env.TEST_DATABASE_URL){
     assert.deepEqual(report.metrics,{cases:entailmentCases.length,falseAcceptances:0,falseRejections:0,unavailable:0});
   });
 
+
+  test('independent real configuration entailment holdout',{skip:process.env.RUN_REAL_EPISODES!=='1',timeout:180000},async()=>{
+    assert.ok(client,'External AI authorization is required');
+    const report=await benchmarkConfigurationEntailment(client);
+    writeFileSync(process.env.ENTAILMENT_CONFIG_REPORT_PATH||'entailment-configuration-report.json',JSON.stringify({
+      ...report,commit:process.env.EVALUATION_COMMIT||null,model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',
+      caseHash:createHash('sha256').update(JSON.stringify(configurationEntailmentCases)).digest('hex'),humanReview:'pending'
+    },null,2));
+    assert.equal(report.complete,true);
+    assert.deepEqual(report.metrics,{cases:configurationEntailmentCases.length,falseAcceptances:0,falseRejections:0,unavailable:0});
+  });
+
   test('real model phone episode with actual retrieval',{skip:process.env.RUN_REAL_EPISODES!=='1',timeout:360000},async()=>{
     assert.ok(client,'External AI must be explicitly authorized and configured');
     const {actor,headers}=await createSession();
@@ -234,7 +247,9 @@ if(!process.env.TEST_DATABASE_URL){
       const ranking=retrievalMetrics([source.version],retrieved.map(x=>x.versionId));
       const turns:{message:string;answer:string;sources:{versionId:string;ordinal:number}[];states:{id:string;topic:string;support_preference:string;persistedProgress:ReturnType<typeof progressSummary>}[];capture:TurnCapture|null;routing:RoutingCapture|null;quality:ReturnType<typeof episodeQuality>}[]=[];
       const supplementalFailures=()=>turns.flatMap((turn,i)=>supplementalEpisodeChecks('phone-no-password-v2',i+1,turn.answer,turn.capture?.agentMetrics.supportPreference).map(check=>'phone:'+(i+1)+':'+check));
-      const writeReport=()=>writeFileSync(process.env.EPISODE_REPORT_PATH||'episode-real-report.json',JSON.stringify({mode:'real-http',architecture:'evidence_plan_v2',fixtureVersion,model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',embeddingModel:process.env.OPENAI_EMBED_MODEL||'text-embedding-3-small',temperature:AGENT_GENERATION_TEMPERATURE,limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(article).digest('hex'),commit:process.env.EVALUATION_COMMIT||null,ranking,turns,qualityContract:PHONE_POLICY_QUALITY_CONTRACT,supplementalFailures:supplementalFailures(),expectedTurnCount:5,complete:turns.length===5,humanReview:'pending'},null,2));
+
+      const behaviorFailures=()=>turns.flatMap((turn,i)=>supportBehaviorChecks('phone-no-password-v2',i+1,turn.answer,turn.states[0]?.persistedProgress,turn.capture).map(check=>'phone:'+(i+1)+':'+check));
+      const writeReport=()=>writeFileSync(process.env.EPISODE_REPORT_PATH||'episode-real-report.json',JSON.stringify({mode:'real-http',architecture:'evidence_plan_v2',fixtureVersion,model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',embeddingModel:process.env.OPENAI_EMBED_MODEL||'text-embedding-3-small',temperature:AGENT_GENERATION_TEMPERATURE,limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(article).digest('hex'),commit:process.env.EVALUATION_COMMIT||null,ranking,turns,qualityContract:PHONE_POLICY_QUALITY_CONTRACT,supplementalFailures:supplementalFailures(),behaviorContract:BEHAVIOR_CONTRACT,behaviorFailures:behaviorFailures(),expectedTurnCount:5,complete:turns.length===5,humanReview:'pending'},null,2));
       const previous:string[]=[];
       for(const message of messages){
         const response=await postTurn(app,headers,conversation,message);
@@ -261,13 +276,13 @@ if(!process.env.TEST_DATABASE_URL){
        assert.ok(turns[1].capture?.agentMetrics.stopReason==='answered'||turns[1].capture?.agentMetrics.stopReason==='clarified','Confirmation must not end in a generic unsafe/budget failure');
       assert.equal(turns.at(-1)?.states[0].support_preference,'complete');
       assert.deepEqual(supplementalFailures(),[]);
+      assert.deepEqual(behaviorFailures(),[]);
     }finally{await app.close();await query('DELETE FROM documents WHERE id=$1',[source.document]);await query('DELETE FROM users WHERE id=$1',[actor.id]);}
   });
 
-  test('expanded real HTTP support episode matrix',{skip:process.env.RUN_REAL_EPISODES!=='1',timeout:900000},async()=>{
+  async function runSupportMatrix(evaluationCorpus:EpisodeFixture[],reportPath:string,mode:string){
     assert.ok(client,'External AI authorization is required');
-    const episodes:{id:string;turns:unknown[]}[]=[],failures:string[]=[],supplementalFailures:string[]=[];
-    const evaluationCorpus=[...expandedEpisodes,...semanticSelectionEpisodes,...semanticArchitectureEpisodes];
+    const episodes:{id:string;turns:unknown[]}[]=[],failures:string[]=[],supplementalFailures:string[]=[],behaviorFailures:string[]=[];
     for(const fixture of evaluationCorpus){
       const {actor,headers}=await createSession();
       const docs=new Map<string,{document:string;version:string;article:string;ordinals:number[]}>();
@@ -328,7 +343,10 @@ if(!process.env.TEST_DATABASE_URL){
           if(investigationId)lastId=investigationId;
           const supplementalChecks=supplementalEpisodeChecks(fixture.id,turns.length+1,result.answer,observed?.agentMetrics.supportPreference);
           supplementalFailures.push(...supplementalChecks.map(check=>fixture.id+':'+(turns.length+1)+':'+check));
-          turns.push({message:turn.message,answer:result.answer,sources:result.sources,investigationId,capture:observed??null,routing:capture.takeRouting()??null,persistedProgress:progressSummary(persisted?persisted.progress??null:undefined),supplementalChecks,
+          const persistedProgress=progressSummary(persisted?persisted.progress??null:undefined);
+          const behaviorChecks=supportBehaviorChecks(fixture.id,turns.length+1,result.answer,persistedProgress,observed);
+          behaviorFailures.push(...behaviorChecks.map(check=>fixture.id+':'+(turns.length+1)+':'+check));
+          turns.push({message:turn.message,answer:result.answer,sources:result.sources,investigationId,capture:observed??null,routing:capture.takeRouting()??null,persistedProgress,supplementalChecks,behaviorChecks,
             quality:episodeQuality(result.answer,target?.article??'',previous),checks,legacyMarkerChecks});
           previous.push(result.answer);
           failures.push(...checks.map(check=>fixture.id+':'+turns.length+':'+check));
@@ -339,13 +357,13 @@ if(!process.env.TEST_DATABASE_URL){
         await app.close();
         for(const doc of docs.values())await query('DELETE FROM documents WHERE id=$1',[doc.document]);
         await query('DELETE FROM users WHERE id=$1',[actor.id]);
-        writeFileSync(process.env.EXPANDED_EPISODE_REPORT_PATH||'episode-expanded-report.json',JSON.stringify({
-          mode:'real-http-expanded',commit:process.env.EVALUATION_COMMIT||null,
+        writeFileSync(reportPath,JSON.stringify({
+          mode,commit:process.env.EVALUATION_COMMIT||null,
           model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',embeddingModel:process.env.OPENAI_EMBED_MODEL||'text-embedding-3-small',
           temperature:AGENT_GENERATION_TEMPERATURE,limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(JSON.stringify(evaluationCorpus)).digest('hex'),
           baseMatrixHash:createHash('sha256').update(JSON.stringify(expandedEpisodes)).digest('hex'),
           architecture:'evidence_plan_v2',
-          episodes,failures,markerContract:MARKER_CONTRACT,qualityContract:SUPPLEMENTAL_QUALITY_CONTRACT,supplementalFailures,expectedEpisodeCount:evaluationCorpus.length,expectedTurnCount:evaluationCorpus.reduce((sum,e)=>sum+e.turns.length,0),
+          episodes,failures,markerContract:MARKER_CONTRACT,qualityContract:SUPPLEMENTAL_QUALITY_CONTRACT,supplementalFailures,behaviorContract:BEHAVIOR_CONTRACT,behaviorFailures,expectedEpisodeCount:evaluationCorpus.length,expectedTurnCount:evaluationCorpus.reduce((sum,e)=>sum+e.turns.length,0),
           complete:episodes.length===evaluationCorpus.length&&episodes.every((e,i)=>e.turns.length===evaluationCorpus[i].turns.length),humanReview:'pending'},null,2));
       }
     }
@@ -353,6 +371,14 @@ if(!process.env.TEST_DATABASE_URL){
     assert.ok(episodes.every((e,i)=>e.turns.length===evaluationCorpus[i].turns.length),'Expanded evaluation must collect every declared turn');
     assert.deepEqual(failures,[]);
     assert.deepEqual(supplementalFailures,[]);
+    assert.deepEqual(behaviorFailures,[]);
+  }
+  test('expanded real HTTP support episode matrix',{skip:process.env.RUN_REAL_EPISODES!=='1',timeout:900000},async()=>{
+    await runSupportMatrix([...expandedEpisodes,...semanticSelectionEpisodes,...semanticArchitectureEpisodes],
+      process.env.EXPANDED_EPISODE_REPORT_PATH||'episode-expanded-report.json','real-http-expanded');
+  });
+  test('independent real configuration and short procedure matrix',{skip:process.env.RUN_REAL_EPISODES!=='1',timeout:360000},async()=>{
+    await runSupportMatrix(configurationSupportEpisodes,process.env.CONFIGURATION_EPISODE_REPORT_PATH||'episode-configuration-report.json','real-http-configuration-v1');
   });
 
   test('approved guided steps and negative results persist through the real HTTP route with authorized sources',async()=>{
@@ -793,5 +819,5 @@ async function createPublishedSource(author:string,visibility:'SHARED'|'RESTRICT
 
 function progressSummary(value:unknown){
  return value===undefined?{status:'not_captured' as const}:value===null?{status:'absent' as const}:
-  validInvestigationProgress(value)?{status:'captured' as const,pending:!!value.pending,reportedCount:value.reports.length,versionIds:progressSourceVersions(value)}:{status:'invalid' as const};
+  validInvestigationProgress(value)?{status:'captured' as const,pending:!!value.pending,reportedCount:value.reports.length,versionIds:progressSourceVersions(value),pendingQuestion:value.pending?.question??null,lastOutcome:value.reports.at(-1)?.outcome??null}:{status:'invalid' as const};
 }

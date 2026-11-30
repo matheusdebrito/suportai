@@ -76,3 +76,16 @@ export const semanticArchitectureEpisodes:EpisodeFixture[]=[
   {message:'só quero o endereço que vai nesse campo',expectedDocument:'dns',context:'same',expectedRoute:'existing',required:['192.0.2.53']}
  ]}
 ];
+
+/** Separate new holdout: do not change the historical matrix or its hash. */
+export const configurationSupportEpisodes:EpisodeFixture[]=[
+ {id:'structured-configuration',documents:[{id:'settings',title:'Configuração do terminal Orvalho',
+   article:'No terminal Orvalho, abra Preferências.\nFormato: CSV\nIntervalo: 45 segundos\n- [ ] Sincronização externa\nMantenha a sincronização externa desativada.'}],turns:[
+   {message:'Qual o formato e o intervalo do terminal Orvalho?',expectedDocument:'settings',context:'new',required:['CSV','45']},
+   {message:'E a sincronização externa, fica como?',expectedDocument:'settings',context:'same',required:['desativada'],forbidden:['facultativa','se desejar','opcional']}
+ ]},
+ {id:'short-catalog-procedure',documents:[{id:'catalog',title:'Cadastro de categoria — portal Magnólia',article:'No portal Magnólia, abra o menu Registro e escolha a categoria Jade.'}],turns:[
+   {message:'Como cadastro a categoria no portal Magnólia? Me dê o procedimento inteiro.',expectedDocument:'catalog',context:'new',complete:true,required:['Registro','Jade']},
+   {message:'Qual categoria escolho?',expectedDocument:'catalog',context:'same',required:['Jade']}
+ ]}
+];
