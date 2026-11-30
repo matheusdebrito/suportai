@@ -1,4 +1,4 @@
-import {hasSecrets,hasInfrastructureSecrets} from './knowledge.js';
+import {hasKnowledgeSecrets,parseAccessNote} from './credential-policy.js';
 import {validDocumentId} from './agent-knowledge-tools.js';
 import type {EvidenceSnapshot,ResolvedResponsePlan} from './response-plan.js';
 
@@ -12,7 +12,7 @@ const exact=(v:unknown,keys:readonly string[]):v is Record<string,unknown>=>!!v&
 // Do not store proposed/observed credentials in long-lived step state.
 const credentialWords=/\b(?:senhas?|password|tokens?|segredos?|secrets?|credencia(?:l|is)|api[_ -]?key|login)\b/i;
 function safe(value:unknown,max:number):value is string{
- return typeof value==='string'&&value.length<=max&&!!value.trim()&&!hasSecrets(value)&&!hasInfrastructureSecrets(value)&&
+ return typeof value==='string'&&value.length<=max&&!!value.trim()&&!hasKnowledgeSecrets(value)&&
   !credentialWords.test(value)&&!/(?:^|\n)\s*%PDF-/.test(value);
 }
 function validStep(value:unknown):value is Step{
@@ -68,7 +68,7 @@ export function proposedProgress(resolved:ResolvedResponsePlan,snapshot:Evidence
  if(question?.kind==='question'&&instruction?.kind==='current'){
   const versionIds=[...new Set(instruction.refs.map(id=>{
    const span=snapshot.entries.get(id);const source=span&&snapshot.passages[span.passage-1]?.source;
-   return source&&!source.historical?source.versionId:null;
+   return source&&!source.historical&&!parseAccessNote(source.content)?source.versionId:null;
   }))];
   if(versionIds.length&&versionIds.every(validDocumentId)){
    const step={operation:resolved.plan.operation,instruction:instruction.text,question:question.text,versionIds:versionIds as string[]};

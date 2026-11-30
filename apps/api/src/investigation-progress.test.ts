@@ -50,3 +50,13 @@ test('progress retains four recent reports without turning a failure into a succ
  assert.deepEqual(state.reports.map(report=>report.quote),['Resultado 1','Resultado 2','Resultado 3','Resultado 4']);
  assert.equal(state.reports.at(-1)?.outcome,'reported_failure');
 });
+
+test('an address-only record is not an executed or pending instruction',()=>{
+ const access={...doc,content:'IP: 192.0.2.83'};
+ const snap=new TurnEvidenceIndex().snapshot([access]);
+ const resolved=resolveResponsePlan({operation:'Inspeção',coverage:'partial',units:[
+  {kind:'current',text:'IP: 192.0.2.83',refs:[snap.catalog[0].spans[0].id]},
+  {kind:'question',text:'Qual é o equipamento?',refs:[]}],progress:null},snap)!;
+ assert.ok(resolved);
+ assert.deepEqual(proposedProgress(resolved,snap,'Me ajude'),{valid:true});
+});

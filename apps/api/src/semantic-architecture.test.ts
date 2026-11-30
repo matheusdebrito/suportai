@@ -506,3 +506,15 @@ test('semantic validation reports categorical failures without retaining unsafe 
  ] as const;
  for(const [raw,reason] of cases)assert.deepEqual(validateProviderSemanticTurn(raw,input),{ok:false,reason});
 });
+
+test('bare acknowledgment is not a technical fact and discarded memory is observable',()=>{
+ const followUp={...input,message:'Sim.'};
+ const raw=providerTurn(semantic({mode:'inherit',observations:[{kind:'fact',quote:'Sim.',result:null}]}));
+ const validated=validateProviderSemanticTurn(raw,followUp);
+ assert.ok(validated.ok);
+ assert.deepEqual(validated.decision.observations,[]);
+ assert.deepEqual(validated.auxiliaryDiagnostics,{discardedObservations:1,discardedContextFields:0});
+ const previous={topic:'Visitantes',reportedFacts:['Sim.','A tela apagou.'],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[]};
+ assert.deepEqual(applySemanticMemory('Visitantes',validated.decision,previous).reportedFacts,['A tela apagou.']);
+ assert.deepEqual(previous.reportedFacts,['Sim.','A tela apagou.']);
+});

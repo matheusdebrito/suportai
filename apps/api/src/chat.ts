@@ -287,7 +287,7 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
      if(hasKnowledgeSecrets(output.answer)||hasUnsafeStoredCitation(output.sources)||output.pendingActions.some(p=>[p.title,p.content,p.beforeContent??''].some(hasKnowledgeSecrets)))
        throw Object.assign(new Error('Resposta bloqueada pela política de credenciais'),{statusCode:409});
      // Bounded categorical and numeric diagnostic signal. Never log prompts, document excerpts or secrets.
-     if(output.metrics)req.log.info({agent:output.metrics},'Agent turn finished');
+     if(output.metrics)req.log.info({agent:output.metrics,...(interpreted.status==='accepted'&&interpreted.auxiliaryDiagnostics?{semanticAuxiliary:interpreted.auxiliaryDiagnostics}:{})},'Agent turn finished');
      // Hold a shared account lock while saving the reply. Permission changes
      // must serialize either entirely before or after this commit.
      const sources=output.sources.map(s=>({documentId:s.documentId,versionId:s.versionId,versionNumber:s.versionNumber,title:s.title,ordinal:s.ordinal,

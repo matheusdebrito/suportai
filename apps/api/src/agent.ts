@@ -105,6 +105,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    investigation:contextInvestigation?investigationContextMessage(contextInvestigation):null,subjects:options.subjectCandidates??[]}):undefined;
  let lastVerifierFailure:GroundingFailure|undefined;
  const verifierFailures:Partial<Record<GroundingFailure,number>>={};
+ const referenceFailures:Partial<Record<ReferenceIssue,number>>={};
  let fallbackReason:GroundingFailure|AgentStopReason|undefined;
  // A later structural failure cannot erase a substantive safety rejection.
  const semanticRejectionReasons=new Set<GroundingFailure>(['model_rejected','model_uncertain','conflicting_evidence','selection_mismatch','historical_mismatch','unsupported_literal','invalid_question','no_supported_claim','injected_directive','fabricated_citation','incomplete_procedure','entailment_rejected','entailment_unavailable']);
@@ -141,7 +142,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      selectionRequired,conflictRecoveries,clarificationChecks,
      knowledgeSelectionAttempts,knowledgeSelections,knowledgeSelectionRejections,knowledgeSelectionInvalidations,
      selectedKnowledgeVersions:selection?.versionIds.length??0,...(selection?{knowledgeSufficiency:selection.sufficiency}:{}),
-     verifierFailures,...(lastVerifierFailure?{lastVerifierFailure}:{}),...(fallbackReason?{fallbackReason}:{})}
+     verifierFailures,...(Object.keys(referenceFailures).length?{referenceFailures}:{}),...(lastVerifierFailure?{lastVerifierFailure}:{}),...(fallbackReason?{fallbackReason}:{})}
  });
  };
  const budgetReply=(reason:AgentStopReason):AgentOutput=>tryFallback(reason)??done({
@@ -479,6 +480,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      }
      if(process.env.NODE_ENV==='test'&&!observedLocal)options.evaluationPlanObserver?.({phase:'local_rejected',reason:failure,...(failedUnit?{unit:failedUnit}:{}),...(referenceIssue?{referenceIssue}:{})});
      plannedResponseRejections++;recordVerifierFailure(failure);
+      if(referenceIssue)referenceFailures[referenceIssue]=(referenceFailures[referenceIssue]??0)+1;
      if(failure==='conflicting_evidence')plan.recordConflict();
      if(!synthesisRecoveryAttempted&&budget.steps+3<=budget.limits.maxSteps&&!budget.stopCause()){
        synthesisRecoveryAttempted=true;recoveryReadOnly=true;selection=undefined;

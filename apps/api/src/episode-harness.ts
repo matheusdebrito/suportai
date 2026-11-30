@@ -2,9 +2,9 @@ import {respond,type EvaluationReview,type EvaluationPlan,type AgentOutput} from
 import {searchKnowledge,type Source} from './retrieval.js';
 import {retrievalMetrics} from './episode-quality.js';
 import {hasKnowledgeSecrets} from './credential-policy.js';
-import type {SemanticTurn,SemanticTurnResult,TurnInterpreter} from './semantic-turn.js';
+import type {SemanticTurn,SemanticTurnResult,SemanticAuxiliaryDiagnostics,TurnInterpreter} from './semantic-turn.js';
 export type RetrievalTrace={query?:string;ranked:{versionId:string;ordinal:number;score:number}[];metrics:ReturnType<typeof retrievalMetrics>;chunkMetrics:ReturnType<typeof retrievalMetrics>};
-export type RoutingCapture={status:SemanticTurnResult['status'];reason?:string;decision?:SemanticTurn;steps:number;promptTokens:number;completionTokens:number};
+export type RoutingCapture={status:SemanticTurnResult['status'];reason?:string;decision?:SemanticTurn;auxiliaryDiagnostics?:SemanticAuxiliaryDiagnostics;steps:number;promptTokens:number;completionTokens:number};
 export type TurnCapture={agentMetrics:NonNullable<AgentOutput['metrics']>;retrieval:RetrievalTrace[];review:EvaluationReview[];plans?:EvaluationPlan[];interpretation?:SemanticTurn;progressBefore?:{pending:boolean;reportedCount:number};selection?:{expectedVersionIds:string[];finalVersionIds:string[];exactMatch:boolean;proposals:{versionIds:string[];exactMatch:boolean;verdict:EvaluationReview['verdict']}[]};progress?:{pending:boolean;reportedCount:number}};
 export function createEpisodeCapture(expected:()=>string[],allowed:()=>ReadonlySet<string>,expectedChunks:()=>string[]=()=>[]){
  if(process.env.NODE_ENV!=='test'||!process.env.TEST_DATABASE_URL||process.env.DATABASE_URL!==process.env.TEST_DATABASE_URL)throw new Error('Evaluation capture requires an isolated test database');
@@ -16,7 +16,7 @@ export function createEpisodeCapture(expected:()=>string[],allowed:()=>ReadonlyS
   const decision=result.status==='accepted'?result.decision:undefined;
   const serialized=JSON.stringify(decision??null);
   routing={status:result.status,...(result.status!=='accepted'&&result.reason?{reason:result.reason}:{}),
-   ...(decision&&!hasKnowledgeSecrets(serialized)?{decision}:{}),steps:budget.steps,promptTokens:budget.promptTokens,completionTokens:budget.completionTokens};
+   ...(decision&&!hasKnowledgeSecrets(serialized)?{decision}:{}),...(result.status==='accepted'&&result.auxiliaryDiagnostics?{auxiliaryDiagnostics:result.auxiliaryDiagnostics}:{}),steps:budget.steps,promptTokens:budget.promptTokens,completionTokens:budget.completionTokens};
   return result;
  };
  const agentResponder:typeof respond=async(actor,conversation,message,history,provider,search=searchKnowledge,options)=>{
