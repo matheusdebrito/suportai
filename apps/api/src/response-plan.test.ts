@@ -179,6 +179,8 @@ test('access records ground only the exact literal address, never an action',()=
 test('tool schema enforces the same bounded units and references as the resolver',()=>{
  const snap=new TurnEvidenceIndex().snapshot([source('Inspeção','Abra o painel.\nFeche a proteção.\nConfira o indicador.\nRegistre o resultado.')]);
  const tool=composeGroundedAnswerToolFor(snap);
+ assert.equal(tool.type,'function');
+ if(tool.type!=='function')throw Error('Expected function tool');
  const schema=tool.function.parameters as any;
  assert.equal(schema.properties.units.minItems,1);
  assert.equal(schema.properties.units.maxItems,20);
@@ -192,4 +194,40 @@ test('tool schema enforces the same bounded units and references as the resolver
  const local=validatePlannedGrounding(valid,snap,'Me passe todos os passos');
  assert.equal(local.result.verdict,'supported');
  assert.equal(local.entailmentUnits.length,0);
+});
+
+test('documented values are rendered by the server and never carry an invented action or private value',async()=>{
+ const note=source('Ficha de acesso','IP: 192.0.2.53 login: conta-fixture senha: valor-fixture');
+ const doc=source('Inspeção','Abra o painel.');
+ const snapshot=new TurnEvidenceIndex().snapshot([note,doc]);
+ const id=snapshot.catalog[0].spans[0].id;
+ const raw={operation:'Inspeção',coverage:'partial',units:[{kind:'documented_value',text:'',refs:[id]}],progress:null};
+ const resolved=resolveResponsePlan(raw,snapshot)!;
+ assert.equal(resolved.answer,'IP: 192.0.2.53');
+ assert.equal(resolved.plan.units[0].kind,'documented_value');
+ assert.equal(resolved.claims[0].kind,'current');
+ assert.doesNotMatch(JSON.stringify(resolved),/conta-fixture|valor-fixture/);
+ const local=validatePlannedGrounding(resolved,snapshot,'Qual o procedimento?');
+ assert.equal(local.result.verdict,'supported');
+ assert.equal(local.entailmentUnits.length,0);
+ const result=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'accepted_partial'}),'Qual o procedimento?',resolved,snapshot,local,1000,1000,()=>{},'Inspeção',true);
+ assert.equal(result.verdict,'supported');
+ if(result.verdict==='supported'){assert.equal(result.completeProcedureVerified,undefined);assert.match(result.answer,/não descreve as etapas/);}
+ const conflict=await verifyPlannedGrounding(provider({applicability:'ambiguous',scope:'matched',decision:'accepted_partial'}),'Qual o procedimento?',resolved,snapshot,local,1000,1000,()=>{},'Inspeção',false);
+ assert.equal(conflict.verdict,'conflict');
+ for(const unit of [{kind:'documented_value',text:'Acesse o sistema',refs:[id]},
+  {kind:'documented_value',text:'',refs:[snapshot.catalog[1].spans[0].id]},
+  {kind:'documented_value',text:'',refs:[id,id]},
+  {kind:'documented_value',text:'',refs:['unknown']}])assert.equal(resolveResponsePlan({...raw,units:[unit]},snapshot),null);
+ const historical=new TurnEvidenceIndex().snapshot([{...note,historical:true}]);
+ assert.equal(resolveResponsePlan({...raw,units:[{kind:'documented_value',text:'',refs:[historical.catalog[0].spans[0].id]}]},historical),null);
+});
+test('literal diagnostics identify the failing unit without leaking the rejected value',()=>{
+ const snapshot=new TurnEvidenceIndex().snapshot([source('Rede','Porta 5070. IP: 192.0.2.53.')]);
+ const spans=snapshot.catalog[0].spans;
+ const r=resolveResponsePlan(proposal('Use a porta 5071.',spans.map(s=>s.id)),snapshot)!;
+ const local=validatePlannedGrounding(r,snapshot,'Qual a porta?');
+ assert.deepEqual(local.result,{verdict:'unsupported',reason:'unsupported_literal'});
+ assert.deepEqual(local.literalDiagnostic,{unit:1,issue:'unsupported_number'});
+ assert.doesNotMatch(JSON.stringify(local),/5071/);
 });

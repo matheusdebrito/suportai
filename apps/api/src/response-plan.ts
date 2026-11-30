@@ -9,7 +9,7 @@ import {parseProgressProposal,progressProposalSchema,type ProgressProposal} from
 
 export const MAX_PLAN_REFS_PER_UNIT=3;
 const MAX_PLAN_UNITS=20;
-const kinds=['current','historical','comparison','question'] as const;
+const kinds=['current','historical','comparison','question','documented_value'] as const;
 type UnitKind=typeof kinds[number];
 export type PlannedUnit={kind:UnitKind;text:string;refs:string[]};
 export type ResponsePlan={operation:string;coverage:'sufficient'|'partial';units:PlannedUnit[];progress:ProgressProposal|null};
@@ -65,8 +65,8 @@ export const composeGroundedAnswerTool={
   operation:{type:'string',description:'Operação específica realmente solicitada e documentada; não amplie para todo um sistema. A revisão decide se atende ao pedido.'},
   coverage:{type:'string',enum:['sufficient','partial'],description:'Avaliação provisória do gerador: suficiente para o pedido atual (inclusive um dado ou uma única etapa) ou parte útil quando há lacuna material. O revisor decide independentemente. Brevidade da fonte não significa insuficiência.'},
   units:{type:'array',minItems:1,maxItems:MAX_PLAN_UNITS,items:{type:'object',additionalProperties:false,required:['kind','text','refs'],properties:{
-   kind:{type:'string',enum:[...kinds],description:'current para orientação vigente; historical/comparison para histórico explícito; question para pergunta neutra sobre o resultado da ação imediatamente anterior; uma única pergunta final, sem instrução disfarçada.'},
-   text:{type:'string',description:'Uma afirmação ou ação com condições em uma linha, sem introdução de lista, sem numerar passos e sem citações. Escreva para o usuário (até 700 caracteres). Pergunta de progresso: não solicite credenciais.'},
+   kind:{type:'string',enum:[...kinds],description:'current: orientação vigente; historical/comparison: histórico explícito; documented_value: campo literal de ficha accessOnly, com text vazio e exatamente um ref; question: pergunta neutra final, sem instrução disfarçada.'},
+   text:{type:'string',description:'Uma afirmação ou ação com condições em uma linha, sem numerar passos ou citar. Para documented_value, deixe text exatamente vazio; o servidor renderiza o campo. Pergunta de progresso: não solicite credenciais.'},
    refs:{type:'array',maxItems:MAX_PLAN_REFS_PER_UNIT,items:{type:'string'},description:'Até três IDs distintos. Cada unidade é uma afirmação ou ação com suas condições indispensáveis. Divida o roteiro em unidades; vazio somente para pergunta neutra.'}
   }}}
  }}
@@ -101,13 +101,16 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
  const versions=new Set<string>();let answer='',questions=0,facts=0;
  for(const [i,item] of raw.units.entries()){
   if(!exact(item,['kind','text','refs'])||!kinds.includes(item.kind as UnitKind)||typeof item.text!=='string'||!Array.isArray(item.refs))return fail('invalid_plan_unit',i+1);
-  const text=item.text.trim();
+  let text=item.text.trim();
+  const kind=item.kind as UnitKind;
+  if(kind==='documented_value'&&item.text!=='')return fail('invalid_plan_unit',i+1);
   if(hasKnowledgeSecrets(text))return fail('injected_directive',i+1);
-  if(!clean(text,700)||/[\r\n]/.test(text))return fail('invalid_plan_unit',i+1);
+  if(kind!=='documented_value'&&(!clean(text,700)||/[\r\n]/.test(text)))return fail('invalid_plan_unit',i+1);
   if(/\[\s*\d+(?:\s*[,;]\s*\d+)*\s*\]/.test(text))return fail('fabricated_citation',i+1);
   if(item.refs.length>MAX_PLAN_REFS_PER_UNIT)return fail('invalid_reference',i+1,'too_many_refs');
   if(new Set(item.refs).size!==item.refs.length)return fail('invalid_reference',i+1,'duplicate_id');
-  const kind=item.kind as UnitKind,refs:GroundingClaim['refs']=[];
+  const refs:GroundingClaim['refs']=[];
+  if(kind==='documented_value'&&item.refs.length!==1)return fail('invalid_plan_unit',i+1);
   if(kind==='question'){
    if(item.refs.length)return fail('invalid_question',i+1,'question_has_refs');
    if(++questions>1||i!==raw.units.length-1||(!neutralQuestionCandidate(text)&&!safeProgressQuestion(text)))return fail('invalid_question',i+1);
@@ -119,12 +122,17 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
     const span=snapshot.entries.get(id);
     const source=span&&snapshot.passages[span.passage-1]?.source;
     if(!span||!source)return fail('invalid_reference',i+1,snapshot.issuedIds?.has(id)?'unavailable_id':'unknown_id');
+    if(kind==='documented_value'){
+     const note=parseAccessNote(source.content);
+     if(source.historical||!note?.quote||note.quote!==span.quote||projectKnowledgeContent(source.content)!==span.quote||!clean(span.quote,700))return fail('invalid_plan_unit',i+1);
+     text=span.quote;
+    }
     if(!source.historical)versions.add(source.versionId);
     refs.push({evidence:span.passage,quote:span.quote});
    }
   }
   const unit={kind,text,refs:item.refs as string[]};
-  units.push(unit);claims.push({unit:i+1,kind,refs});
+  units.push(unit);claims.push({unit:i+1,kind:kind==='documented_value'?'current':kind,refs});
   answer+=(i?'\n':'')+unit.text;offsets.push({text:unit.text,end:answer.length});
  }
  if(!facts)return fail('no_supported_claim');
@@ -157,4 +165,4 @@ export function parsePlannedReview(raw:unknown):PlannedReview|null{
     !plannedScopes.includes(raw.scope as PlannedReview['scope'])||!plannedReviewDecisions.includes(raw.decision as PlannedReviewDecision))return null;
  return {applicability:raw.applicability as PlannedReview['applicability'],scope:raw.scope as PlannedReview['scope'],decision:raw.decision as PlannedReviewDecision};
 }
-export const PLANNING_POLICY='Ao concluir orientação técnica use compose_grounded_answer em chamada isolada. O catálogo atual tem IDs estáveis; escolha as evidências e redija na mesma proposta. Referencie todos os spans que sustentam cada unidade inteira. Não é necessário chamar select_knowledge antes de compor: a seleção decorre das evidências escolhidas. Use leitura integral ou seleção intermediária quando precisar examinar documentos. Explique, organize e adapte ao objetivo. Antes de compor, compare finalidade, condições e ambiente das fontes. Se houver procedimentos alternativos mutuamente exclusivos e o contexto não determinar qual se aplica, use ask_clarification para o detalhe discriminante; não entregue instruções condicionais de todas as alternativas, salvo comparação expressamente pedida. Combine fontes apenas quando complementares para a mesma operação. Em pedido geral de ajuda com um sistema, se a única operação aplicável estiver documentada, nomeie explicitamente essa operação, não o sistema inteiro. Entregue o roteiro integral dessa operação se solicitado. Não invente tarefas de uso geral; se o usuário pedir outra operação específica ou todo o sistema, indique a lacuna real. A operação da proposta deve nomear a operação efetivamente respondida, não uma consulta genérica reformulada. Determine a profundidade pelo pedido mais recente, não pelo tamanho da fonte. Se o usuário pedir todas as instruções, não mantenha o modo guiado; se pedir um dado específico, responda apenas a ele, mesmo durante um procedimento. Em atendimento guiado apresente só a próxima ação útil com condições indispensáveis e uma pergunta final concreta sobre o resultado, em unidade question separada. Não compacte todo o procedimento numa frase nem ofereça ajuda genericamente. Quando o usuário relata falha, considere o relato e escolha teste documentado ou esclarecimento indispensável. Use o relato atual para não repetir ações confirmadas. Uma pergunta final de progresso após uma ação atual permite ao servidor guardar a recomendação pendente sem índices extras. Use progress.previousResult somente quando houver uma pergunta pendente elegível e o usuário relatar seu resultado, com trecho literal; caso contrário use progress null. Nunca marque como realizada uma ação apenas sugerida. Fichas accessOnly contêm somente endereço: cite o campo literal como unidade current separada (copie o span IP, sem verbo de ação, sem inferir acesso ou finalidade). Se o pedido for de procedimento, marque partial; o servidor explicará a lacuna. Nunca revele credenciais. Para combinar endereço e procedimento, cite as instruções em outras unidades com fontes próprias. Se a tentativa falhar, reformule com evidências ou esclareça a dúvida indispensável.';
+export const PLANNING_POLICY='Ao concluir orientação técnica use compose_grounded_answer em chamada isolada. O catálogo atual tem IDs estáveis; escolha as evidências e redija na mesma proposta. Referencie todos os spans que sustentam cada unidade inteira. Não é necessário chamar select_knowledge antes de compor: a seleção decorre das evidências escolhidas. Use leitura integral ou seleção intermediária quando precisar examinar documentos. Explique, organize e adapte ao objetivo. Antes de compor, compare finalidade, condições e ambiente das fontes. Se houver procedimentos alternativos mutuamente exclusivos e o contexto não determinar qual se aplica, use ask_clarification para o detalhe discriminante; não entregue instruções condicionais de todas as alternativas, salvo comparação expressamente pedida. Combine fontes apenas quando complementares para a mesma operação. Em pedido geral de ajuda com um sistema, se a única operação aplicável estiver documentada, nomeie explicitamente essa operação, não o sistema inteiro. Entregue o roteiro integral dessa operação se solicitado. Não invente tarefas de uso geral; se o usuário pedir outra operação específica ou todo o sistema, indique a lacuna real. A operação da proposta deve nomear a operação efetivamente respondida, não uma consulta genérica reformulada. Determine a profundidade pelo pedido mais recente, não pelo tamanho da fonte. Se o usuário pedir todas as instruções, não mantenha o modo guiado; se pedir um dado específico, responda apenas a ele, mesmo durante um procedimento. Em atendimento guiado apresente só a próxima ação útil com condições indispensáveis e uma pergunta final concreta sobre o resultado, em unidade question separada. Não compacte todo o procedimento numa frase nem ofereça ajuda genericamente. Quando o usuário relata falha, considere o relato e escolha teste documentado ou esclarecimento indispensável. Use o relato atual para não repetir ações confirmadas. Uma pergunta final de progresso após uma ação atual permite ao servidor guardar a recomendação pendente sem índices extras. Use progress.previousResult somente quando houver uma pergunta pendente elegível e o usuário relatar seu resultado, com trecho literal; caso contrário use progress null. Nunca marque como realizada uma ação apenas sugerida. Fichas accessOnly contêm somente endereço: use documented_value com text vazio e um único ID do campo; o servidor renderiza o valor literal. Não infira acesso ou finalidade. Se o pedido for de procedimento, marque partial; o servidor explicará a lacuna. Nunca revele credenciais. Para combinar endereço e procedimento, cite as instruções em outras unidades com fontes próprias. Se a tentativa falhar, reformule com evidências ou esclareça a dúvida indispensável.';

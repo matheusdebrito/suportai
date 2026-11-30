@@ -256,3 +256,41 @@ test('a contradictory applicability verdict cannot deliver mutually exclusive in
  assert.equal(out.metrics?.stopReason,'source_conflict');assert.deepEqual(out.sources,[]);
  assert.doesNotMatch(out.answer,/Abra o menu/);
 });
+
+test('four-step plan can recover from too many references within the existing budget',async()=>{
+ const doc=source('Inspeção','Abra o painel.\nFeche a proteção.\nConfira o indicador.\nRegistre o resultado.');
+ const calls:any[]=[];
+ const output=await respond(actor,randomUUID(),'Me explique o procedimento de inspeção',[],scripted([
+  req=>{const spans=catalog(req)[0].spans;return plan(spans.map(s=>s.text).join(' '),spans.map(s=>s.id));},
+  req=>{assert.match(JSON.stringify(req.messages),/too_many_refs/);const spans=catalog(req)[0].spans;return tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',progress:null,units:spans.map(s=>({kind:'current',text:s.text,refs:[s.id]}))});},
+  req=>{assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v3');return review();}
+ ],calls),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(output.metrics?.referenceFailures?.too_many_refs,1);
+ assert.equal(output.metrics?.plannedResponseAccepted,1);
+ assert.equal(output.metrics?.verifierChecks,1);
+ assert.equal(calls.length,3);
+ assert.equal(output.sources[0].excerpts?.length,4);
+});
+test('documented value is selected without rewriting the address and still reviewed',async()=>{
+ const doc=source('Ficha de acesso','IP: 192.0.2.53\nUsuário: conta-fixture\nSenha: valor-fixture');
+ const calls:any[]=[];
+ const output=await respond(actor,randomUUID(),'Qual o procedimento?',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'partial',units:[{kind:'documented_value',text:'',refs:[catalog(req)[0].spans[0].id]}],progress:null}),
+  req=>{assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v3');assert.match(JSON.stringify(req.messages),/192\.0\.2\.53/);return review('accepted_partial');}
+ ],calls),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.match(output.answer,/192\.0\.2\.53/);
+ assert.match(output.answer,/não descreve as etapas/);
+ assert.doesNotMatch(JSON.stringify({output,calls}),/conta-fixture|valor-fixture/);
+ assert.equal(output.progress,undefined);
+ assert.equal(output.metrics?.plannedResponseAccepted,1);
+});
+test('a reformulated search is not treated as user scope by the independent reviewer',async()=>{
+ const doc=source('Inspeção','Abra o painel.');
+ const expanded='benefícios comerciais e operação global do terminal';
+ const searches:string[]=[];
+ const output=await respond(actor,randomUUID(),'Qual é o primeiro passo da inspeção?',[],scripted([
+  req=>plan(doc.content,[catalog(req)[0].spans[0].id]),
+  req=>{const data=JSON.parse(req.messages[1].content);assert.equal(data.question,'Qual é o primeiro passo da inspeção?');assert.doesNotMatch(data.context,/benefícios comerciais e operação global/);return review();}
+ ]),async(_actor,q)=>{searches.push(q);return [doc];},{semantic:decision({query:expanded,focused:true}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.deepEqual(searches,[expanded]);assert.match(output.answer,/Abra o painel/);
+});

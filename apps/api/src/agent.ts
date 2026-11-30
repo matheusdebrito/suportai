@@ -7,7 +7,7 @@ import type OpenAI from 'openai';
 import {buildConversationMemory,memoryMessage} from './conversation-memory.js';
 import {getPublishedDocument,getVisibleDocumentVersions,documentToSource,validDocumentId} from './agent-knowledge-tools.js';
 import {reviewDraftIntent} from './agent-intent.js';
-import {splitGroundingUnits,verifyGroundedAnswer,verifySourceAlignedProcedure,validatePlannedGrounding,verifyPlannedGrounding,type GroundingFailure,type VerificationTrace,type GroundingResult} from './agent-verifier.js';
+import {splitGroundingUnits,verifyGroundedAnswer,verifySourceAlignedProcedure,validatePlannedGrounding,verifyPlannedGrounding,type GroundingFailure,type VerificationTrace,type GroundingResult,type LiteralDiagnostic} from './agent-verifier.js';
 import type {GroundingReviewIssue} from './grounding-contract.js';
 import {reviewEntailment,type EntailmentUnit} from './grounding-entailment.js';
 import {accessNoteGroundingFallback,parseAccessNote,completeGroundingFallback,confirmedGuidance,focusedGroundingFallback,guidedGroundingFallback,literalGroundingFallback,semanticEvidenceFallback,sourceAlignedProcedureCandidate} from './grounding-fallback.js';
@@ -51,12 +51,12 @@ export function plannedRecoveryInstruction(reason:GroundingFailure,issue?:Ground
  if(reason==='invalid_question')return 'Formule no máximo uma pergunta final neutra, pertinente e separada, sem solicitar dados secretos nem apresentar instruções como pergunta.'+end;
  if(issue==='wrong_scope'||reason==='conflicting_evidence')return 'Reavalie objetivo, modo e aplicabilidade. Se alternativas forem incompatíveis e faltar contexto, pergunte somente o detalhe discriminante; não repita procedimentos de alternativas.'+end;
  if(reason==='incomplete_procedure')return 'Delimite a operação realmente documentada e pertinente ao pedido, nomeie-a na proposta e inclua seus passos e pré-condições. Não prometa cobertura de todo o sistema. Abra a fonte vigente integral se necessário ou informe a lacuna real; não invente etapas.'+end;
- if(reason==='entailment_rejected'||reason==='unsupported_literal'||issue==='unsupported_content')return 'Remova as inferências não sustentadas e preserve os valores e condições exatos. Use somente fatos demonstrados pelos spans; ficha de acesso permite somente o campo IP literal em unidade separada, não uma ação de acesso.'+end;
+ if(reason==='entailment_rejected'||reason==='unsupported_literal'||issue==='unsupported_content')return 'Remova as inferências não sustentadas e preserve os valores e condições exatos. Use somente fatos demonstrados pelos spans; para ficha accessOnly use documented_value, text vazio e o ID do campo, nunca ação de acesso.'+end;
  return 'Reavalie escopo e evidências atuais, produza outra proposta materialmente melhor ou esclareça a dúvida indispensável.'+end;
 }
 export type AgentOutput={answer:string;sources:Source[];progress?:InvestigationProgress;pendingActions:{id:string;title:string;content:string;spaceName:string;documentId?:string;beforeContent?:string}[];metrics?:AgentMetrics&InvestigationMetrics};
 export type EvaluationReview={candidate:string;verdict:'supported'|'unsupported'|'uncertain'|'conflict';reason?:GroundingFailure;issue?:GroundingReviewIssue;diagnostic?:VerificationTrace;proposedVersionIds?:string[];durationMs:number;promptTokens:number;completionTokens:number;usageObserved:boolean};
-export type EvaluationPlan={phase:'local_rejected'|'review_ready';reason?:GroundingFailure;unit?:number;referenceIssue?:ReferenceIssue;memoryIssue?:'malformed_progress'|'invalid_progress_relation';plan?:ResponsePlan;versionIds?:string[];evidence?:EvidenceSnapshot['catalog']};
+export type EvaluationPlan={phase:'local_rejected'|'review_ready';reason?:GroundingFailure;unit?:number;referenceIssue?:ReferenceIssue;literalDiagnostic?:LiteralDiagnostic;memoryIssue?:'malformed_progress'|'invalid_progress_relation';plan?:ResponsePlan;versionIds?:string[];evidence?:EvidenceSnapshot['catalog']};
 export type AgentOptions={continuesActiveSubject?:boolean;evaluationPlanObserver?:(event:EvaluationPlan)=>void;verifyEvidence?:boolean;executeInterpretedLookup?:boolean;investigation?:InvestigationDraft;semantic?:SemanticTurn;semanticTurnStatus?:SemanticTurnResult['status'];budget?:AgentBudget;subjectCandidates?:string[];evaluationObserver?:(event:EvaluationReview)=>void};
 export async function respond(actor:Actor,conversationId:string,userMessage:string,history:{role:'user'|'assistant';content:string}[],provider:OpenAI|null=client,knowledgeSearch:typeof searchKnowledge=searchKnowledge,options:AgentOptions={}):Promise<AgentOutput>{
  const sources:Source[]=[];
@@ -98,7 +98,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    storedProgress?{...storedProgress,pending:null}:undefined;
  const contextInvestigation=options.investigation?{...options.investigation,progress:previousProgress}:undefined;
  const priorProgress=priorAssistant&&!hasSecrets(priorAssistant)&&!hasInfrastructureSecrets(priorAssistant)?lastProgressQuestion(priorAssistant):undefined;
- const verificationContext=semantic?JSON.stringify({message:userMessage,query:contextualQuery,decision:semanticContext(semantic),
+ const verificationContext=semantic?JSON.stringify({message:userMessage,decision:semanticContext(semantic),
    supportMode:preference,focused,responseGoal:responseGoalOf(semantic),previousProgressQuestion:priorProgress??null,
    previousAssistant:priorAssistant&&!hasSecrets(priorAssistant)&&!hasInfrastructureSecrets(priorAssistant)?priorAssistant.slice(0,1400):null,
    reportedHistory:history.filter(m=>m.role==='user'&&!hasSecrets(m.content)&&!hasInfrastructureSecrets(m.content)).slice(-6).map(m=>m.content.slice(0,400)),
@@ -390,7 +390,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      // A terminal proposal is not a mutation. Mixed batches never execute.
      plannedResponses++;
      let failure:GroundingFailure='mixed_terminal_calls',issue:GroundingReviewIssue|undefined;
-     let failedUnit:number|undefined;let referenceIssue:ReferenceIssue|undefined;let observedLocal=false;
+     let failedUnit:number|undefined;let referenceIssue:ReferenceIssue|undefined;let literalDiagnostic:LiteralDiagnostic|undefined;let observedLocal=false;
      if(planningAvailable&&message.tool_calls?.length===1&&proposedAnswer.type==='function'){
        budget.recordTool();
        let raw:unknown;
@@ -423,6 +423,8 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
          }
          if(proposed){
            const local=validatePlannedGrounding(proposed,reviewSnapshot,userMessage);
+            literalDiagnostic=local.literalDiagnostic;
+            if(literalDiagnostic)failedUnit=literalDiagnostic.unit;
            let memoryIssue:EvaluationPlan['memoryIssue']=resolution.ok?resolution.memoryIssue:undefined;
            let progress=proposedProgress(proposed,reviewSnapshot,userMessage,previousProgress);
            if(!progress.valid){
@@ -439,7 +441,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
            if(process.env.NODE_ENV==='test'){
              const safePlan=!hasKnowledgeSecrets(proposed.answer)?proposed.plan:undefined;
              options.evaluationPlanObserver?.({phase:review.verdict==='supported'?'review_ready':'local_rejected',
-               ...(review.verdict!=='supported'?{reason:review.reason}:{}),...(memoryIssue?{memoryIssue}:{}),
+               ...(review.verdict!=='supported'?{reason:review.reason}:{}),...(local.literalDiagnostic?{literalDiagnostic:local.literalDiagnostic}:{}),...(memoryIssue?{memoryIssue}:{}),
                ...(safePlan?{plan:safePlan}:{}),versionIds:proposed.versionIds,
                evidence:reviewSnapshot.catalog});
              observedLocal=true;
@@ -485,7 +487,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      if(!synthesisRecoveryAttempted&&budget.steps+3<=budget.limits.maxSteps&&!budget.stopCause()){
        synthesisRecoveryAttempted=true;recoveryReadOnly=true;selection=undefined;
        for(const call of message.tool_calls??[])messages.push({role:'tool',tool_call_id:call.id,content:JSON.stringify({
-         error:'Proposta não aprovada',reason:failure,...(issue?{issue}:{}),...(failedUnit?{unit:failedUnit}:{}),...(referenceIssue?{referenceIssue}:{}),note:plannedRecoveryInstruction(failure,issue)})});
+         error:'Proposta não aprovada',reason:failure,...(issue?{issue}:{}),...(failedUnit?{unit:failedUnit}:{}),...(referenceIssue?{referenceIssue}:{}),...(literalDiagnostic?{literalDiagnostic}:{}),note:plannedRecoveryInstruction(failure,issue)})});
        finalAnswerNext=budget.steps+3===budget.limits.maxSteps;continue;
      }
      return failure==='conflicting_evidence'?done({answer:'Encontrei orientações divergentes. Qual é o ambiente ou a versão em uso?',sources:[],pendingActions},'source_conflict'):fallbackReply();
