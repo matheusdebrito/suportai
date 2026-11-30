@@ -7,6 +7,8 @@ import {safeProgressQuestion} from './support-dialogue.js';
 import {parseAccessNote} from './grounding-fallback.js';
 import {parseProgressProposal,progressProposalSchema,type ProgressProposal} from './investigation-progress.js';
 
+export const MAX_PLAN_REFS_PER_UNIT=3;
+const MAX_PLAN_UNITS=20;
 const kinds=['current','historical','comparison','question'] as const;
 type UnitKind=typeof kinds[number];
 export type PlannedUnit={kind:UnitKind;text:string;refs:string[]};
@@ -62,10 +64,10 @@ export const composeGroundedAnswerTool={
   progress:progressProposalSchema,
   operation:{type:'string',description:'Operação específica realmente solicitada e documentada; não amplie para todo um sistema. A revisão decide se atende ao pedido.'},
   coverage:{type:'string',enum:['sufficient','partial'],description:'Avaliação provisória do gerador: suficiente para o pedido atual (inclusive um dado ou uma única etapa) ou parte útil quando há lacuna material. O revisor decide independentemente. Brevidade da fonte não significa insuficiência.'},
-  units:{type:'array',items:{type:'object',additionalProperties:false,required:['kind','text','refs'],properties:{
+  units:{type:'array',minItems:1,maxItems:MAX_PLAN_UNITS,items:{type:'object',additionalProperties:false,required:['kind','text','refs'],properties:{
    kind:{type:'string',enum:[...kinds],description:'current para orientação vigente; historical/comparison para histórico explícito; question para pergunta neutra sobre o resultado da ação imediatamente anterior; uma única pergunta final, sem instrução disfarçada.'},
-   text:{type:'string',description:'Uma unidade semântica em uma linha, escrita para o usuário (até 700 caracteres). Não inclua marcadores de citação nem ofertas genéricas. Pergunta de progresso: não solicite credenciais.'},
-   refs:{type:'array',items:{type:'string'},description:'Um a três IDs de spans que sustentam a unidade factual inteira; vazio somente para pergunta neutra.'}
+   text:{type:'string',description:'Uma afirmação ou ação com condições em uma linha, sem introdução de lista, sem numerar passos e sem citações. Escreva para o usuário (até 700 caracteres). Pergunta de progresso: não solicite credenciais.'},
+   refs:{type:'array',maxItems:MAX_PLAN_REFS_PER_UNIT,items:{type:'string'},description:'Até três IDs distintos. Cada unidade é uma afirmação ou ação com suas condições indispensáveis. Divida o roteiro em unidades; vazio somente para pergunta neutra.'}
   }}}
  }}
  }
@@ -93,7 +95,7 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
  const operation=raw.operation.trim();
  if(hasKnowledgeSecrets(operation))return fail('injected_directive');
  if(!clean(operation,200))return fail('invalid_plan_shape');
- if(raw.units.length<1||raw.units.length>20)return fail('answer_limit');
+ if(raw.units.length<1||raw.units.length>MAX_PLAN_UNITS)return fail('answer_limit');
  const parsedProgress=parseProgressProposal(raw.progress);
  const units:PlannedUnit[]=[],claims:GroundingClaim[]=[],offsets:ResolvedResponsePlan['units']=[];
  const versions=new Set<string>();let answer='',questions=0,facts=0;
@@ -103,7 +105,7 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
   if(hasKnowledgeSecrets(text))return fail('injected_directive',i+1);
   if(!clean(text,700)||/[\r\n]/.test(text))return fail('invalid_plan_unit',i+1);
   if(/\[\s*\d+(?:\s*[,;]\s*\d+)*\s*\]/.test(text))return fail('fabricated_citation',i+1);
-  if(item.refs.length>3)return fail('invalid_reference',i+1,'too_many_refs');
+  if(item.refs.length>MAX_PLAN_REFS_PER_UNIT)return fail('invalid_reference',i+1,'too_many_refs');
   if(new Set(item.refs).size!==item.refs.length)return fail('invalid_reference',i+1,'duplicate_id');
   const kind=item.kind as UnitKind,refs:GroundingClaim['refs']=[];
   if(kind==='question'){

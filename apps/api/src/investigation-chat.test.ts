@@ -328,7 +328,7 @@ if(!process.env.TEST_DATABASE_URL){
           if(investigationId)lastId=investigationId;
           const supplementalChecks=supplementalEpisodeChecks(fixture.id,turns.length+1,result.answer,observed?.agentMetrics.supportPreference);
           supplementalFailures.push(...supplementalChecks.map(check=>fixture.id+':'+(turns.length+1)+':'+check));
-          turns.push({message:turn.message,answer:result.answer,sources:result.sources,investigationId,capture:observed??null,routing:capture.takeRouting()??null,persistedProgress:progressSummary(persisted?.progress),supplementalChecks,
+          turns.push({message:turn.message,answer:result.answer,sources:result.sources,investigationId,capture:observed??null,routing:capture.takeRouting()??null,persistedProgress:progressSummary(persisted?persisted.progress??null:undefined),supplementalChecks,
             quality:episodeQuality(result.answer,target?.article??'',previous),checks,legacyMarkerChecks});
           previous.push(result.answer);
           failures.push(...checks.map(check=>fixture.id+':'+turns.length+':'+check));

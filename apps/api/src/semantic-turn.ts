@@ -53,7 +53,6 @@ function validateSemanticTurn(value:unknown,input:SemanticTurnInput):SemanticVal
  if(value.intent==='knowledge'&&!value.query.trim())return fail('missing_query');
  if(hasKnowledgeSecrets(value.query))return fail('unsafe_query');
  if(value.query!==''&&!safeText(value.query,500))return fail('invalid_query');
- if(!Array.isArray(value.observations)||value.observations.length>4)return fail('invalid_observation_shape');
  let route=value.route,topic=value.topic,investigationId=value.investigationId;
  // Preserve the unique explicit-resume guard; never select an ID lexically.
  if(route==='existing'){
@@ -77,17 +76,22 @@ function validateSemanticTurn(value:unknown,input:SemanticTurnInput):SemanticVal
  }else if(topic!==null)return fail('incompatible_subject_field');
  if(route==='uncertain'&&value.intent!=='clarify')return fail('invalid_route_intent');
  if(value.mode==='complete'&&value.focused)return fail('invalid_response_goal');
- for(const item of value.observations){
-  if(!exact(item,['kind','quote','result'])||!['fact','hypothesis','question','test'].includes(item.kind as string)||typeof item.quote!=='string'||(item.result!==null&&typeof item.result!=='string'))return fail('invalid_observation_shape');
- }
- // Auxiliary material is not needed to authorize the main route. Retain only
- // literal, safe user-authored observations; a dropped quotation is not a fact.
+ // Auxiliary material cannot authorize a route or change its intent.
+ // Invalid shapes and nonliteral observations are quarantined independently.
+ const rawObservations=Array.isArray(value.observations)?value.observations:[];
  const equipment=value.equipment!==null&&userQuote(value.equipment,input.message,160)?value.equipment:null;
  const environment=value.environment!==null&&userQuote(value.environment,input.message,160)?value.environment:null;
- const observations=value.observations.filter(item=>userQuote(item.quote,input.message,400)&&!bareAcknowledgment(item.quote)&&
-   (item.result===null||(item.kind==='test'&&userQuote(item.result,input.message,400)))) as Observation[];
+ const observations:Observation[]=[];
+ for(const item of rawObservations.slice(0,4)){
+  if(!exact(item,['kind','quote','result'])||!['fact','hypothesis','question','test'].includes(item.kind as string)||
+     !userQuote(item.quote,input.message,400)||bareAcknowledgment(item.quote)||
+     (item.result!==null&&(item.kind!=='test'||!userQuote(item.result,input.message,400))))continue;
+  observations.push(item as Observation);
+ }
+ // Social must not acquire an investigation or technical query through
+ // malformed auxiliary metadata; discard even well-shaped auxiliary data.
  if(value.intent==='social'&&(value.route!=='standalone'||value.query!==''||observations.length||equipment!==null||environment!==null))return fail('invalid_route_intent');
- const discardedObservations=value.observations.length-observations.length;
+ const discardedObservations=Array.isArray(value.observations)?rawObservations.length-observations.length:1;
  const discardedContextFields=Number(value.equipment!==null&&equipment===null)+Number(value.environment!==null&&environment===null);
  return {ok:true,decision:{...value,route,investigationId,topic,equipment,environment,observations} as SemanticTurn,
   ...(discardedObservations||discardedContextFields?{auxiliaryDiagnostics:{discardedObservations,discardedContextFields}}:{})};

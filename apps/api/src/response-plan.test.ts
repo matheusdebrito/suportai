@@ -175,3 +175,21 @@ test('access records ground only the exact literal address, never an action',()=
  const good=resolveResponsePlan(proposal('IP: 192.0.2.53',[id],'partial'),snap)!;
  assert.equal(validatePlannedGrounding(good,snap,'Como faço o procedimento?').result.verdict,'supported');
 });
+
+test('tool schema enforces the same bounded units and references as the resolver',()=>{
+ const snap=new TurnEvidenceIndex().snapshot([source('Inspeção','Abra o painel.\nFeche a proteção.\nConfira o indicador.\nRegistre o resultado.')]);
+ const tool=composeGroundedAnswerToolFor(snap);
+ const schema=tool.function.parameters as any;
+ assert.equal(schema.properties.units.minItems,1);
+ assert.equal(schema.properties.units.maxItems,20);
+ assert.equal(schema.properties.units.items.properties.refs.maxItems,3);
+ const spans=snap.catalog[0].spans;
+ assert.equal(spans.length,4);
+ const invalid=proposal(spans.map(s=>s.text).join(' '),spans.map(s=>s.id));
+ assert.deepEqual(resolveResponsePlanDetailed(invalid,snap),{ok:false,reason:'invalid_reference',unit:1,referenceIssue:'too_many_refs'});
+ const valid=resolveResponsePlan({...invalid,units:spans.map(s=>({kind:'current',text:s.text,refs:[s.id]}))},snap)!;
+ assert.equal(valid.claims.length,4);
+ const local=validatePlannedGrounding(valid,snap,'Me passe todos os passos');
+ assert.equal(local.result.verdict,'supported');
+ assert.equal(local.entailmentUnits.length,0);
+});

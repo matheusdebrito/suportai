@@ -518,3 +518,23 @@ test('bare acknowledgment is not a technical fact and discarded memory is observ
  assert.deepEqual(applySemanticMemory('Visitantes',validated.decision,previous).reportedFacts,['A tela apagou.']);
  assert.deepEqual(previous.reportedFacts,['Sim.','A tela apagou.']);
 });
+
+test('malformed auxiliary observation payloads do not invalidate an authorized guided or complete decision',()=>{
+ const question={...input,message:'A luz está apagada. Me mostre tudo.'};
+ const raw={...providerTurn(semantic()),responseGoal:'complete',observations:[
+  {kind:'fact',quote:'A luz está apagada.',result:null},
+  {kind:'fact',quote:'fabricado',result:null},
+  {kind:'test',quote:'A luz está apagada.',result:17},
+  {kind:'invented',quote:'A luz está apagada.',result:null},
+  {kind:'fact',quote:'A luz está apagada.',result:null}
+ ]};
+ const result=validateProviderSemanticTurn(raw,question);
+ assert.ok(result.ok);assert.equal(result.decision.mode,'complete');
+ assert.deepEqual(result.decision.observations,[raw.observations[0]]);
+ assert.deepEqual(result.auxiliaryDiagnostics,{discardedObservations:4,discardedContextFields:0});
+ const malformed=validateProviderSemanticTurn({...raw,observations:null,responseGoal:'guided'},question);
+ assert.ok(malformed.ok);assert.equal(malformed.decision.mode,'guided');assert.deepEqual(malformed.decision.observations,[]);
+ assert.equal(malformed.auxiliaryDiagnostics?.discardedObservations,1);
+ assert.deepEqual(validateProviderSemanticTurn({...raw,investigationId:randomUUID()},question),{ok:false,reason:'unknown_subject'});
+ assert.deepEqual(validateProviderSemanticTurn({...raw,query:'Senha padrão: fixture-secret'},question),{ok:false,reason:'unsafe_query'});
+});

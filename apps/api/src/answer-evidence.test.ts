@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {unsupportedNetworkLiterals,unsupportedConfigurationField} from './answer-evidence.js';
+import {unsupportedNetworkLiterals,unsupportedConfigurationField,unsupportedNumbers} from './answer-evidence.js';
 
 test('only an exact IPv4 address from an authorized excerpt supports an answer',()=>{
  const source=[{content:'Laboratório: DNS 192.0.2.53. Gateway 198.51.100.12.'}];
@@ -29,4 +29,16 @@ test('configuration field values cannot be invented or silently changed',()=>{
  assert.equal(unsupportedConfigurationField('Account Active: NO',['Account Active: YES']),true);
  assert.equal(unsupportedConfigurationField('Senha: fixture-device-only.',['Senha: fixture-device-only.']),false);
  assert.equal(unsupportedConfigurationField('Senha: Fixture-device-only.',['Senha: fixture-device-only.']),true);
+});
+
+test('internal list numbering is not a technical value when each numbered action matches its cited span',()=>{
+ const quotes=['1. Consulte o IP no menu Status.','2. Abra o IP no navegador.'];
+ assert.equal(unsupportedNumbers('Siga estes passos: 1. Consulte o IP no menu Status do telefone.',quotes),false);
+ assert.equal(unsupportedNumbers('O procedimento documentado disponível é: 1. Consulte o IP no menu Status. 2. Abra o IP no navegador.',quotes),false);
+ assert.equal(unsupportedNumbers('Siga estes passos: 1. Consulte o IP no menu Status. 2. Abra o IP no navegador.',quotes.slice(0,1)),true);
+ assert.equal(unsupportedNumbers('Porta: 1. Consulte o IP no menu Status.',quotes),true);
+ assert.equal(unsupportedNumbers('Use o menu 2.',quotes),true);
+ assert.equal(unsupportedNumbers('Siga estes passos: 1. Consulte o IP no menu Status. Configure a porta 5071.',[...quotes,'Porta 5070']),true);
+ assert.equal(unsupportedNumbers('Siga estes passos: 1. Configure a resolução para 600 DPI.',['1. Configure a resolução para 300 DPI.']),true);
+ assert.equal(unsupportedNumbers('Configure a resolução para 300 DPI.',['1. Configure a resolução para 300 DPI.']),false);
 });
