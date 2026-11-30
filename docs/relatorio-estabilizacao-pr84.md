@@ -68,3 +68,8 @@ Não houve clone local (falha de DNS para github.com); alterações realizadas p
 - P3 de avaliação: registrar o critério atualizado e o legado; manter os ZIPs e corpus históricos. Não declarar melhora por diferença de métrica. 
 
 Falha de DNS local impediu clone e execução local. Alterações via GitHub API; não simular resultados do CI. Nenhuma chamada externa paga nesta missão, alteração de modelo/threshold/limites, merge, deploy ou operação em produção. Não marcar missão técnica concluída antes do CI do SHA final e não homologar comportamento antes de nova avaliação real e revisão humana. O próximo passo é o [protocolo de avaliação conversacional](support-evaluation.md#rodada-seguinte-à-avaliação-real-de-cef658b), após CI completo verde.
+
+
+### Segunda revisão do runner
+
+O commit `4b827fdc1250679bdba6c2c7b63a0c72eec4f157` registrou a auditoria e a métrica histórica, mas o [CI 46337322135](https://github.com/matheusdebrito/suportai/actions/runs/46337322135) detectou erro de parse PowerShell no gate sem chamadas externas: o mecanismo de substituição de texto interpretou a âncora de regex seguida de aspas como metacaractere de substituição e duplicou o sufixo do script. A correção restaura o runner a partir de `4ccb5d4`, reaplica somente a inserção literal, confere âncoras e não altera opt-in, smoke, corpus, gates ou chamadas externas. Revalidação obrigatória do CI final. A suíte, typecheck, RAG sem IA e build de `4ccb5d4` passaram antes desta correção documental. Não inferir aprovação do SHA final.
