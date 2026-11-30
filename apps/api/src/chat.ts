@@ -4,7 +4,7 @@ import {query,transaction} from './db.js';
 import {requireActor} from './auth.js';
 import {requireCurrentActor} from './security.js';
 import {respond} from './agent.js';
-import {hasSecrets} from './knowledge.js';
+import {hasKnowledgeSecrets,hasUnsafeStoredCitation,projectKnowledgeContent,containsAccessSecret} from './credential-policy.js';
 import {safeErrorType} from './safe-errors.js';
 import {withConversationTurnLock} from './conversation-lock.js';
 import {listInvestigationSubjects,readInvestigationState,saveInvestigationState,visibleInvestigationVersions} from './investigation-state.js';
@@ -14,6 +14,37 @@ import {recordTurnTelemetry} from './telemetry.js';
 import {client} from './llm.js';
 import {AgentBudget} from './agent-budget.js';
 import {interpretSemanticTurn,applySemanticMemory,type TurnInterpreter,type SemanticTurnResult} from './semantic-turn.js';
+
+const credentialHistoryPlaceholder='Mensagem anterior indisponível por revisão de credenciais.';
+type StoredHistory={content:string;sources:unknown;context_source_version_ids?:unknown};
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function versionIds(row:StoredHistory):string[]{
+ const citations=Array.isArray(row.sources)?row.sources.flatMap(source=>typeof source?.versionId==='string'?[source.versionId]:[]):[];
+ const context=Array.isArray(row.context_source_version_ids)?row.context_source_version_ids:[];
+ return [...new Set([...citations,...context].filter((id):id is string=>typeof id==='string'&&uuid.test(id)))];
+}
+// The caller already scoped rows by owner and authorization revision. Recheck
+// source access here too; never use an inaccessible version for secret checks.
+async function protectStoredHistory<T extends StoredHistory>(actorId:string,rows:T[]):Promise<T[]>{
+ const ids=[...new Set(rows.flatMap(versionIds))];
+ const versions=new Map<string,{content:string;title:string}>();
+ for(let offset=0;offset<ids.length;offset+=32){
+  const result=await query(`SELECT v.id,v.content,d.title ${visibleInvestigationVersions('$1')} AND v.id=ANY($2::uuid[])`,[actorId,ids.slice(offset,offset+32)]);
+  for(const row of result.rows)versions.set(row.id,row);
+ }
+ return rows.map(row=>{
+  // Preserve the existing access-revocation messages.
+  if(row.content==='Esta resposta contém fontes arquivadas ou inacessíveis e não pode mais ser exibida.'||
+     row.content==='A resposta anterior usava fontes que não estão mais disponíveis.')return {...row,sources:[]};
+  const citationText=JSON.stringify(row.sources);
+  const blocked=hasKnowledgeSecrets(row.content)||hasUnsafeStoredCitation(row.sources)||versionIds(row).some(id=>{
+   const source=versions.get(id);
+   return !source||hasKnowledgeSecrets(source.title)||projectKnowledgeContent(source.content)===null||
+    containsAccessSecret(row.content,source.content)||containsAccessSecret(citationText,source.content);
+  });
+  return blocked?{...row,content:credentialHistoryPlaceholder,sources:[]}:row;
+ });
+}
 
 const inaccessibleContext=`EXISTS (
   SELECT 1 FROM unnest(m.context_source_version_ids) AS context(version_id)
@@ -40,13 +71,13 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
       ORDER BY m.created_at DESC,m.id DESC LIMIT 1
     ) recent ON true
     LEFT JOIN LATERAL (
-      SELECT left(m.content,90) AS title FROM messages m
+      SELECT m.content AS title FROM messages m
       WHERE m.conversation_id=c.id AND m.auth_revision=$2 AND m.role='user'
       ORDER BY m.created_at ASC,m.id ASC LIMIT 1
     ) first_question ON true
     WHERE c.user_id=$1
     ORDER BY recent.updated_at DESC,c.id DESC LIMIT 100`,[a.id,a.auth_revision]);
-   return {conversations:r.rows};
+   return {conversations:r.rows.map(row=>({...row,title:hasKnowledgeSecrets(row.title)?'Nova conversa':String(row.title).slice(0,90)}))};
  });
  app.get('/conversations/:id',async(req,reply)=>{
    const a=await requireActor(req);const id=(req.params as {id:string}).id;
@@ -58,7 +89,7 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
          ELSE m.content END AS content,
        CASE WHEN ${inaccessibleContext} OR COALESCE(jsonb_array_length(live_sources.items),0)<>jsonb_array_length(m.sources)
          THEN '[]'::jsonb ELSE COALESCE(live_sources.items,'[]'::jsonb) END AS sources,
-       m.created_at,
+       m.context_source_version_ids,m.created_at,
        f.rating AS feedback_rating,f.comment AS feedback_comment
      FROM messages m
      -- An archived source can remain in audit storage, but not in historic
@@ -91,7 +122,9 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
        AND (p.document_id IS NULL OR target.archived_at IS NULL)
        AND (s.visibility='SHARED' OR COALESCE(g.can_read,false)) AND COALESCE(g.can_edit,false)
      ORDER BY p.expires_at DESC LIMIT 10`,[id,a.id]);
-   return {id,messages:messages.rows.reverse(),pendingActions:pending.rows};
+   const protectedMessages=await protectStoredHistory(a.id,messages.rows);
+   return {id,messages:protectedMessages.reverse().map(({context_source_version_ids,...row})=>({...row,feedback_comment:typeof row.feedback_comment==='string'&&hasKnowledgeSecrets(row.feedback_comment)?null:row.feedback_comment})),
+    pendingActions:pending.rows.filter(p=>!hasKnowledgeSecrets(p.title)&&!hasKnowledgeSecrets(p.content)).map(p=>({...p,beforeContent:typeof p.beforeContent==='string'&&hasKnowledgeSecrets(p.beforeContent)?credentialHistoryPlaceholder:p.beforeContent}))};
  });
  app.delete('/conversations/:id',async(req,reply)=>{
    const actor=await requireActor(req);
@@ -125,7 +158,7 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
    const b=req.body as {message?:unknown}|undefined;
    if(typeof b?.message!=='string'||b.message.trim().length===0||b.message.length>4000) return reply.code(400).send({error:'Mensagem inválida'});
    const userMessage=b.message;
-   if(hasSecrets(userMessage)) return reply.code(422).send({error:'Possível credencial detectada. Remova senhas e tokens antes de enviar.'});
+   if(hasKnowledgeSecrets(userMessage)) return reply.code(422).send({error:'Possível credencial detectada. Remova senhas e tokens antes de enviar.'});
 
    // Idempotency-Key: optional header for client-controlled deduplication.
    // If provided, must be a valid UUID v4. Returns existing response if key was already processed.
@@ -147,7 +180,7 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
        const owned=await c.query('SELECT id FROM conversations WHERE id=$1 AND user_id=$2 FOR SHARE',[id,a.id]);
        if(!owned.rowCount)throw Object.assign(new Error('Conversa não encontrada'),{statusCode:404});
        const existing=await c.query(`SELECT u.content AS question,u.auth_revision AS question_revision,
-         m.id,m.content,m.sources,m.auth_revision AS answer_revision,
+         m.id,m.content,m.sources,m.context_source_version_ids,m.auth_revision AS answer_revision,
          (${inaccessibleContext} OR EXISTS (
            SELECT 1 FROM jsonb_array_elements(m.sources) AS source(value)
            WHERE NOT EXISTS (
@@ -169,6 +202,8 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
        if(cached.question_revision!==a.auth_revision||cached.answer_revision!==a.auth_revision||
           cached.question!==userMessage||!cached.id||cached.inaccessible)
          return reply.code(409).send({error:'Esta chave não pode ser reutilizada. Consulte o histórico ou inicie uma nova mensagem.'});
+       const [protectedReply]=await protectStoredHistory(a.id,[cached]);
+       if(protectedReply.content!==cached.content)return reply.code(409).send({error:'Resposta anterior indisponível. Inicie uma nova mensagem.'});
        await recordTurnTelemetry({requestId:req.id,conversationId:id,userId:a.id,
          latencyMs:Date.now()-(req as any).telemetryStart,httpStatus:200,idempotentHit:true});
        return {id:cached.id,answer:cached.content,sources:cached.sources,pendingActions:[],idempotent:true};
@@ -177,7 +212,7 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
    // Retain a bounded older window for derived memory. Never reuse inaccessible
    // cited content or messages from an earlier authorization revision.
    // This is a read-time projection; the original message is retained for audit.
-   const previous=await query(`SELECT m.role,m.investigation_id,
+   const previous=await query(`SELECT m.role,m.investigation_id,m.sources,m.context_source_version_ids,
       CASE WHEN ${inaccessibleContext} OR EXISTS (
         SELECT 1 FROM jsonb_array_elements(m.sources) AS source(value)
         WHERE NOT EXISTS (
@@ -194,6 +229,7 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
     FROM messages m
     WHERE m.conversation_id=$1 AND m.auth_revision=$2
     ORDER BY m.created_at DESC,m.id DESC LIMIT 60`,[id,a.auth_revision,a.id]);
+   previous.rows=await protectStoredHistory(a.id,previous.rows);
    const subjects=await listInvestigationSubjects(a,id);
    const budget=new AgentBudget();
    // Only visible subjects and a bounded recent context are sent to the
@@ -247,6 +283,8 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
      }:{})} :
        await runAgent(a,id,userMessage,history,undefined,undefined,{investigation:investigation??undefined,semantic,semanticTurnStatus:interpreted.status,budget,executeInterpretedLookup:interpreted.status==='accepted',continuesActiveSubject:!!investigation&&activeId===investigation.id,
          ...(semantic?.route==='uncertain'?{subjectCandidates:subjects.map(s=>s.topic).slice(0,12)}:{})});
+     if(hasKnowledgeSecrets(output.answer)||hasUnsafeStoredCitation(output.sources)||output.pendingActions.some(p=>[p.title,p.content,p.beforeContent??''].some(hasKnowledgeSecrets)))
+       throw Object.assign(new Error('Resposta bloqueada pela política de credenciais'),{statusCode:409});
      // Bounded categorical and numeric diagnostic signal. Never log prompts, document excerpts or secrets.
      if(output.metrics)req.log.info({agent:output.metrics},'Agent turn finished');
      // Hold a shared account lock while saving the reply. Permission changes
@@ -273,7 +311,7 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
        // Serializing on each cited document prevents an archived or superseded
        // procedure being presented as current after the model has responded.
        for(const source of sources){
-         const live=await c.query(`SELECT d.id FROM documents d
+         const live=await c.query(`SELECT d.id,d.title,v.content FROM documents d
            JOIN document_versions v ON v.document_id=d.id AND v.id=$2
            JOIN spaces s ON s.id=d.space_id
            LEFT JOIN space_grants g ON g.space_id=s.id AND g.user_id=$3
@@ -284,6 +322,9 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
            FOR SHARE OF d`,[source.documentId,source.versionId,a.id,source.historical===true]);
          if(!live.rowCount)
            throw Object.assign(new Error('Fonte arquivada ou atualizada durante a resposta'),{statusCode:409});
+         const material=live.rows[0];
+         if(hasKnowledgeSecrets(material.title)||projectKnowledgeContent(material.content)===null||containsAccessSecret(output.answer,material.content)||containsAccessSecret(JSON.stringify(source),material.content))
+           throw Object.assign(new Error('Fonte indisponível pela política de credenciais'),{statusCode:409});
        }
        const result=await c.query(`INSERT INTO messages(conversation_id,role,content,sources,auth_revision,investigation_id,context_source_version_ids,reply_to_message_id)
          VALUES($1,'assistant',$2,$3,$4,$5,$6::uuid[],$7) RETURNING id`,

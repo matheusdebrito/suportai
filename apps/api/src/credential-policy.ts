@@ -68,12 +68,26 @@ export function hasKnowledgeSecrets(text:string):boolean{
 export function projectKnowledgeContent(content:string):string|null{
  if(hasInfrastructureSecrets(content))return null;
  const note=parseAccessNote(content);
- if(note)return note.quote??null;
+ if(note)return note.quote&&!containsAccessSecret(note.quote,content)?note.quote:null;
  return hasKnowledgeSecrets(content)?null:content;
 }
 export function safeKnowledgeSource<T extends {title:string;content:string;completeDocument?:boolean;excerpts?:string[]}>(source:T):T|null{
  if(hasKnowledgeSecrets(source.title))return null;
  const content=projectKnowledgeContent(source.content);
- if(content===null||source.excerpts?.some(hasKnowledgeSecrets))return null;
+ if(content===null||containsAccessSecret(source.title,source.content)||source.excerpts?.some(text=>hasKnowledgeSecrets(text)||containsAccessSecret(text,source.content)))return null;
  return content===source.content?source:{...source,content,completeDocument:false};
+}
+
+/** A known private value from an access record must not survive projection
+ * under a different label or as an unlabelled response. */
+export function containsAccessSecret(text:string,original:string):boolean{
+ const values=parseAccessNote(original)?.privateValues??[];
+ const normalized=text.toLocaleLowerCase('pt-BR');
+ return values.some(value=>normalized.includes(value.toLocaleLowerCase('pt-BR')));
+}
+
+export function hasUnsafeStoredCitation(value:unknown):boolean{
+ if(!Array.isArray(value))return true;
+ return value.some(source=>!source||typeof source.title!=='string'||hasKnowledgeSecrets(source.title)||
+  (source.excerpts!==undefined&&(!Array.isArray(source.excerpts)||source.excerpts.some((text:unknown)=>typeof text!=='string'||hasKnowledgeSecrets(text)))));
 }

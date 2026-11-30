@@ -1,4 +1,4 @@
-import {hasSecrets} from './knowledge.js';
+import {hasKnowledgeSecrets} from './knowledge.js';
 export type HistoryMessage={role:'user'|'assistant';content:string};
 
 export type ConversationMemory={
@@ -28,7 +28,7 @@ export function buildConversationMemory(
   for(const message of [...latest].reverse()){
    if(message.role!==role)continue;
    const text=message.content.replace(/\s+/g,' ').trim();
-   if(text.length<5||hasSecrets(text))continue;
+   if(text.length<5||hasKnowledgeSecrets(text))continue;
    const snippet=text.slice(0,maxLen);
    const key=snippet.toLocaleLowerCase('pt-BR');
    if(seen.has(key))continue;

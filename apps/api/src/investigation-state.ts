@@ -1,6 +1,6 @@
 import {pool,transaction} from './db.js';
 import {validDocumentId} from './agent-knowledge-tools.js';
-import {hasSecrets} from './knowledge.js';
+import {hasKnowledgeSecrets} from './knowledge.js';
 import {validInvestigationProgress,progressSourceVersions,type InvestigationProgress} from './investigation-progress.js';
 import {requireCurrentActor,type Actor} from './security.js';
 import type {PoolClient} from 'pg';
@@ -57,7 +57,7 @@ export async function listInvestigationSubjects(actor:Actor,conversationId:strin
   const result=await pool.query<InvestigationSubject>(`SELECT i.id,i.topic,i.equipment_or_system AS "equipmentOrSystem",i.environment,i.support_preference AS "supportPreference"
     FROM investigations i JOIN users u ON u.id=i.user_id WHERE ${visibleInvestigation}
     ORDER BY i.last_activity_at DESC,i.id DESC LIMIT 40`,[actor.id,conversationId,actor.auth_revision,actor.role]);
-  return result.rows;
+  return result.rows.filter(subject=>![subject.topic,subject.equipmentOrSystem??'',subject.environment??''].some(hasKnowledgeSecrets));
 }
 
 export async function readInvestigationState(actor:Actor,conversationId:string,id:string):Promise<InvestigationState|null>{
@@ -80,6 +80,7 @@ export async function readInvestigationState(actor:Actor,conversationId:string,i
   const row=result.rows[0];
   if(!row)return null;
   const {progress,...state}=row;
+  if([state.topic,state.equipmentOrSystem??'',state.environment??'',...state.reportedFacts,...state.hypotheses,...state.openQuestions,...state.tests.flatMap(test=>[test.content,test.result??''])].some(hasKnowledgeSecrets))return null;
   if(progress===null||progress===undefined)return state;
   if(!validInvestigationProgress(progress)||progressSourceVersions(progress).some(id=>!state.sourceVersionIds.includes(id)))return null;
   return {...state,progress};
@@ -113,7 +114,7 @@ export async function saveInvestigationState(
     throw Object.assign(new Error('Estado de investigação inválido'),{statusCode:400});
   }
   const text=[draft.topic,...details,...notes.flatMap(note=>[note.content,note.result])].join('\n');
-  if(hasSecrets(text) || /(?:^|\n)\s*%PDF-/.test(text)){
+  if(hasKnowledgeSecrets(text) || /(?:^|\n)\s*%PDF-/.test(text)){
     throw Object.assign(new Error('Possível credencial ou conteúdo bruto de PDF no estado da investigação'),{statusCode:422});
   }
 

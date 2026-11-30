@@ -31,6 +31,34 @@ if(!process.env.TEST_DATABASE_URL){
   if(process.env.DATABASE_URL!==process.env.TEST_DATABASE_URL)throw new Error('Investigation chat tests require DATABASE_URL to equal TEST_DATABASE_URL');
   after(()=>pool.end());
 
+  test('stored credential disclosure is blocked in history, replay and subsequent context',async()=>{
+    const {actor,headers}=await createSession();
+    const source=await createPublishedSource(actor.id,'SHARED');
+    const seen:string[]=[];
+    const app=await buildApp({agentResponder:async(_actor,_conversation,_message,history)=>{
+      seen.push(...history.map(entry=>entry.content));
+      return {answer:'Resposta simulada.',sources:[],pendingActions:[]};
+    }});
+    try{
+      const conversation=await openConversation(app,headers);
+      const key=randomUUID();
+      await query('UPDATE document_versions SET content=$2 WHERE id=$1',[source.version,'IP: 192.0.2.15; senha: fixture-short']);
+      const user=await query("INSERT INTO messages(conversation_id,role,content,auth_revision,idempotency_key) VALUES($1,'user','Oi',0,$2) RETURNING id",[conversation,key]);
+      await query("INSERT INTO messages(conversation_id,role,content,auth_revision,sources,reply_to_message_id) VALUES($1,'assistant',$2,0,$3,$4)",[conversation,'fixture-short',JSON.stringify([{documentId:source.document,versionId:source.version,versionNumber:1,title:'Fonte sintética',ordinal:0,excerpts:['IP: 192.0.2.15']}]),user.rows[0].id]);
+      const history=await app.inject({method:'GET',url:`/conversations/${conversation}`,headers});
+      assert.equal(history.statusCode,200);assert.doesNotMatch(history.body,/fixture-short/);
+      assert.match(history.body,/revisão de credenciais/);
+      const replay=await app.inject({method:'POST',url:`/conversations/${conversation}/messages`,headers:{...headers,'idempotency-key':key},payload:{message:'Oi'}});
+      assert.equal(replay.statusCode,409);assert.doesNotMatch(replay.body,/fixture-short/);
+      const next=await postTurn(app,headers,conversation,'Oi, tudo bem?');
+      assert.equal(next.statusCode,200,next.body);assert.ok(seen.every(text=>!text.includes('fixture-short')));
+    }finally{
+      await app.close();
+      await query('DELETE FROM documents WHERE id=$1',[source.document]);
+      await query('DELETE FROM users WHERE id=$1',[actor.id]);
+    }
+  });
+
   test('chat resumes an investigation outside the last 60 messages and keeps different subjects apart',async()=>{
     const {actor,headers}=await createSession();
     const printerSource=await createPublishedSource(actor.id,'SHARED');

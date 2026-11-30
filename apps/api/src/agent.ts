@@ -2,7 +2,7 @@ import {client} from './llm.js';
 import {query,transaction} from './db.js';
 import {spacePermission,requireCurrentActor,type Actor} from './security.js';
 import {searchKnowledge,type Source} from './retrieval.js';
-import {hasSecrets,hasInfrastructureSecrets,hasKnowledgeSecrets,safeKnowledgeSource,requestsPasswordValue} from './credential-policy.js';
+import {hasSecrets,hasInfrastructureSecrets,hasKnowledgeSecrets,safeKnowledgeSource,requestsPasswordValue,containsAccessSecret} from './credential-policy.js';
 import type OpenAI from 'openai';
 import {buildConversationMemory,memoryMessage} from './conversation-memory.js';
 import {getPublishedDocument,getVisibleDocumentVersions,documentToSource,validDocumentId} from './agent-knowledge-tools.js';
@@ -129,11 +129,12 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    return result;
  };
  const done=(result:AgentOutput,reason:AgentStopReason):AgentOutput=>{
-   if(hasKnowledgeSecrets(result.answer)||result.sources.some(s=>!safeKnowledgeSource(s))||result.pendingActions.some(p=>[p.title,p.content,p.beforeContent??''].some(hasKnowledgeSecrets))){
+   const safeSources=result.sources.map(s=>safeKnowledgeSource(s));
+   if(hasKnowledgeSecrets(result.answer)||result.sources.some(s=>containsAccessSecret(result.answer,s.content))||safeSources.some(s=>s===null)||result.pendingActions.some(p=>[p.title,p.content,p.beforeContent??''].some(hasKnowledgeSecrets))){
      completeProcedureVerified=false;
      result={answer:'Não posso fornecer ou confirmar credenciais. Consulte o canal autorizado de suporte.',sources:[],pendingActions:[]};
      reason='unsafe_answer';
-   }
+   }else result={...result,sources:safeSources.filter((s):s is Source=>s!==null)};
    return ({
    ...result,metrics:{...budget.metrics(reason),...plan.metrics(),verifierChecks,verifierRejections,verifierRepairs,sourceAlignedReviews,entailmentChecks,entailmentRejections,plannedResponses,plannedResponseRejections,plannedResponseAccepted,interpretedLookups,memoryProposalsDiscarded,completeProcedureVerified,recoverySearches,literalFallbacks,adaptiveRewrites,nonclaimsRemoved,unsupportedUnits,supportPreference:preference,
      ...(options.semanticTurnStatus?{semanticTurnStatus:options.semanticTurnStatus}:{}),...(semantic?{semanticRoute:semantic.route,semanticIntent:semantic.intent,semanticObservations:semantic.observations.length,semanticResponseGoal:responseGoalOf(semantic)}:{}),

@@ -1,6 +1,6 @@
 import { query } from './db.js';
 import { embedText } from './llm.js';
-import {hasSecrets,projectKnowledgeContent,safeKnowledgeSource} from './credential-policy.js';
+import {hasKnowledgeSecrets,projectKnowledgeContent,safeKnowledgeSource} from './credential-policy.js';
 import type { Actor } from './security.js';
 export type Source={documentId:string;versionId:string;versionNumber:number;title:string;ordinal:number;content:string;score:number;historical?:true;completeDocument?:boolean;excerpts?:string[]};
 export type Candidate=Source&{semantic:number};
@@ -73,7 +73,7 @@ export async function retrieveKnowledgeCandidates(actor:Actor,text:string,limit:
   if(!Number.isFinite(semanticCandidateMinimum)||semanticCandidateMinimum<0||semanticCandidateMinimum>1)throw new Error('Invalid candidate semantic minimum');
   // Check the complete input before truncation. Model-generated search
   // queries are untrusted and must never forward credentials to embeddings.
-  if(hasSecrets(text))return [];
+  if(hasKnowledgeSecrets(text))return [];
   const safe=text.trim().slice(0,500);
   if(!safe) return [];
   const relaxed=relaxedLexicalQuery(safe);
@@ -127,7 +127,7 @@ export function expandCandidateContext(ranked:Source[],adjacent:Source[],cap:num
  return result;
 }
 export async function searchKnowledge(actor:Actor,text:string,limit=5):Promise<Source[]>{
- if(hasSecrets(text)||!text.trim())return [];
+ if(hasKnowledgeSecrets(text)||!text.trim())return [];
  let vector:string|null=null;
  try{const embedding=await embedText(text.trim().slice(0,500));vector=embedding?JSON.stringify(embedding):null;}
  catch{ /* Textual fallback. */ }

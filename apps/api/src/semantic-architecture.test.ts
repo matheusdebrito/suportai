@@ -486,3 +486,11 @@ test('the interpreter receives only bounded context for visible subjects and the
  assert.equal(calls[0].response_format.json_schema.name,'semantic_turn_v2');
  assert.equal(calls[0].response_format.json_schema.schema.required.includes('focused'),false);
 });
+
+
+test('mentioning a different system as context does not veto the active investigation',()=>{
+ const otherId=randomUUID();
+ const current:SemanticTurnInput={message:'O erro persiste, mesmo depois de fechar o ERP de laboratório.',subjects:[{id:caseId,topic:'Impressora'},{id:otherId,topic:'ERP de laboratório'}],activeId:caseId,history:[]};
+ const decision=semantic({investigationId:caseId,query:'impressora erro persistente'});
+ assert.equal(parseSemanticTurn(decision,current)?.investigationId,caseId);
+});

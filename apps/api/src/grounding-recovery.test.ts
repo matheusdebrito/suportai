@@ -39,7 +39,8 @@ test('focused fallback returns an authorized non-secret value, never a password'
  const focused=focusedGroundingFallback('A porta pode ser 5070?', [{...source,content:'3. Porta: 5070.\n4. Account Active: YES'}]);
  assert.ok(focused);
  assert.equal(focused.answer,'Porta: 5070. [1]');
- assert.deepEqual(focused.sources[0].excerpts,['3. Porta: 5070.']);
+ assert.deepEqual(focused.sources[0].excerpts,['Porta: 5070.']);
+ assert.ok(focused.sources[0].content.includes(focused.sources[0].excerpts![0]));
  assert.equal(focusedGroundingFallback('A porta pode ser 5071?', [{...source,content:'Porta: 5070.'}]),null);
  assert.equal(focusedGroundingFallback('Qual a porta?', [{...source,historical:true,content:'Porta: 5070.'}]),null);
  assert.equal(focusedGroundingFallback('A senha pode ser fixture-short?', [{...source,content:'Use a senha padrão fixture-short.'}]),null);

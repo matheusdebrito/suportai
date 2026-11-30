@@ -37,3 +37,16 @@ test('a pending question is eligible only for the exact last delivered reply; st
  assert.equal(pendingMatchesReply(p,undefined),false);
  assert.equal(proposedProgress(resolve({previousResult:{outcome:'reported_success',quote:'Sim'}},false),snapshot,'Sim',{...p,pending:null}).valid,false);
 });
+
+
+test('progress retains four recent reports without turning a failure into a success',()=>{
+ let state=proposedProgress(resolve(null),snapshot,'Me ajude').state!;
+ for(let i=0;i<5;i++){
+  const quote='Resultado '+i;
+  const next=proposedProgress(resolve({previousResult:{outcome:i%2?'reported_success':'reported_failure',quote}}),snapshot,quote,state);
+  assert.equal(next.valid,true);
+  state=next.state!;
+ }
+ assert.deepEqual(state.reports.map(report=>report.quote),['Resultado 1','Resultado 2','Resultado 3','Resultado 4']);
+ assert.equal(state.reports.at(-1)?.outcome,'reported_failure');
+});
