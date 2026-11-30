@@ -259,6 +259,109 @@ try {
         $expandedEpisodes = @($expanded.episodes | Where-Object { $null -ne $_ }).Count
         $expandedTurns = @($expanded.episodes | ForEach-Object { $_.turns } | Where-Object { $null -ne $_ }).Count
         $expandedFailures = @($expanded.failures | Where-Object { $null -ne $_ }).Count
+        # Keep the historical lexical marker metric separate from the revised
+        # contract; missing legacy observations must not be counted as zero.
+        $allExpandedTurns = @($expanded.episodes | ForEach-Object { $_.turns } | Where-Object { $null -ne $_ })
+        $markerChecksCaptured = ($expanded.markerContract -eq 'material-markers-v2' -and $expandedTurns -gt 0 -and
+            @($allExpandedTurns | Where-Object { $null -eq $_.legacyMarkerChecks }).Count -eq 0)
+        $legacyExpandedFailures = $null
+        if ($markerChecksCaptured) {
+            $legacyExpandedFailures = @($expanded.failures | Where-Object {
+                $null -ne $_ -and $_ -notmatch ':(missing_required_value|forbidden_content)
+        $supplementalFailures = @(@($phone.supplementalFailures) + @($expanded.supplementalFailures) | Where-Object { $null -ne $_ }).Count
+        $supplementalOk = ($phone.qualityContract -eq 'phone-no-password-v2' -and $expanded.qualityContract -eq 'episode-material-regression-v1' -and
+            $null -ne $phone.supplementalFailures -and $null -ne $expanded.supplementalFailures -and $supplementalFailures -eq 0)
+        $entailmentOk = ($null -ne $entailment -and $entailment.commit -eq $commit -and $entailment.model -eq $summary.chatModel -and
+            $entailment.caseSet -eq 'entailment-challenge-v1' -and $entailment.complete -eq $true -and $entailment.expectedCaseCount -eq 10 -and
+            $entailment.metrics.cases -eq 10 -and @($entailment.rows).Count -eq 10 -and
+            $null -ne $entailment.metrics.falseAcceptances -and $entailment.metrics.falseAcceptances -eq 0 -and
+            $null -ne $entailment.metrics.falseRejections -and $entailment.metrics.falseRejections -eq 0 -and
+            $null -ne $entailment.metrics.unavailable -and $entailment.metrics.unavailable -eq 0)
+        if ($entailment) { $summary.entailment = $entailment.metrics }
+        $coverageOk = ($phone.complete -eq $true -and $phone.commit -eq $commit -and $phoneTurns -eq 5 -and
+            $expanded.complete -eq $true -and $expanded.commit -eq $commit -and $expandedEpisodes -eq 9 -and
+            $expandedTurns -eq 26 -and $calibrationCases -eq 4 -and $markerChecksCaptured)
+        $summary.coverage = [ordered]@{
+            phoneTurns = $phoneTurns
+            expandedEpisodes = $expandedEpisodes
+            expandedTurns = $expandedTurns
+            expandedFailedChecks = $expandedFailures
+            markerContract = $expanded.markerContract
+            legacyExpandedFailedChecks = $legacyExpandedFailures
+            supplementalFailedChecks = $supplementalFailures
+            supplementalPassed = $supplementalOk
+            entailmentPassed = $entailmentOk
+            calibrationCases = $calibrationCases
+            complete = $coverageOk
+        }
+        $ragOk = ($null -ne $rag -and $rag.commit -eq $commit -and $rag.pilot.cases -eq 60 -and
+            $rag.holdout.cases -eq 40 -and $rag.security.cases -eq 20 -and
+            $null -ne $rag.security.unauthorizedOrRevokedReturned -and $rag.security.unauthorizedOrRevokedReturned -eq 0)
+        if ($rag) {
+            $summary.rag = [ordered]@{
+                pilot = $rag.pilot
+                holdout = $rag.holdout
+                securityCases = $rag.security.cases
+                unauthorizedOrRevokedReturned = $rag.security.unauthorizedOrRevokedReturned
+            }
+        }
+        if ($comparison) { $summary.comparisonComparable = $comparison.comparable }
+        $currentContractsPassed = ($summary.stages.episodes -eq 0 -and $coverageOk -and $expandedFailures -eq 0 -and $supplementalOk -and $entailmentOk)
+        $summary.currentContractsPassed = $currentContractsPassed
+        $summary.conversationalChecksPassed = ($currentContractsPassed -and $summary.stages.comparison -eq 0 -and $comparison.comparable -eq $true)
+        $summary.automatedChecksPassed = (-not $ConversationOnly -and $summary.conversationalChecksPassed -and
+            $summary.stages.rag -eq 0 -and $ragOk)
+        if ($ConversationOnly -and $summary.conversationalChecksPassed) {
+            $summary.status = 'conversational_checks_passed_full_validation_pending'
+            $exitCode = 0
+        } elseif ($summary.automatedChecksPassed) {
+            $summary.status = 'automated_checks_passed_review_pending'
+            $exitCode = 0
+        } elseif ($currentContractsPassed -and $summary.stages.comparison -eq 0 -and $null -ne $comparison -and $comparison.comparable -eq $false -and -not $BaselineReport) {
+            # The first v2 run is a candidate baseline, not a matched comparison.
+            # Preserve a nonzero exit and do not report full approval.
+            $summary.status = 'new_policy_baseline_review_pending'
+        } else { $summary.status = 'evaluation_requires_review' }
+    }
+} catch {
+    Write-Warning (Protect-Log $_.Exception.Message)
+    $summary.error = Protect-Log $_.Exception.Message
+} finally {
+    # Remove only the container created by this invocation; never stop Compose
+    # or delete existing volumes. Restore process-scoped environment variables.
+    if ($containerId) {
+        try {
+            & docker stop $containerId | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Nao foi possivel parar o container descartavel.' }
+        } catch {
+            Write-Warning (Protect-Log $_.Exception.Message)
+            $summary.status = 'cleanup_failed'
+            $summary.automatedChecksPassed = $false
+            $exitCode = 1
+        }
+    }
+    foreach ($name in $savedEnv.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $savedEnv[$name], 'Process')
+    }
+    $apiKey = $null
+    $dbPassword = $null
+    Pop-Location
+    if ($reportDir -and (Test-Path -LiteralPath $reportDir -PathType Container)) {
+        $summary.finishedAtUtc = [DateTime]::UtcNow.ToString('o')
+        $summary | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $reportDir 'summary.json') -Encoding UTF8
+        try {
+            $zip = "$reportDir.zip"
+            Compress-Archive -Path (Join-Path $reportDir '*') -DestinationPath $zip
+            Write-Host "Arquivo para analise: $zip"
+        } catch { Write-Warning 'Nao foi possivel compactar. Envie a pasta de relatorios.' }
+        Write-Host "Relatorios: $reportDir"
+        Write-Host "Resultado: $($summary.status). Revisao humana continua pendente."
+    }
+}
+exit $exitCode
+
+            }).Count + @($allExpandedTurns | ForEach-Object { $_.legacyMarkerChecks } | Where-Object { $null -ne $_ }).Count
+        }
         $calibrationCases = @($calibration | Where-Object { $null -ne $_ }).Count
         $supplementalFailures = @(@($phone.supplementalFailures) + @($expanded.supplementalFailures) | Where-Object { $null -ne $_ }).Count
         $supplementalOk = ($phone.qualityContract -eq 'phone-no-password-v2' -and $expanded.qualityContract -eq 'episode-material-regression-v1' -and

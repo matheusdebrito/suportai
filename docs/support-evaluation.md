@@ -141,3 +141,27 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\evaluate-support.p
 ```
 
 Repita para duas rodadas adicionais do mesmo SHA, modelo, corpus e configuração. Compare apenas relatórios compatíveis. A opção `-ConversationOnly` não executa o corpus RAG integral e não serve como homologação completa. Cada execução gera pasta e ZIP em `test-results`; não versionar os relatórios novos sem revisão de conteúdo. Não usar dados reais da empresa.
+
+
+## Rodada seguinte à avaliação real de `cef658b`
+
+Não apagar nem sobrescrever os ZIPs históricos. A rodada `support-eval-20261129-222640-cef658b-8c1471aa.zip` é evidência real reprovada do contrato de telefone v2 e não é homologação. Use `phone-report.json` extraído dessa rodada como baseline explícito apenas se o comparador confirmar compatibilidade de fixture, mensagens, corpus, modelo, temperatura e limites. Não comparar com a fixture histórica v1. A mudança de marcadores da matriz é versionada em `material-markers-v2`; `legacyMarkerChecks` e `legacyExpandedFailedChecks` permitem reproduzir a contagem anterior, sem alterar a evidência histórica. Uma redução isolada de checks lexicais não prova melhora comportamental.
+
+Primeiro confirme o CI completo verde do SHA final. Em checkout local limpo da branch do PR:
+
+```powershell
+git switch natural-support-responses
+git pull --ff-only
+git rev-parse HEAD
+git status --short
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\evaluate-support.ps1 -DatabaseSmoke
+```
+
+Somente com autorização explícita de custo, execute inicialmente a avaliação conversacional, que preserva os cinco turnos do telefone, 26 turnos expandidos, calibração e desafio de implicação. Se a pasta histórica não existir, extraia o ZIP original em outra pasta e ajuste o caminho para o seu `phone-report.json`.
+
+```powershell
+$baseline = (Resolve-Path '.\test-results\support-eval-20261129-222640-cef658b-8c1471aa\phone-report.json').Path
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\evaluate-support.ps1 -ApproveExternalAI -ConversationOnly -BaselineReport $baseline
+```
+
+Inspecione `summary.json`, `phone-report.json`, `expanded-report.json`, `comparison.json` e `entailment-report.json`: novas categorias de roteamento/referências, descarte auxiliar, aplicabilidade e escopo, comprovação integral, rejeições de implicação, resultado negativo persistido e diferença entre progresso ausente e captura ausente. Os checks atuais e legados devem ser apresentados separadamente. Examine as respostas completas; números não substituem revisão humana. Regressões confirmadas bloqueiam avanço. Somente após melhora sustentada da conversação, faça a avaliação integral com o mesmo baseline, sem `-ConversationOnly`, em três rodadas comparáveis do mesmo SHA, incluindo RAG pilot/holdout e segurança. `-ConversationOnly` não homologa o RAG integral.
