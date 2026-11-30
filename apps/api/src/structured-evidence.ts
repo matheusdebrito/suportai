@@ -41,7 +41,13 @@ export function contradictsStructuredNotation(statement:string,quotes:readonly s
  if(!relevant.length)return false;
  return !relevant.some(item=>{
   if(actual.checked!==undefined&&(item.checked===undefined||actual.checked!==item.checked))return false;
-  if(actual.kind==='field')return item.kind==='field'&&sameValue(actual.value,item.value);
+  if(actual.kind==='field'){
+   if(item.kind!=='field')return false;
+   // Longer descriptive values are prose, not reliable atomic assignments.
+   // Preserve the independent entailment check for their paraphrases.
+   if(item.value.split(/\s+/u).length>4)return true;
+   return sameValue(actual.value,item.value);
+  }
   return true;
  });
 }

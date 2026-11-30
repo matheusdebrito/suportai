@@ -165,6 +165,13 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  let clarificationRecoveryAttempted=false;
  let synthesisRecoveryAttempted=false;
  let rejectedPlanFingerprint:string|undefined;
+ // Remember exact rejected assertions and supporting excerpts across the
+ // single bounded repair. Changing progress/coverage or citation order is
+ // not a correction. New wording or materially new evidence still receives
+ // the full independent review.
+ const rejectedEntailmentUnits=new Set<string>();
+ const entailmentUnitKey=(unit:import('./grounding-entailment.js').EntailmentUnit)=>
+   JSON.stringify([unit.statement.trim(),[...new Set(unit.quotes.map(q=>q.trim()))].sort()]);
  const olderMemory=buildConversationMemory(history);
  const tryFallback=(reason:GroundingFailure|AgentStopReason):AgentOutput|null=>{
    const all=[...sources,...historicalSources];
@@ -463,7 +470,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
            if(memoryIssue)memoryProposalsDiscarded++;
            let review:GroundingResult=local.result;
            const fingerprint=JSON.stringify({plan:proposed.plan,evidence:reviewSnapshot.catalog});
-           if(rejectedPlanFingerprint===fingerprint)review={verdict:'unsupported',reason:'repeated_rejected_plan'};
+           if(rejectedPlanFingerprint===fingerprint||local.entailmentUnits.some(unit=>rejectedEntailmentUnits.has(entailmentUnitKey(unit))))review={verdict:'unsupported',reason:'repeated_rejected_plan'};
            if(process.env.NODE_ENV==='test'){
              const safePlan=!hasKnowledgeSecrets(proposed.answer)?proposed.plan:undefined;
              options.evaluationPlanObserver?.({phase:review.verdict==='supported'?'review_ready':'local_rejected',
@@ -508,7 +515,10 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
            }
            failure=review.reason;issue=review.issue;
            // Only bounded IDs and categorical issues reach repair; the original proposal and catalog are already in context.
-           if(failure==='entailment_rejected')entailmentRepair=lastEntailmentDiagnostics.map(d=>({...d,refs:[...proposed!.plan.units[d.unit-1].refs]}));
+           if(failure==='entailment_rejected'){
+              entailmentRepair=lastEntailmentDiagnostics.map(d=>({...d,refs:[...proposed!.plan.units[d.unit-1].refs]}));
+              for(const unit of local.entailmentUnits)if(lastEntailmentDiagnostics.some(d=>d.unit===unit.unit))rejectedEntailmentUnits.add(entailmentUnitKey(unit));
+            }
            if(['model_rejected','conflicting_evidence','entailment_rejected','unsupported_literal','incomplete_procedure'].includes(failure))rejectedPlanFingerprint=fingerprint;
          }
        }

@@ -345,3 +345,28 @@ test('a rejected redundant clarification never becomes a generic unreviewed ques
  assert.deepEqual(out.sources,[]);
  assert.doesNotMatch(out.answer,/Qual detalhe|\?/);
 });
+
+test('changing only proposed coverage cannot rehabilitate a rejected unsupported unit',async()=>{
+ const doc=source('Inspeção','Confira a luz de estado.');
+ const calls:any[]=[];
+ const out=await respond(actor,randomUUID(),'Como inspeciono?',[],scripted([
+  req=>plan('Confira a luz de estado depois de reiniciar o painel.',[catalog(req)[0].spans[0].id]),
+  req=>review(req),()=>assistant({u1:'invented_condition'}),
+  req=>plan('Confira a luz de estado depois de reiniciar o painel.',[catalog(req)[0].spans[0].id],'partial')
+ ],calls),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(calls.length,4);assert.equal(out.metrics?.verifierFailures?.repeated_rejected_plan,1);
+ assert.deepEqual(out.sources,[]);assert.doesNotMatch(out.answer,/reiniciar o painel/);
+});
+test('repair can preserve a useful supported unit and disclose the missing coverage',async()=>{
+ const doc=source('Inspeção','Confira a luz de estado.');
+ const calls:any[]=[];
+ const out=await respond(actor,randomUUID(),'Como inspeciono e concluo a etapa?',[],scripted([
+  req=>plan('Confira a luz de estado e reinicie o painel.',[catalog(req)[0].spans[0].id]),
+  req=>review(req),()=>assistant({u1:'undocumented_action'}),
+  req=>plan('Confira a luz de estado.',[catalog(req)[0].spans[0].id],'partial'),
+  req=>review(req,'accepted_partial')
+ ],calls),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.plannedResponseAccepted,1);assert.equal(out.metrics?.knowledgeSufficiency,'partial');
+ assert.equal(out.metrics?.completeProcedureVerified,false);assert.match(out.answer,/Confira a luz de estado/);
+ assert.match(out.answer,/limita à parte documentada/);assert.doesNotMatch(out.answer,/reinicie/);
+});

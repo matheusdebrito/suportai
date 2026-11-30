@@ -50,3 +50,7 @@ test('generic explicit assignments and checkbox markers cannot silently change a
  assert.equal(unsupportedConfigurationField('- [ ] Sincronização externa',['- [ ] Sincronização externa']),false);
  assert.equal(unsupportedConfigurationField('Escolha conforme necessidade.',['- [ ] Sincronização externa']),false); // semantic audit, not a literal comparison
 });
+
+test('descriptive prose following a label is evaluated semantically, not forced into literal assignment',()=>{
+ assert.equal(unsupportedConfigurationField('Procedimento: confira se a luz está acesa.',['Procedimento: verifique se a luz de estado está acesa.']),false);
+});
