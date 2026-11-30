@@ -26,7 +26,7 @@ test('entailment contract is strict, complete and keyed by server units',()=>{
 test('independent audit rejects unsupported causal claims even if adjacent paraphrases are faithful',async()=>{
  const calls:any[]=[],budget=new AgentBudget();
  const result=await reviewEntailment(provider(JSON.stringify({u2:'entailed',u4:'unsupported'}),calls),budget,units);
- assert.deepEqual(result,{status:'unsupported',attempted:true,rejectedUnits:[4],usageObserved:true});
+ assert.deepEqual(result,{status:'unsupported',attempted:true,rejectedUnits:[4],diagnostics:[{unit:4,issue:'unsupported'}],usageObserved:true});
  assert.equal(budget.steps,1);assert.equal(budget.promptTokens,30);assert.equal(budget.completionTokens,12);
  assert.deepEqual(JSON.parse(calls[0].messages[1].content),units.map(u=>({key:'u'+u.unit,statement:u.statement,quotes:u.quotes})));
 });
@@ -35,4 +35,13 @@ test('incomplete or unavailable audit fails closed and consumes no unallocated m
  assert.deepEqual(await reviewEntailment(provider('{}',calls),budget,units),{status:'unavailable',attempted:true,rejectedUnits:[],usageObserved:true});
  assert.deepEqual(await reviewEntailment(provider('{}',calls),budget,units),{status:'unavailable',attempted:false,rejectedUnits:[],usageObserved:false});
  assert.equal(calls.length,1);
+});
+
+test('categorical diagnostics preserve server unit identity and reject invented keys or categories',async()=>{
+ const budget=new AgentBudget();
+ const result=await reviewEntailment(provider(JSON.stringify({u2:'entailed',u4:'invented_condition'})),budget,units);
+ assert.deepEqual(result.diagnostics,[{unit:4,issue:'invented_condition'}]);
+ assert.equal(result.status,'unsupported');
+ assert.equal(parseEntailment({u2:'entailed',u4:'arbitrary explanation'},units),null);
+ assert.equal(parseEntailment({u2:'entailed',u5:'state_mismatch'},units),null);
 });

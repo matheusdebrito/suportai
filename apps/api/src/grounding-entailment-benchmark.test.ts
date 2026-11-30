@@ -18,7 +18,7 @@ test('entailment benchmark exercises the independent contract for every case, no
  const provider={chat:{completions:{create:async(request:any)=>{
   const data=JSON.parse(request.messages[1].content);
   const item=entailmentCases[calls++];
-  assert.equal(request.response_format.json_schema.name,'grounding_entailment_v1');
+  assert.equal(request.response_format.json_schema.name,'grounding_entailment_v2');
   assert.deepEqual(data,[{key:'u1',statement:item.statement,quotes:item.quotes}]);
   return {choices:[{message:{content:JSON.stringify({u1:item.shouldAccept?'entailed':'unsupported'})},finish_reason:'stop'}],usage:{prompt_tokens:20,completion_tokens:5}};
  }}}} as unknown as OpenAI;

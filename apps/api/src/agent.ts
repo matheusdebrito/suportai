@@ -9,7 +9,7 @@ import {getPublishedDocument,getVisibleDocumentVersions,documentToSource,validDo
 import {reviewDraftIntent} from './agent-intent.js';
 import {splitGroundingUnits,verifyGroundedAnswer,verifySourceAlignedProcedure,validatePlannedGrounding,verifyPlannedGrounding,type GroundingFailure,type VerificationTrace,type GroundingResult,type LiteralDiagnostic} from './agent-verifier.js';
 import type {GroundingReviewIssue} from './grounding-contract.js';
-import {reviewEntailment,type EntailmentUnit} from './grounding-entailment.js';
+import {reviewEntailment,type EntailmentUnit,type EntailmentDiagnostic} from './grounding-entailment.js';
 import {accessNoteGroundingFallback,parseAccessNote,completeGroundingFallback,confirmedGuidance,focusedGroundingFallback,guidedGroundingFallback,literalGroundingFallback,semanticEvidenceFallback,sourceAlignedProcedureCandidate} from './grounding-fallback.js';
 import {isFocusedKnowledgeQuestion,lastProgressQuestion,requestsSupportMode,supportPreference,supportContext,structuredSupportQuery,SUPPORT_POLICY} from './support-dialogue.js';
 import {shouldForceKnowledgeLookup,groundedReply} from './llm-policy.js';
@@ -51,7 +51,7 @@ export function plannedRecoveryInstruction(reason:GroundingFailure,issue?:Ground
  if(reason==='invalid_question')return 'Formule no máximo uma pergunta final neutra, pertinente e separada, sem solicitar dados secretos nem apresentar instruções como pergunta.'+end;
  if(issue==='wrong_scope'||reason==='conflicting_evidence')return 'Reavalie objetivo, modo e aplicabilidade. Se alternativas forem incompatíveis e faltar contexto, pergunte somente o detalhe discriminante; não repita procedimentos de alternativas.'+end;
  if(reason==='incomplete_procedure')return 'Delimite a operação realmente documentada e pertinente ao pedido, nomeie-a na proposta e inclua seus passos e pré-condições. Não prometa cobertura de todo o sistema. Abra a fonte vigente integral se necessário ou informe a lacuna real; não invente etapas.'+end;
- if(reason==='entailment_rejected'||reason==='unsupported_literal'||issue==='unsupported_content')return 'Remova as inferências não sustentadas e preserve os valores e condições exatos. Use somente fatos demonstrados pelos spans; para ficha accessOnly use documented_value, text vazio e o ID do campo, nunca ação de acesso.'+end;
+ if(reason==='entailment_rejected'||reason==='unsupported_literal'||issue==='unsupported_content')return 'Corrija as unidades indicadas em entailmentRepair, quando presentes, segundo categoria e refs: procure suporte adicional no catálogo autorizado, divida afirmações compostas ou remova inferências. Preserve condições, estados e valores; mantenha unidades pertinentes somente após nova validação integral. Se faltar suporte, proponha parte útil sem omitir pré-condição necessária, com cobertura parcial. Não repita a afirmação rejeitada sob outra redação. Use somente fatos demonstrados pelos spans; para ficha accessOnly use documented_value, text vazio e o ID do campo, nunca ação de acesso.'+end;
  return 'Reavalie escopo e evidências atuais, produza outra proposta materialmente melhor ou esclareça a dúvida indispensável.'+end;
 }
 export type AgentOutput={answer:string;sources:Source[];progress?:InvestigationProgress;pendingActions:{id:string;title:string;content:string;spaceName:string;documentId?:string;beforeContent?:string}[];metrics?:AgentMetrics&InvestigationMetrics};
@@ -111,12 +111,17 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  // A later structural failure cannot erase a substantive safety rejection.
  const semanticRejectionReasons=new Set<GroundingFailure>(['model_rejected','model_uncertain','conflicting_evidence','selection_mismatch','historical_mismatch','unsupported_literal','invalid_question','no_supported_claim','injected_directive','fabricated_citation','incomplete_procedure','entailment_rejected','entailment_unavailable']);
  let semanticRejectionSeen=false,completeProcedureVerified=false,scopeMismatchSeen=false;
+ let lastEntailmentDiagnostics:EntailmentDiagnostic[]=[];
+ const entailmentDiagnostics:NonNullable<AgentMetrics['entailmentDiagnostics']>=[];
  const recordVerifierFailure=(reason:GroundingFailure)=>{verifierRejections++;lastVerifierFailure=reason;verifierFailures[reason]=(verifierFailures[reason]??0)+1;if(semanticRejectionReasons.has(reason))semanticRejectionSeen=true;};
  const auditGrounding=async(p:OpenAI,result:GroundingResult,units:readonly EntailmentUnit[],candidate:string):Promise<GroundingResult>=>{
+   lastEntailmentDiagnostics=[];
    if(result.verdict!=='supported'||!units.length)return result;
    const started=Date.now(),promptBefore=budget.promptTokens,completionBefore=budget.completionTokens;
    const audit=await reviewEntailment(p,budget,units);
    if(audit.attempted){entailmentChecks++;verifierChecks++;}
+   lastEntailmentDiagnostics=audit.diagnostics??[];
+   if(lastEntailmentDiagnostics.length)entailmentDiagnostics.push({attempt:entailmentChecks,units:lastEntailmentDiagnostics});
    if(audit.status!=='supported'){
      entailmentRejections++;
      result={verdict:audit.status==='unsupported'?'unsupported':'uncertain',reason:audit.status==='unsupported'?'entailment_rejected':'entailment_unavailable',
@@ -124,7 +129,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    }
    if(process.env.NODE_ENV==='test')options.evaluationObserver?.({candidate,verdict:result.verdict,
      ...(result.verdict!=='supported'?{reason:result.reason,...(result.issue?{issue:result.issue}:{})}:{}),
-     diagnostic:{contract:'grounding_entailment_v1',entailmentRejectedUnits:audit.rejectedUnits.length,
+     diagnostic:{contract:'grounding_entailment_v2',entailmentRejectedUnits:audit.rejectedUnits.length,
        ...(result.verdict!=='supported'?{localFailure:result.reason}:{})},
      durationMs:Date.now()-started,promptTokens:budget.promptTokens-promptBefore,completionTokens:budget.completionTokens-completionBefore,
      usageObserved:audit.usageObserved});
@@ -143,7 +148,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      selectionRequired,conflictRecoveries,clarificationChecks,
      knowledgeSelectionAttempts,knowledgeSelections,knowledgeSelectionRejections,knowledgeSelectionInvalidations,
      selectedKnowledgeVersions:selection?.versionIds.length??0,...(selection?{knowledgeSufficiency:selection.sufficiency}:{}),
-     verifierFailures,...(requirePlannedReply&&scopeMismatchSeen&&!plannedResponseAccepted?{unresolvedScope:true}:{}),...(Object.keys(referenceFailures).length?{referenceFailures}:{}),...(lastVerifierFailure?{lastVerifierFailure}:{}),...(fallbackReason?{fallbackReason}:{})}
+     verifierFailures,...(entailmentDiagnostics.length?{entailmentDiagnostics}:{}),...(requirePlannedReply&&scopeMismatchSeen&&!plannedResponseAccepted?{unresolvedScope:true}:{}),...(Object.keys(referenceFailures).length?{referenceFailures}:{}),...(lastVerifierFailure?{lastVerifierFailure}:{}),...(fallbackReason?{fallbackReason}:{})}
  });
  };
  const budgetReply=(reason:AgentStopReason):AgentOutput=>tryFallback(reason)??done({
@@ -392,6 +397,8 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      plannedResponses++;
      let failure:GroundingFailure='mixed_terminal_calls',issue:GroundingReviewIssue|undefined;
      let failedUnit:number|undefined;let referenceIssue:ReferenceIssue|undefined;let literalDiagnostic:LiteralDiagnostic|undefined;let observedLocal=false;
+     let entailmentRepair:(EntailmentDiagnostic&{refs:string[]})[]=[];
+     lastEntailmentDiagnostics=[];
      if(planningAvailable&&message.tool_calls?.length===1&&proposedAnswer.type==='function'){
        budget.recordTool();
        let raw:unknown;
@@ -478,6 +485,8 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
              return done({answer,sources:review.sources,pendingActions,...(progress.valid&&progress.state?{progress:progress.state}:{})},'answered');
            }
            failure=review.reason;issue=review.issue;
+           // Only bounded IDs and categorical issues reach repair; the original proposal and catalog are already in context.
+           if(failure==='entailment_rejected')entailmentRepair=lastEntailmentDiagnostics.map(d=>({...d,refs:[...proposed!.plan.units[d.unit-1].refs]}));
            if(['model_rejected','conflicting_evidence','entailment_rejected','unsupported_literal','incomplete_procedure'].includes(failure))rejectedPlanFingerprint=fingerprint;
          }
        }
@@ -489,7 +498,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      if(!synthesisRecoveryAttempted&&budget.steps+3<=budget.limits.maxSteps&&!budget.stopCause()){
        synthesisRecoveryAttempted=true;recoveryReadOnly=true;selection=undefined;
        for(const call of message.tool_calls??[])messages.push({role:'tool',tool_call_id:call.id,content:JSON.stringify({
-         error:'Proposta não aprovada',reason:failure,...(issue?{issue}:{}),...(failedUnit?{unit:failedUnit}:{}),...(referenceIssue?{referenceIssue}:{}),...(literalDiagnostic?{literalDiagnostic}:{}),note:plannedRecoveryInstruction(failure,issue)})});
+         error:'Proposta não aprovada',reason:failure,...(issue?{issue}:{}),...(failedUnit?{unit:failedUnit}:{}),...(referenceIssue?{referenceIssue}:{}),...(literalDiagnostic?{literalDiagnostic}:{}),...(entailmentRepair.length?{entailmentRepair}:{}),note:plannedRecoveryInstruction(failure,issue)})});
        finalAnswerNext=budget.steps+3===budget.limits.maxSteps;continue;
      }
      return failure==='conflicting_evidence'?done({answer:'Encontrei orientações divergentes. Qual é o ambiente ou a versão em uso?',sources:[],pendingActions},'source_conflict'):fallbackReply();

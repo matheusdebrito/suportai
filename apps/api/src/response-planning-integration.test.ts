@@ -31,7 +31,7 @@ test('interpreted lookup and composed response combine selection with natural sy
  },req=>{
   assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v3');
   assert.equal(JSON.parse(req.messages[1].content).evidence.length,2);return review();
- },req=>{assert.equal(req.response_format.json_schema.name,'grounding_entailment_v1');return assistant({u1:'entailed'});}],calls);
+ },req=>{assert.equal(req.response_format.json_schema.name,'grounding_entailment_v2');return assistant({u1:'entailed'});}],calls);
  const output=await respond(actor,randomUUID(),'Como inspeciono a bancada Jade?',[],model,async(_a,q)=>{queries.push(q);return [a,b];},
  {semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.deepEqual(queries,['inspeção bancada Jade']);assert.equal(calls.length,3);assert.equal(output.metrics?.steps,4);
@@ -307,4 +307,29 @@ test('unrepaired independent scope mismatch is reported for safe persistence',as
  assert.equal(output.metrics?.plannedResponseAccepted,0);
  assert.deepEqual(output.sources,[]);
  assert.equal(calls.length,2);
+});
+
+test('entailment recovery identifies the rejected unit and its current references; repaired response is independently reviewed',async()=>{
+ const doc=source('Rotina de inspeção','Confira a luz de estado.\nAbra o painel somente após conferir a proteção.');
+ const calls:any[]=[];
+ const model=scripted([req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',progress:null,units:[
+  {kind:'current',text:'Confira a luz de estado.',refs:[catalog(req)[0].spans[0].id]},
+  {kind:'current',text:'Abra o painel sem conferir a proteção.',refs:[catalog(req)[0].spans[1].id]}
+ ]}),()=>review(),()=>assistant({u2:'invented_condition'}),
+ req=>{
+  const repair=JSON.parse(req.messages.findLast((m:any)=>m.role==='tool').content);
+  assert.deepEqual(repair.entailmentRepair,[{unit:2,issue:'invented_condition',refs:[catalog(req)[0].spans[1].id]}]);
+  return tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',progress:null,units:[
+   {kind:'current',text:'Confira a luz de estado.',refs:[catalog(req)[0].spans[0].id]},
+   {kind:'current',text:'Abra o painel somente após conferir a proteção.',refs:[catalog(req)[0].spans[1].id]}
+  ]});
+ },()=>review()],calls);
+ const out=await respond(actor,randomUUID(),'Como inspeciono?',[],model,async()=>[doc],
+ {semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.plannedResponseAccepted,1);
+ assert.equal(out.metrics?.verifierFailures?.entailment_rejected,1);
+ assert.deepEqual(out.metrics?.entailmentDiagnostics,[{attempt:1,units:[{unit:2,issue:'invented_condition'}]}]);
+ assert.match(out.answer,/somente após conferir a proteção/);
+ assert.doesNotMatch(out.answer,/sem conferir/);
+ assert.equal(out.metrics?.literalFallbacks,0);
 });

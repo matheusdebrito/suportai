@@ -411,7 +411,7 @@ test('a supported first review cannot deliver an invented diagnosis rejected by 
  assert.equal(result.metrics?.literalFallbacks,0);
  assert.match(result.answer,/grade está livre/);
  assert.doesNotMatch(result.answer,/compressor/);
- const audit=JSON.parse(calls.find(c=>c.response_format?.json_schema?.name==='grounding_entailment_v1').messages[1].content);
+ const audit=JSON.parse(calls.find(c=>c.response_format?.json_schema?.name==='grounding_entailment_v2').messages[1].content);
  assert.deepEqual(audit,[{key:'u1',statement:invented,quotes:[doc.content]}]);
 });
 test('an unavailable entailment audit cannot turn an unverified paraphrase into an accepted answer',async()=>{
