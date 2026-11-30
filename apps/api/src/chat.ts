@@ -246,7 +246,8 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
    const lastKnownId=previous.rows.find(m=>m.investigation_id&&visibleIds.has(m.investigation_id))?.investigation_id??null;
    const subjectContext=subjects.flatMap(s=>{
      const last=previous.rows.find(m=>m.investigation_id===s.id&&m.role==='user');
-     return last?[{id:s.id,lastUserMessage:String(last.content).slice(0,400)}]:[];
+     const earliest=previous.rows.filter(m=>m.investigation_id===s.id&&m.role==='user').at(-1);
+     return last?[{id:s.id,lastUserMessage:String(last.content).slice(0,400),...(earliest?{earliestVisibleUserMessage:String(earliest.content).slice(0,240)}:{})}]:[];
    });
    const interpreted:SemanticTurnResult=await interpret({message:userMessage,subjects,activeId,lastKnownId,history:recentForRouting,subjectContext},budget);
    const semantic=interpreted.status==='accepted'?interpreted.decision:undefined;

@@ -5,7 +5,7 @@ import type OpenAI from 'openai';
 import type {Actor} from './security.js';
 import type {Source} from './retrieval.js';
 import {AgentBudget,DEFAULT_AGENT_LIMITS} from './agent-budget.js';
-import {applySemanticMemory,interpretSemanticTurn,parseSemanticTurn,parseProviderSemanticTurn,responseGoalOf,semanticPreference,SEMANTIC_TURN_FORMAT,type SemanticTurn,type SemanticTurnInput} from './semantic-turn.js';
+import {applySemanticMemory,interpretSemanticTurn,parseSemanticTurn,parseProviderSemanticTurn,validateProviderSemanticTurn,responseGoalOf,semanticPreference,SEMANTIC_TURN_FORMAT,type SemanticTurn,type SemanticTurnInput} from './semantic-turn.js';
 import {neutralQuestionCandidate,reviewDialogueReply} from './dialogue-review.js';
 import {respond} from './agent.js';
 import {verifyGroundedAnswer,verifySourceAlignedProcedure} from './agent-verifier.js';
@@ -493,4 +493,16 @@ test('mentioning a different system as context does not veto the active investig
  const current:SemanticTurnInput={message:'O erro persiste, mesmo depois de fechar o ERP de laboratório.',subjects:[{id:caseId,topic:'Impressora'},{id:otherId,topic:'ERP de laboratório'}],activeId:caseId,history:[]};
  const decision=semantic({investigationId:caseId,query:'impressora erro persistente'});
  assert.equal(parseSemanticTurn(decision,current)?.investigationId,caseId);
+});
+
+test('semantic validation reports categorical failures without retaining unsafe values',()=>{
+ const cases=[
+  [providerTurn(semantic({investigationId:randomUUID()})),'unknown_subject'],
+  [providerTurn(semantic({topic:'Outro assunto'})),'incompatible_subject_field'],
+  [providerTurn(semantic({query:''})),'missing_query'],
+  [providerTurn(semantic({query:'Senha padrão: fixture-secret'})),'unsafe_query'],
+  [providerTurn(semantic({route:'uncertain',investigationId:null})),'invalid_route_intent'],
+  [{...providerTurn(semantic()),responseGoal:'all'},'invalid_response_goal']
+ ] as const;
+ for(const [raw,reason] of cases)assert.deepEqual(validateProviderSemanticTurn(raw,input),{ok:false,reason});
 });
