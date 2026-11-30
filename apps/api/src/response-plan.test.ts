@@ -3,11 +3,16 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import type OpenAI from 'openai';
 import type {Source} from './retrieval.js';
-import {TurnEvidenceIndex,composeGroundedAnswerToolFor,resolveResponsePlan,resolveResponsePlanDetailed,parsePlannedReview,plannedReviewDecisions} from './response-plan.js';
+import {TurnEvidenceIndex,composeGroundedAnswerToolFor,resolveResponsePlan,resolveResponsePlanDetailed,parsePlannedReview,parsePlannedUnitReview,plannedReviewFormat,plannedReviewDecisions} from './response-plan.js';
 import {validatePlannedGrounding,verifyPlannedGrounding} from './agent-verifier.js';
 const source=(title:string,content:string,completeDocument=false):Source=>({documentId:randomUUID(),versionId:randomUUID(),versionNumber:1,title,ordinal:completeDocument?-1:0,content,score:1,completeDocument});
 const proposal=(text:string,refs:string[],coverage:'sufficient'|'partial'='sufficient')=>({operation:'Inspeção',coverage,units:[{kind:'current',text,refs}],progress:null});
-const provider=(value:unknown,calls:any[]=[])=>({chat:{completions:{create:async(req:any)=>{calls.push(req);return {choices:[{message:{content:JSON.stringify(value)},finish_reason:'stop'}]};}}}}) as unknown as OpenAI;
+// Existing cases exercise global verdicts with an explicitly successful unit review.
+const provider=(value:unknown,calls:any[]=[],raw=false)=>({chat:{completions:{create:async(req:any)=>{
+ calls.push(req);
+ const review=raw?value:{...value as object,unitReviews:Object.fromEntries(JSON.parse(req.messages[1].content).units.map((_:unknown,i:number)=>['u'+(i+1),'relevant']))};
+ return {choices:[{message:{content:JSON.stringify(review)},finish_reason:'stop'}]};
+}}}}) as unknown as OpenAI;
 test('evidence identifiers survive reordering but never grant access to evicted or replaced passages',()=>{
  const index=new TurnEvidenceIndex(),a=source('A','Abra o painel.'),b=source('B','Confira a proteção.');
  const first=index.snapshot([a,b]),id=first.catalog[0].spans[0].id;
@@ -242,4 +247,24 @@ test('an access-only value never certifies a procedure even when the full versio
  assert.equal(local.result.verdict,'supported');
  const result=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'accepted'}),'Me passe o procedimento todo',resolved,snap,local,1000,1000,()=>{},'Inspeção',true);
  assert.deepEqual(result,{verdict:'unsupported',reason:'incomplete_procedure',issue:'missing_coverage'});
+});
+
+test('per-unit relevance is mandatory even for a literal plan and a positive global verdict',async()=>{
+ const a=source('Inspeção','Abra o painel.'),b=source('Rotina distinta','Imprima o recibo.');
+ const snap=new TurnEvidenceIndex().snapshot([a,b]);
+ const resolved=resolveResponsePlan({...proposal(a.content,[snap.catalog[0].spans[0].id]),units:[
+  {kind:'current',text:a.content,refs:[snap.catalog[0].spans[0].id]},
+  {kind:'current',text:b.content,refs:[snap.catalog[1].spans[0].id]}
+ ]},snap)!;
+ const local=validatePlannedGrounding(resolved,snap,'Como inspeciono?');
+ assert.equal(local.entailmentUnits.length,0);
+ const global={applicability:'applicable',scope:'matched',decision:'accepted'};
+ const review={...global,unitReviews:{u1:'relevant',u2:'unrelated'}};
+ const traces:import('./agent-verifier.js').VerificationTrace[]=[];
+ const result=await verifyPlannedGrounding(provider(review,[],true),'Como inspeciono?',resolved,snap,local,1000,1000,()=>{},'Inspeção',false,t=>traces.push(t));
+ assert.deepEqual(result,{verdict:'unsupported',reason:'model_rejected',issue:'wrong_scope'});
+ assert.ok(traces.some(t=>t.unitReviewDiagnostics?.[0]?.unit===2));
+ assert.equal(parsePlannedUnitReview(global,2),null);
+ assert.equal(parsePlannedUnitReview({...global,unitReviews:{u1:'relevant',u3:'relevant'}},2),null);
+ assert.deepEqual(plannedReviewFormat(2).json_schema.schema.properties.unitReviews.required,['u1','u2']);
 });

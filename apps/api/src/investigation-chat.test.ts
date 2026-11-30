@@ -369,10 +369,10 @@ if(!process.env.TEST_DATABASE_URL){
       },
       agentResponder:async(a,c,message,history,_provider,_search,options)=>{
         const fake={chat:{completions:{create:async(req:any)=>{
-          if(req.response_format?.json_schema?.name==='planned_grounding_review_v3'){
+          if(req.response_format?.json_schema?.name==='planned_grounding_review_v4'){
             const data=JSON.parse(req.messages[1].content);
             if(message==='Não fechou')assert.equal(data.previousProgress.pending.question,'A proteção está fechada?');
-            return {choices:[{message:{content:JSON.stringify({applicability:'applicable',scope:'matched',decision:'accepted'})},finish_reason:'stop'}],usage:{prompt_tokens:100,completion_tokens:10}};
+            return {choices:[{message:{content:JSON.stringify({applicability:'applicable',scope:'matched',decision:'accepted',unitReviews:{u1:'relevant',u2:'relevant'}})},finish_reason:'stop'}],usage:{prompt_tokens:100,completion_tokens:10}};
           }
           const catalog=JSON.parse(req.messages.at(-1).content).evidence;
           const index=message==='Não fechou'?1:0;
@@ -474,8 +474,8 @@ if(!process.env.TEST_DATABASE_URL){
       },
       agentResponder:async(a,c,message,history,_provider,_search,options)=>{
         const fake={chat:{completions:{create:async(req:any)=>{
-          const review=req.response_format?.json_schema?.name==='planned_grounding_review_v3';
-          const content=review?{role:'assistant',content:JSON.stringify({applicability:'applicable',scope:'mismatch',decision:'wrong_scope'})}:
+          const review=req.response_format?.json_schema?.name==='planned_grounding_review_v4';
+          const content=review?{role:'assistant',content:JSON.stringify({applicability:'applicable',scope:'mismatch',decision:'wrong_scope',unitReviews:{u1:'wrong_scope'}})}:
             {role:'assistant',content:null,tool_calls:[{id:'proposal',type:'function',function:{name:'compose_grounded_answer',arguments:JSON.stringify({operation:'Inspeção',coverage:'sufficient',units:[{kind:'current',text:'Abra o painel.',refs:[JSON.parse(req.messages.at(-1).content).evidence[0].spans[0].id]}],progress:null})}}]};
           return {choices:[{message:content,finish_reason:review?'stop':'tool_calls'}],usage:{prompt_tokens:100,completion_tokens:30}};
         }}}} as unknown as OpenAI;

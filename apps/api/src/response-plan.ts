@@ -165,4 +165,36 @@ export function parsePlannedReview(raw:unknown):PlannedReview|null{
     !plannedScopes.includes(raw.scope as PlannedReview['scope'])||!plannedReviewDecisions.includes(raw.decision as PlannedReviewDecision))return null;
  return {applicability:raw.applicability as PlannedReview['applicability'],scope:raw.scope as PlannedReview['scope'],decision:raw.decision as PlannedReviewDecision};
 }
+// The global review is retained as a sub-contract. v4 also requires an
+// explicit relevance/fit decision for every unit, including literal units.
+export const unitReviewIssues=['wrong_scope','unrelated','wrong_depth','invalid_question','untracked_progress','uncertain'] as const;
+export type UnitReviewIssue=typeof unitReviewIssues[number];
+export type UnitReviewDiagnostic={unit:number;issue:UnitReviewIssue};
+export function plannedReviewFormat(count:number){
+ if(!Number.isInteger(count)||count<1||count>MAX_PLAN_UNITS)throw new Error('Invalid review unit count');
+ const keys=Array.from({length:count},(_,i)=>'u'+(i+1));
+ return {type:'json_schema' as const,json_schema:{name:'planned_grounding_review_v4',strict:true,schema:{
+  type:'object',additionalProperties:false,required:['applicability','scope','decision','unitReviews'],properties:{
+   ...PLANNED_REVIEW_FORMAT.json_schema.schema.properties,
+   unitReviews:{type:'object',additionalProperties:false,required:keys,properties:Object.fromEntries(keys.map(k=>[k,{
+    type:'string',enum:['relevant',...unitReviewIssues],
+    description:'relevant somente se esta unidade inteira atende à operação, assunto, fonte aplicável, profundidade e progresso reais. wrong_scope: objeto/operação/ambiente incompatível; unrelated: conteúdo de outra finalidade; wrong_depth: etapa futura ou detalhe indevido; invalid_question: pergunta desnecessária, insegura ou não discriminante; untracked_progress: pergunta ou ação guiada sem associação válida; uncertain: relevância não estabelecida.'
+   }]))}
+  }
+ }}};
+}
+export function parsePlannedUnitReview(raw:unknown,count:number):{review:PlannedReview;diagnostics:UnitReviewDiagnostic[]}|null{
+ if(!Number.isInteger(count)||count<1||count>MAX_PLAN_UNITS||!exact(raw,['applicability','scope','decision','unitReviews']))return null;
+ const {unitReviews,...global}=raw;
+ const review=parsePlannedReview(global),keys=Array.from({length:count},(_,i)=>'u'+(i+1));
+ if(!review||!exact(unitReviews,keys))return null;
+ const diagnostics:UnitReviewDiagnostic[]=[];
+ for(const [i,key] of keys.entries()){
+  const issue=unitReviews[key];
+  if(issue==='relevant')continue;
+  if(!unitReviewIssues.includes(issue as UnitReviewIssue))return null;
+  diagnostics.push({unit:i+1,issue:issue as UnitReviewIssue});
+ }
+ return {review,diagnostics};
+}
 export const PLANNING_POLICY='Ao concluir orientação técnica use compose_grounded_answer em chamada isolada. O catálogo atual tem IDs estáveis; escolha as evidências e redija na mesma proposta. Referencie todos os spans que sustentam cada unidade inteira. Não é necessário chamar select_knowledge antes de compor: a seleção decorre das evidências escolhidas. Use leitura integral ou seleção intermediária quando precisar examinar documentos. Explique, organize e adapte ao objetivo. Antes de compor, compare finalidade, condições e ambiente das fontes. Se houver procedimentos alternativos mutuamente exclusivos e o contexto não determinar qual se aplica, use ask_clarification para o detalhe discriminante; não entregue instruções condicionais de todas as alternativas, salvo comparação expressamente pedida. Combine fontes apenas quando complementares para a mesma operação. Em pedido geral de ajuda com um sistema, se a única operação aplicável estiver documentada, nomeie explicitamente essa operação, não o sistema inteiro. Entregue o roteiro integral dessa operação se solicitado. Não invente tarefas de uso geral; se o usuário pedir outra operação específica ou todo o sistema, indique a lacuna real. A operação da proposta deve nomear a operação efetivamente respondida, não uma consulta genérica reformulada. Determine a profundidade pelo pedido mais recente, não pelo tamanho da fonte. Se o usuário pedir todas as instruções, não mantenha o modo guiado; se pedir um dado específico, responda apenas a ele, mesmo durante um procedimento. Em atendimento guiado apresente só a próxima ação útil com condições indispensáveis e uma pergunta final concreta sobre o resultado, em unidade question separada. Não compacte todo o procedimento numa frase nem ofereça ajuda genericamente. Quando o usuário relata falha, considere o relato e escolha teste documentado ou esclarecimento indispensável. Use o relato atual para não repetir ações confirmadas. Uma pergunta final de progresso após uma ação atual permite ao servidor guardar a recomendação pendente sem índices extras. Use progress.previousResult somente quando houver uma pergunta pendente elegível e o usuário relatar seu resultado, com trecho literal; caso contrário use progress null. Nunca marque como realizada uma ação apenas sugerida. Fichas accessOnly contêm somente endereço: use documented_value com text vazio e um único ID do campo; o servidor renderiza o valor literal. Não infira acesso ou finalidade. Se o pedido for de procedimento, marque partial; o servidor explicará a lacuna. Nunca revele credenciais. Para combinar endereço e procedimento, cite as instruções em outras unidades com fontes próprias. Se a tentativa falhar, reformule com evidências ou esclareça a dúvida indispensável.';

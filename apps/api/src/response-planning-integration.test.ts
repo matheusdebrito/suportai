@@ -12,7 +12,7 @@ const decision=(changes:Partial<SemanticTurn>={}):SemanticTurn=>({route:'standal
 const source=(title:string,content:string,completeDocument=false):Source=>({documentId:randomUUID(),versionId:randomUUID(),versionNumber:1,ordinal:completeDocument?-1:0,title,content,score:1,completeDocument});
 const tool=(name:string,args:unknown)=>({role:'assistant',content:null,tool_calls:[{id:'proposal',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
 const assistant=(data:unknown)=>({role:'assistant',content:JSON.stringify(data)});
-const review=(decision='accepted')=>assistant({applicability:decision==='unresolved_conflict'?'ambiguous':'applicable',scope:decision==='wrong_scope'?'mismatch':'matched',decision});
+const review=(req:any,decision='accepted',overrides:Record<string,string>={})=>assistant({applicability:decision==='unresolved_conflict'?'ambiguous':'applicable',scope:decision==='wrong_scope'?'mismatch':'matched',decision,unitReviews:{...Object.fromEntries(JSON.parse(req.messages[1].content).units.map((_:unknown,i:number)=>['u'+(i+1),'relevant'])),...overrides}});
 const plan=(text:string,refs:string[],coverage='sufficient')=>tool('compose_grounded_answer',{operation:'Inspeção da bancada',coverage,units:[{kind:'current',text,refs}],progress:null});
 function scripted(queue:((request:any)=>unknown|Promise<unknown>)[],requests:any[]=[]):OpenAI{
  return {chat:{completions:{create:async(request:any)=>{
@@ -29,8 +29,8 @@ test('interpreted lookup and composed response combine selection with natural sy
   assert.equal(req.tool_choice,'auto');assert.ok(req.tools.some((t:any)=>t.function.name==='compose_grounded_answer'));
   return plan('Verifique a luz indicadora.',[catalog(req)[1].spans[0].id]);
  },req=>{
-  assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v3');
-  assert.equal(JSON.parse(req.messages[1].content).evidence.length,2);return review();
+  assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v4');
+  assert.equal(JSON.parse(req.messages[1].content).evidence.length,2);return review(req);
  },req=>{assert.equal(req.response_format.json_schema.name,'grounding_entailment_v2');return assistant({u1:'entailed'});}],calls);
  const output=await respond(actor,randomUUID(),'Como inspeciono a bancada Jade?',[],model,async(_a,q)=>{queries.push(q);return [a,b];},
  {semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
@@ -42,8 +42,8 @@ test('interpreted lookup and composed response combine selection with natural sy
 test('a wrong-scope plan is rejected and a new proposal can select another authorized source',async()=>{
  const a=source('Bancada Coral','Abra o painel Coral.'),b=source('Bancada Jade','Abra o painel Jade.');
  const calls:any[]=[];
- const model=scripted([req=>plan(a.content,[catalog(req)[0].spans[0].id]),()=>review('wrong_scope'),
-  req=>plan(b.content,[catalog(req)[1].spans[0].id]),()=>review()],calls);
+ const model=scripted([req=>plan(a.content,[catalog(req)[0].spans[0].id]),req=>review(req,'wrong_scope'),
+  req=>plan(b.content,[catalog(req)[1].spans[0].id]),req=>review(req)],calls);
  const out=await respond(actor,randomUUID(),'Bancada Jade',[],model,async()=>[a,b],
  {semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.match(out.answer,/painel Jade/);assert.doesNotMatch(out.answer,/Coral/);assert.equal(out.metrics?.plannedResponseRejections,1);
@@ -53,7 +53,7 @@ test('a wrong-scope plan is rejected and a new proposal can select another autho
 test('an accepted primary plan still fails closed on an invented cause',async()=>{
  const doc=source('Inspeção','Confira a luz de estado.');
  const model=scripted([req=>plan('A luz apagada indica falha do motor.',[catalog(req)[0].spans[0].id]),
-  ()=>review(),()=>assistant({u1:'unsupported'})]);
+  req=>review(req),()=>assistant({u1:'unsupported'})]);
  const out=await respond(actor,randomUUID(),'O que significa a luz apagada?',[],model,async()=>[doc],
  {semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(4),verifyEvidence:true});
  assert.equal(out.metrics?.verifierFailures?.entailment_rejected,1);assert.deepEqual(out.sources,[]);assert.doesNotMatch(out.answer,/falha do motor/);
@@ -61,7 +61,7 @@ test('an accepted primary plan still fails closed on an invented cause',async()=
 test('last three calls are reserved for proposal, review and independent audit, not another tool loop',async()=>{
  const doc=source('Inspeção','Confira a luz de estado.');
  const model=scripted([req=>{assert.equal(req.tool_choice,'required');assert.deepEqual(req.tools.map((t:any)=>t.function.name),['ask_clarification','compose_grounded_answer']);return plan('Verifique a luz indicadora.',[catalog(req)[0].spans[0].id]);},
-  ()=>review(),()=>assistant({u1:'entailed'})]);
+  req=>review(req),()=>assistant({u1:'entailed'})]);
  const out=await respond(actor,randomUUID(),'Como inspeciono?',[],model,async()=>[doc],
  {semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(4),verifyEvidence:true});
  assert.equal(out.metrics?.steps,4);assert.equal(out.metrics?.plannedResponseAccepted,1);
@@ -71,7 +71,7 @@ test('complete response is synthesized and verified against the full source',asy
  const model=scripted([req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',progress:null,units:[
   {kind:'current',text:'1. Verifique a luz indicadora.',refs:[catalog(req)[0].spans[0].id]},
   {kind:'current',text:'2. Abra o painel.',refs:[catalog(req)[0].spans[1].id]}]}),
-  ()=>review(),()=>assistant({u1:'entailed'})]);
+  req=>review(req),()=>assistant({u1:'entailed'})]);
  const out=await respond(actor,randomUUID(),'Me passe tudo',[],model,async()=>[doc],
  {semantic:decision({mode:'complete'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(out.metrics?.completeProcedureVerified,true);assert.equal(out.metrics?.sourceAlignedReviews,0);assert.equal(out.metrics?.literalFallbacks,0);
@@ -83,11 +83,11 @@ test('a guided proposal records only the recommended step and then the specific 
  const mk=(req:any,text:string,index:number,question:string,previousResult:unknown)=>tool('compose_grounded_answer',{
   operation:'Inspeção',coverage:'sufficient',units:[{kind:'current',text,refs:[catalog(req)[0].spans[index].id]},
   {kind:'question',text:question,refs:[]}],progress:previousResult?{previousResult}:null});
- const first=await respond(actor,randomUUID(),'Me guie na inspeção',[],scripted([req=>mk(req,'Confira a luz de estado.',0,'A luz está acesa?',null),()=>review()]),async()=>[doc],
+ const first=await respond(actor,randomUUID(),'Me guie na inspeção',[],scripted([req=>mk(req,'Confira a luz de estado.',0,'A luz está acesa?',null),req=>review(req)]),async()=>[doc],
  {semantic:decision({route:'new',topic:'Inspeção',mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.ok(first.progress?.pending);assert.deepEqual(first.progress.reports,[]);
  const investigation={topic:'Inspeção',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[doc.versionId],progress:first.progress,supportPreference:'guided' as const};
- const second=await respond(actor,randomUUID(),'Sim',[{role:'assistant',content:first.answer}],scripted([req=>mk(req,'Abra o painel.',1,'Apareceu a tela?',{outcome:'reported_success',quote:'Sim'}),()=>review()]),async()=>[doc],
+ const second=await respond(actor,randomUUID(),'Sim',[{role:'assistant',content:first.answer}],scripted([req=>mk(req,'Abra o painel.',1,'Apareceu a tela?',{outcome:'reported_success',quote:'Sim'}),req=>review(req)]),async()=>[doc],
  {semantic:decision({route:'existing',investigationId:randomUUID(),mode:'inherit'}),investigation,executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(second.progress?.reports[0].quote,'Sim');assert.equal(second.progress?.reports[0].step.instruction,'Confira a luz de estado.');
  assert.equal(second.progress?.pending?.instruction,'Abra o painel.');
@@ -98,7 +98,7 @@ test('complementary sources can be selected in a single proposal without guessin
  const a=source('Preparação','Desligue o painel.'),b=source('Inspeção','Confira o indicador.');
  const model=scripted([req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',progress:null,units:[
   {kind:'current',text:a.content,refs:[catalog(req)[0].spans[0].id]},
-  {kind:'current',text:b.content,refs:[catalog(req)[1].spans[0].id]}]}),()=>review()]);
+  {kind:'current',text:b.content,refs:[catalog(req)[1].spans[0].id]}]}),req=>review(req)]);
  const out=await respond(actor,randomUUID(),'Como preparo e inspeciono?',[],model,async()=>[a,b],
   {semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.deepEqual(out.sources.map(s=>s.versionId),[a.versionId,b.versionId]);assert.equal(out.metrics?.steps,3);
@@ -107,7 +107,7 @@ test('complementary sources can be selected in a single proposal without guessin
 test('a contradictory plan cannot become a literal fallback at the end of the budget',async()=>{
  const a=source('Jade','Abra o painel.'),b=source('Jade','Mantenha o painel fechado.');
  const out=await respond(actor,randomUUID(),'Abro o painel?',[],scripted([
-  req=>plan(a.content,[catalog(req)[0].spans[0].id]),()=>review('unresolved_conflict')
+  req=>plan(a.content,[catalog(req)[0].spans[0].id]),req=>review(req,'unresolved_conflict')
  ]),async()=>[a,b],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(3),verifyEvidence:true});
  assert.equal(out.metrics?.stopReason,'source_conflict');assert.deepEqual(out.sources,[]);assert.equal(out.metrics?.literalFallbacks,0);
 });
@@ -117,7 +117,7 @@ test('access-only catalog and reviewed partial reply never reveal the private va
  const out=await respond(actor,randomUUID(),'Qual o procedimento?',[],scripted([
   req=>{assert.doesNotMatch(JSON.stringify(req.messages),/valor-privado|operador/);
    return plan('IP: 192.0.2.53',[catalog(req)[0].spans[0].id],'partial');},
-  req=>{assert.doesNotMatch(JSON.stringify(req.messages),/valor-privado|operador/);return review('accepted_partial');}
+  req=>{assert.doesNotMatch(JSON.stringify(req.messages),/valor-privado|operador/);return review(req,'accepted_partial');}
  ],calls),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.match(out.answer,/192\.0\.2\.53/);assert.match(out.answer,/parte documentada/);assert.doesNotMatch(out.answer,/valor-privado|operador/);
  assert.equal(out.metrics?.plannedResponseAccepted,1);
@@ -127,7 +127,7 @@ test('point response with sufficient evidence is not rejected as an incomplete p
  const doc=source('Configuração de rede','DNS de teste: 192.0.2.53');
  const out=await respond(actor,randomUUID(),'Qual é o endereço desse campo?',[],scripted([
   req=>plan('DNS de teste: 192.0.2.53',[catalog(req)[0].spans[0].id]),
-  ()=>review()
+  req=>review(req)
  ]),async()=>[doc],{semantic:decision({mode:'guided',focused:true}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(out.metrics?.stopReason,'answered');assert.match(out.answer,/192\.0\.2\.53/);
  assert.equal(out.metrics?.completeProcedureVerified,false);assert.equal(out.metrics?.knowledgeSufficiency,'sufficient');
@@ -136,7 +136,7 @@ test('point response with sufficient evidence is not rejected as an incomplete p
 test('independent partial verdict overrides generator sufficiency without certifying a procedure',async()=>{
  const doc=source('Rotina','Abra o painel.');
  const out=await respond(actor,randomUUID(),'Como faço a inspeção?',[],scripted([
-  req=>plan('Abra o painel.',[catalog(req)[0].spans[0].id]),()=>review('accepted_partial')
+  req=>plan('Abra o painel.',[catalog(req)[0].spans[0].id]),req=>review(req,'accepted_partial')
  ]),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(out.metrics?.knowledgeSufficiency,'partial');assert.equal(out.metrics?.completeProcedureVerified,false);
  assert.match(out.answer,/parte documentada/);assert.equal(out.metrics?.plannedResponseAccepted,1);
@@ -146,7 +146,7 @@ test('invalid auxiliary progress never blocks a grounded reply or reaches the re
  const doc=source('Rotina','Abra o painel.');
  const out=await respond(actor,randomUUID(),'Como faço a inspeção?',[],scripted([
   req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',units:[{kind:'current',text:'Abra o painel.',refs:[catalog(req)[0].spans[0].id]}],progress:{previousResult:{outcome:'reported_success',quote:'inexistente'}}}),
-  req=>{assert.equal(JSON.parse(req.messages[1].content).progress,null);return review();}
+  req=>{assert.equal(JSON.parse(req.messages[1].content).progress,null);return review(req);}
  ]),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(out.metrics?.plannedResponseAccepted,1);assert.equal(out.progress,undefined);assert.match(out.answer,/Abra o painel/);
 });
@@ -166,7 +166,7 @@ test('a stale pending step cannot be confirmed after switching subjects; a new v
   progress:{pending:{operation:'Inspeção',instruction:'Confira a luz de estado.',question:'A luz está acesa?',versionIds:[doc.versionId]},reports:[]}};
  const out=await respond(actor,randomUUID(),'Sim',[{role:'assistant',content:'Confira a luz de estado. [1]\nA luz está acesa?'}],scripted([
   req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',units:[{kind:'current',text:'Confira a luz de estado.',refs:[catalog(req)[0].spans[0].id]},{kind:'question',text:'A luz está acesa?',refs:[]}],progress:{previousResult:{outcome:'reported_success',quote:'Sim'}}}),
-  req=>{const data=JSON.parse(req.messages[1].content);assert.equal(data.previousProgress.pending,null);assert.equal(data.progress,null);return review();}
+  req=>{const data=JSON.parse(req.messages[1].content);assert.equal(data.previousProgress.pending,null);assert.equal(data.progress,null);return review(req);}
  ]),async()=>[doc],{semantic:decision({mode:'guided'}),investigation,continuesActiveSubject:false,executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(out.metrics?.memoryProposalsDiscarded,1);assert.equal(out.progress?.reports.length,0);assert.equal(out.progress?.pending?.question,'A luz está acesa?');
 });
@@ -178,7 +178,7 @@ test('independent applicability rejection permits a reviewed question, not condi
   req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'partial',progress:null,units:[
    {kind:'current',text:blue.content,refs:[catalog(req)[0].spans[0].id]},
    {kind:'current',text:green.content,refs:[catalog(req)[1].spans[0].id]}]}),
-  ()=>review('wrong_scope'),
+  req=>review(req,'wrong_scope'),
   req=>{assert.match(JSON.stringify(req.messages),/detalhe discriminante/);return tool('ask_clarification',{question:'Qual é o modelo da bancada, Azul ou Verde?'});},
   ()=>assistant({accepted:true})
  ],calls);
@@ -194,7 +194,7 @@ test('a valid complete decision uses full evidence even after a previous guided 
   req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',progress:null,units:[
    {kind:'current',text:'Abra o painel.',refs:[catalog(req)[0].spans[0].id]},
    {kind:'current',text:'Confira a luz.',refs:[catalog(req)[0].spans[1].id]}]}),
-  req=>{const data=JSON.parse(req.messages[1].content);assert.equal(data.requireComplete,true);assert.equal(data.evidence[0].fullText,doc.content);return review();}
+  req=>{const data=JSON.parse(req.messages[1].content);assert.equal(data.requireComplete,true);assert.equal(data.evidence[0].fullText,doc.content);return review(req);}
  ]),async()=>[doc],{semantic:decision({mode:'complete'}),investigation,executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(out.metrics?.completeProcedureVerified,true);assert.equal(out.metrics?.semanticResponseGoal,'complete');assert.equal(out.sources[0].ordinal,-1);
 });
@@ -203,7 +203,7 @@ test('a semantically rejected proposal is not sent back to the reviewer unchange
  const doc=source('Inspeção','Abra o painel.');
  const calls:any[]=[];
  const model=scripted([
-  req=>plan('Abra o painel.',[catalog(req)[0].spans[0].id]),()=>review('wrong_scope'),
+  req=>plan('Abra o painel.',[catalog(req)[0].spans[0].id]),req=>review(req,'wrong_scope'),
   req=>plan('Abra o painel.',[catalog(req)[0].spans[0].id])
  ],calls);
  const out=await respond(actor,randomUUID(),'Outro equipamento',[],model,async()=>[doc],
@@ -219,7 +219,7 @@ test('a matching access note cannot preempt review of a competing procedure',asy
  const out=await respond(actor,randomUUID(),'Como faço o acesso à bancada Jade?',[],scripted([
   req=>{assert.equal(catalog(req).length,2);assert.doesNotMatch(JSON.stringify(req.messages),/valor-fixture|conta-fixture/);
    return plan(procedure.content,[catalog(req)[1].spans[0].id]);},
-  req=>{assert.equal(JSON.parse(req.messages[1].content).evidence.length,2);return review();}
+  req=>{assert.equal(JSON.parse(req.messages[1].content).evidence.length,2);return review(req);}
  ],calls),async()=>[note,procedure],{semantic:decision({query:'acesso bancada Jade'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.match(out.answer,/Abra o painel de inspeção/);
  assert.equal(out.sources[0].versionId,procedure.versionId);
@@ -234,7 +234,7 @@ test('a legacy mixed credential-bearing procedure cannot reach the generation or
  const result=await respond(actor,randomUUID(),'Como inspeciono a bancada?',[],scripted([
   req=>{assert.deepEqual(catalog(req).map(s=>s.versionId),[good.versionId]);
    return plan(good.content,[catalog(req)[0].spans[0].id]);},
-  req=>{assert.deepEqual(JSON.parse(req.messages[1].content).evidence.map((s:any)=>s.versionId),[good.versionId]);return review();}
+  req=>{assert.deepEqual(JSON.parse(req.messages[1].content).evidence.map((s:any)=>s.versionId),[good.versionId]);return review(req);}
  ],calls),async()=>[bad,good],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.match(result.answer,/Confira a luz de estado/);
  assert.doesNotMatch(JSON.stringify(calls),/fixture-short/);
@@ -250,7 +250,7 @@ test('a contradictory applicability verdict cannot deliver mutually exclusive in
   req=>tool('compose_grounded_answer',{operation:'Configuração do painel',coverage:'sufficient',progress:null,units:[
    {kind:'current',text:a.content,refs:[catalog(req)[0].spans[0].id]},
    {kind:'current',text:b.content,refs:[catalog(req)[1].spans[0].id]}]}),
-  req=>{assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v3');return assistant({applicability:'ambiguous',scope:'matched',decision:'accepted'});}
+  req=>{assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v4');return assistant({applicability:'ambiguous',scope:'matched',decision:'accepted',unitReviews:{u1:'relevant',u2:'relevant'}});}
  ],calls),async()=>[a,b],{semantic:decision({query:'configuração do painel'}),executeInterpretedLookup:true,budget:interpretedBudget(3),verifyEvidence:true});
  assert.equal(calls.length,2);assert.equal(out.metrics?.verifierChecks,1);
  assert.equal(out.metrics?.verifierFailures?.conflicting_evidence,1);
@@ -264,7 +264,7 @@ test('four-step plan can recover from too many references within the existing bu
  const output=await respond(actor,randomUUID(),'Me explique o procedimento de inspeção',[],scripted([
   req=>{const spans=catalog(req)[0].spans;return plan(spans.map(s=>s.text).join(' '),spans.map(s=>s.id));},
   req=>{assert.match(JSON.stringify(req.messages),/too_many_refs/);const spans=catalog(req)[0].spans;return tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',progress:null,units:spans.map(s=>({kind:'current',text:s.text,refs:[s.id]}))});},
-  req=>{assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v3');return review();}
+  req=>{assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v4');return review(req);}
  ],calls),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(output.metrics?.referenceFailures?.too_many_refs,1);
  assert.equal(output.metrics?.plannedResponseAccepted,1);
@@ -277,7 +277,7 @@ test('documented value is selected without rewriting the address and still revie
  const calls:any[]=[];
  const output=await respond(actor,randomUUID(),'Qual o procedimento?',[],scripted([
   req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'partial',units:[{kind:'documented_value',text:'',refs:[catalog(req)[0].spans[0].id]}],progress:null}),
-  req=>{assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v3');assert.match(JSON.stringify(req.messages),/192\.0\.2\.53/);return review('accepted_partial');}
+  req=>{assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v4');assert.match(JSON.stringify(req.messages),/192\.0\.2\.53/);return review(req,'accepted_partial');}
  ],calls),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.match(output.answer,/192\.0\.2\.53/);
  assert.match(output.answer,/não descreve as etapas/);
@@ -291,7 +291,7 @@ test('a reformulated search is not treated as user scope by the independent revi
  const searches:string[]=[];
  const output=await respond(actor,randomUUID(),'Qual é o primeiro passo da inspeção?',[],scripted([
   req=>plan(doc.content,[catalog(req)[0].spans[0].id]),
-  req=>{const data=JSON.parse(req.messages[1].content);assert.equal(data.question,'Qual é o primeiro passo da inspeção?');assert.doesNotMatch(data.context,/benefícios comerciais e operação global/);return review();}
+  req=>{const data=JSON.parse(req.messages[1].content);assert.equal(data.question,'Qual é o primeiro passo da inspeção?');assert.doesNotMatch(data.context,/benefícios comerciais e operação global/);return review(req);}
  ]),async(_actor,q)=>{searches.push(q);return [doc];},{semantic:decision({query:expanded,focused:true}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.deepEqual(searches,[expanded]);assert.match(output.answer,/Abra o painel/);
 });
@@ -301,7 +301,7 @@ test('unrepaired independent scope mismatch is reported for safe persistence',as
  const calls:any[]=[];
  const output=await respond(actor,randomUUID(),'O terminal não emite etiquetas.',[],scripted([
   req=>plan(doc.content,[catalog(req)[0].spans[0].id]),
-  ()=>review('wrong_scope')
+  req=>review(req,'wrong_scope')
  ],calls),async()=>[doc],{semantic:decision({route:'existing',investigationId:randomUUID(),mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(3),verifyEvidence:true});
  assert.equal(output.metrics?.unresolvedScope,true);
  assert.equal(output.metrics?.plannedResponseAccepted,0);
@@ -315,7 +315,7 @@ test('entailment recovery identifies the rejected unit and its current reference
  const model=scripted([req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',progress:null,units:[
   {kind:'current',text:'Confira a luz de estado.',refs:[catalog(req)[0].spans[0].id]},
   {kind:'current',text:'Abra o painel sem conferir a proteção.',refs:[catalog(req)[0].spans[1].id]}
- ]}),()=>review(),()=>assistant({u2:'invented_condition'}),
+ ]}),req=>review(req),()=>assistant({u2:'invented_condition'}),
  req=>{
   const repair=JSON.parse(req.messages.findLast((m:any)=>m.role==='tool').content);
   assert.deepEqual(repair.entailmentRepair,[{unit:2,issue:'invented_condition',refs:[catalog(req)[0].spans[1].id]}]);
@@ -323,7 +323,7 @@ test('entailment recovery identifies the rejected unit and its current reference
    {kind:'current',text:'Confira a luz de estado.',refs:[catalog(req)[0].spans[0].id]},
    {kind:'current',text:'Abra o painel somente após conferir a proteção.',refs:[catalog(req)[0].spans[1].id]}
   ]});
- },()=>review()],calls);
+ },req=>review(req)],calls);
  const out=await respond(actor,randomUUID(),'Como inspeciono?',[],model,async()=>[doc],
  {semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(out.metrics?.plannedResponseAccepted,1);
