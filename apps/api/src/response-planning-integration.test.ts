@@ -242,10 +242,17 @@ test('a legacy mixed credential-bearing procedure cannot reach the generation or
 
 test('a contradictory applicability verdict cannot deliver mutually exclusive instructions',async()=>{
  const a=source('Painel Safira','Somente na edição Safira. Abra o menu A.'),b=source('Painel Topázio','Somente na edição Topázio. Abra o menu B.');
+ // Submit both alternatives verbatim so the three-step test budget reaches
+ // the independent scope review, not the nonliteral entailment reserve.
+ const calls:any[]=[];
  const out=await respond(actor,randomUUID(),'Como configuro o painel?',[],scripted([
-  req=>plan('Abra o menu A.',[catalog(req)[0].spans.at(-1).id]),
-  ()=>assistant({applicability:'ambiguous',scope:'matched',decision:'accepted'})
- ]),async()=>[a,b],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(3),verifyEvidence:true});
+  req=>tool('compose_grounded_answer',{operation:'Configuração do painel',coverage:'sufficient',progress:null,units:[
+   {kind:'current',text:a.content,refs:[catalog(req)[0].spans[0].id]},
+   {kind:'current',text:b.content,refs:[catalog(req)[1].spans[0].id]}]}),
+  req=>{assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v3');return assistant({applicability:'ambiguous',scope:'matched',decision:'accepted'});}
+ ],calls),async()=>[a,b],{semantic:decision({query:'configuração do painel'}),executeInterpretedLookup:true,budget:interpretedBudget(3),verifyEvidence:true});
+ assert.equal(calls.length,2);assert.equal(out.metrics?.verifierChecks,1);
+ assert.equal(out.metrics?.verifierFailures?.conflicting_evidence,1);
  assert.equal(out.metrics?.stopReason,'source_conflict');assert.deepEqual(out.sources,[]);
  assert.doesNotMatch(out.answer,/Abra o menu/);
 });
