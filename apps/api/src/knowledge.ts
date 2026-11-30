@@ -3,19 +3,8 @@ import {query,transaction,audit} from './db.js';
 import {requireActor} from './auth.js';
 import {spacePermission,requireCurrentActor,canApprove,type Actor} from './security.js';
 import {findSimilarPublished, validDuplicateReason, SimilarArticlesError} from './similar.js';
-import {hasPasswordLiteral} from './credential-policy.js';
-export function hasSecrets(text:string) {
- return /-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----|(?:api[_-]?key|secret|senha|password|token|authorization)\s*[:=]\s*(?:bearer\s+)?(?:["'][^"'\r\n]{12,}["']|[^\s"']{12,})|(?:ghp|gho|ghu|ghs|ghr)_[a-z0-9]{30,}|github_pat_[a-z0-9_]{25,}|sk-[a-z0-9_-]{20,}|AKIA[0-9A-Z]{16}/i.test(text);
-}
-// Infrastructure secrets are a separate category; knowledge must exclude both.
-export function hasInfrastructureSecrets(text:string){
- return /-----BEGIN [^\r\n]*PRIVATE KEY-----|(?:api[_-]?key|secret|token|authorization)\s*[:=]\s*(?:bearer\s+)?(?:["'][^"'\r\n]{12,}["']|[^\s"']{12,})|(?:ghp|gho|ghu|ghs|ghr)_[a-z0-9]{30,}|github_pat_[a-z0-9_]{25,}|sk-[a-z0-9_-]{20,}|AKIA[0-9A-Z]{16}/i.test(text);
-}
-/** Content intended for publication or delivery cannot contain passwords,
- * including documented equipment defaults. */
-export function hasKnowledgeSecrets(text:string):boolean{
- return hasSecrets(text)||hasInfrastructureSecrets(text)||hasPasswordLiteral(text);
-}
+import {hasSecrets,hasKnowledgeSecrets,projectKnowledgeContent} from './credential-policy.js';
+export {hasSecrets,hasInfrastructureSecrets,hasKnowledgeSecrets} from './credential-policy.js';
 async function readPdfBytes(file:{mimetype:string;filename:string;toBuffer:()=>Promise<Buffer>}|undefined):Promise<Buffer>{
  if(!file) throw Object.assign(new Error('PDF obrigatório'),{statusCode:400});
  if(file.mimetype!=='application/pdf'||!file.filename.toLowerCase().endsWith('.pdf'))
@@ -154,7 +143,9 @@ export function registerKnowledge(app:FastifyInstance) {
    const {doc}=await authorizedDoc(a,(req.params as {id:string}).id);
    const r=await query("SELECT id,version_number,content,status FROM document_versions WHERE id=$1 AND status='PUBLISHED'",[doc.current_version_id]);
    if(!r.rowCount) throw Object.assign(new Error('Documento não encontrado'),{statusCode:404});
-   return {id:doc.id,title:doc.title,kind:doc.kind,space_id:doc.space_id,version:r.rows[0]};
+   const content=projectKnowledgeContent(r.rows[0].content);
+   if(hasKnowledgeSecrets(doc.title)||content===null)throw Object.assign(new Error('Documento indisponível: revisão de credenciais necessária'),{statusCode:409});
+   return {id:doc.id,title:doc.title,kind:doc.kind,space_id:doc.space_id,version:{...r.rows[0],content}};
  });
  app.get('/knowledge/documents/:id/versions/:versionId',async req=>{
    const actor=await requireActor(req);
@@ -166,7 +157,9 @@ export function registerKnowledge(app:FastifyInstance) {
      WHERE id=$1 AND document_id=$2 AND status IN ('PUBLISHED','ARCHIVED')`,
      [params.versionId,doc.id]);
    if(!version.rowCount) throw Object.assign(new Error('Versão não encontrada'),{statusCode:404});
-   return {id:doc.id,title:doc.title,kind:doc.kind,space_id:doc.space_id,version:version.rows[0],
+   const content=projectKnowledgeContent(version.rows[0].content);
+   if(hasKnowledgeSecrets(doc.title)||content===null)throw Object.assign(new Error('Versão indisponível: revisão de credenciais necessária'),{statusCode:409});
+   return {id:doc.id,title:doc.title,kind:doc.kind,space_id:doc.space_id,version:{...version.rows[0],content},
      isCurrent:doc.current_version_id===params.versionId};
  });
 

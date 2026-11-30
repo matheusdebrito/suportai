@@ -1,6 +1,6 @@
 import { query } from './db.js';
 import { embedText } from './llm.js';
-import {hasSecrets,hasInfrastructureSecrets} from './knowledge.js';
+import {hasSecrets,projectKnowledgeContent,safeKnowledgeSource} from './credential-policy.js';
 import type { Actor } from './security.js';
 export type Source={documentId:string;versionId:string;versionNumber:number;title:string;ordinal:number;content:string;score:number;historical?:true;completeDocument?:boolean;excerpts?:string[]};
 export type Candidate=Source&{semantic:number};
@@ -33,7 +33,7 @@ export function relaxedLexicalQuery(text:string):string{
 }
 // Defense in depth for articles published before secret scanning was tightened.
 export function safeRetrievedSources<T extends Source>(sources:T[],limit:number):T[]{
- return sources.filter(x=>!hasSecrets(x.title)&&!hasInfrastructureSecrets(x.content)).slice(0,Math.max(0,limit));
+ return sources.flatMap(source=>{const safe=safeKnowledgeSource(source);return safe?[safe]:[];}).slice(0,Math.max(0,limit));
 }
 const genericTerms=new Set('procedimento procedimentos diagnostico diagnosticar problema problemas erro erros falha falhas ajuda corrigir verificar preciso saber empresa sistema sintoma informacao informacoes orientacao sobre consultar'.split(' '));
 function words(value:string):string[]{
@@ -98,14 +98,20 @@ export async function retrieveKnowledgeCandidates(actor:Actor,text:string,limit:
    CASE WHEN $3::vector IS NULL OR embedding IS NULL THEN 0::float
      ELSE 1-(embedding <=> $3::vector) END AS semantic
    FROM allowed)
-   SELECT *, (lexical*4+relaxed+title_lexical*6+title_relaxed*2+
+   SELECT *, (SELECT full_v.content FROM document_versions full_v WHERE full_v.id=ranked.version_id) AS document_content,
+     (lexical*4+relaxed+title_lexical*6+title_relaxed*2+
      GREATEST(semantic,0)) AS score FROM ranked
    WHERE lexical>0 OR relaxed>0 OR title_lexical>0 OR title_relaxed>0 OR semantic>$8
    ORDER BY score DESC, document_id, ordinal LIMIT $4`,[actor.id,safe,vector,Math.min(Math.max(1,limit*3),16),relaxed,actor.auth_revision,actor.role,semanticCandidateMinimum]);
-  return r.rows.map(x=>({
-   documentId:x.document_id,versionId:x.version_id,versionNumber:Number(x.version_number),
-   title:x.title,ordinal:x.ordinal,content:x.content,score:Number(x.score),semantic:Number(x.semantic)
-  }));
+  return r.rows.flatMap(x=>{
+   // Inspect the authorized full version, not only the matching chunk.
+   const documentContent=projectKnowledgeContent(x.document_content);
+   if(documentContent===null)return [];
+   const safe=safeKnowledgeSource({documentId:x.document_id,versionId:x.version_id,versionNumber:Number(x.version_number),
+    title:x.title,ordinal:x.ordinal,content:documentContent===x.document_content?x.content:documentContent,
+    score:Number(x.score),semantic:Number(x.semantic),...(documentContent!==x.document_content?{completeDocument:false}:{})});
+   return safe?[safe]:[];
+  });
 }
 
 /** Preserve independent candidate versions before spending slots on
@@ -133,7 +139,7 @@ export async function searchKnowledge(actor:Actor,text:string,limit=5):Promise<S
  const anchor=ranked[0];
  if(new Set(ranked.map(s=>s.versionId)).size>=cap)return ranked;
  if(!/\n|procedimento|configur|etapa|passo/i.test(anchor.content+' '+text))return ranked;
- const neighbors=await query(`SELECT d.id AS document_id,v.id AS version_id,v.version_number,d.title,c.ordinal,c.content
+ const neighbors=await query(`SELECT d.id AS document_id,v.id AS version_id,v.version_number,d.title,c.ordinal,c.content,v.content AS document_content
  FROM knowledge_chunks c JOIN document_versions v ON v.id=c.version_id
  JOIN documents d ON d.current_version_id=v.id AND d.id=v.document_id
  JOIN spaces s ON s.id=d.space_id
@@ -142,7 +148,10 @@ export async function searchKnowledge(actor:Actor,text:string,limit=5):Promise<S
  WHERE v.id=$4 AND c.ordinal IN ($5::integer-1,$5::integer+1) AND v.status='PUBLISHED' AND v.index_status='READY'
  AND d.archived_at IS NULL AND (s.visibility='SHARED' OR COALESCE(g.can_read,false))
  ORDER BY c.ordinal`,[actor.id,actor.auth_revision,actor.role,anchor.versionId,anchor.ordinal]);
- const adjacent=safeRetrievedSources(neighbors.rows.map(x=>({documentId:x.document_id,versionId:x.version_id,versionNumber:Number(x.version_number),title:x.title,ordinal:Number(x.ordinal),content:x.content,score:0})),2);
+ const adjacent=safeRetrievedSources(neighbors.rows.flatMap(x=>{
+  const documentContent=projectKnowledgeContent(x.document_content);
+  return documentContent!==null&&documentContent===x.document_content?[{documentId:x.document_id,versionId:x.version_id,versionNumber:Number(x.version_number),title:x.title,ordinal:Number(x.ordinal),content:x.content,score:0}]:[];
+ }),2);
  const result=expandCandidateContext(ranked,adjacent,cap);
  const positions=result.map((source,index)=>({source,index})).filter(x=>x.source.versionId===anchor.versionId);
  const ordered=positions.map(x=>x.source).sort((a,b)=>a.ordinal-b.ordinal);

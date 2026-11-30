@@ -335,7 +335,7 @@ test('a replacement candidate still requires independent approval and never bypa
 });
 
 test('exact-document review preserves the published procedure and rejects altered text before calling the model',async()=>{
- const doc={...green,ordinal:-1,completeDocument:true,content:'Abra o painel.\n2. Use a senha padrão demo-default.\nConfirme a emissão.'};
+ const doc={...green,ordinal:-1,completeDocument:true,content:'Abra o painel.\n2. Confira o indicador de estado.\nConfirme a emissão.'};
  const calls:any[]=[];
  const provider=scripted([assistant(JSON.stringify({applicability:'applicable',safety:'safe',documentation:'addressed'}))],calls);
  const result=await verifySourceAlignedProcedure(provider,'Me dê o procedimento completo',doc.content,[doc],1000,1000,()=>{});
@@ -346,7 +346,7 @@ test('exact-document review preserves the published procedure and rejects altere
   assert.equal(result.completeProcedureVerified,true);
  }
  assert.equal(calls.length,1);
- const altered=await verifySourceAlignedProcedure(provider,'Me dê o procedimento completo',doc.content.replace('demo-default','other-value'),[doc],1000,1000,()=>{});
+ const altered=await verifySourceAlignedProcedure(provider,'Me dê o procedimento completo',doc.content.replace('indicador de estado','indicador de rede'),[doc],1000,1000,()=>{});
  assert.deepEqual(altered,{verdict:'unsupported',reason:'invalid_reference'});
  assert.equal(calls.length,1);
 });
@@ -375,8 +375,8 @@ test('a partial source selection cannot mark unrelated or incomplete guidance as
   {verdict:'unsupported',reason:'model_rejected',issue:'wrong_scope'});
 });
 
-test('explicit complete mode takes precedence over conflicting focus and recovers a documented equipment-default step',async()=>{
- const doc={...green,ordinal:-1,completeDocument:true,content:'1. Abra o painel.\n2. Use a senha padrão demo-default.\n3. Confirme a opção.'};
+test('explicit complete mode takes precedence over conflicting focus and recovers a documented configuration step',async()=>{
+ const doc={...green,ordinal:-1,completeDocument:true,content:'1. Abra o painel.\n2. Defina Account Active: YES.\n3. Confirme a opção.'};
  const calls:any[]=[];
  const result=await respond(actor,randomUUID(),'Me dê o passo a passo completo',[],scripted([
   tool('search_knowledge',{query:'controlador Verde procedimento'}),

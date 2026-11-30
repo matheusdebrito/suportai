@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {hasSecrets,hasKnowledgeSecrets,chunks} from './knowledge.js';
-import {requestsPasswordValue} from './credential-policy.js';
+import {requestsPasswordValue,projectKnowledgeContent,safeKnowledgeSource} from './credential-policy.js';
 test('detects private keys and credential-like assignments',()=>{
  assert.equal(hasSecrets('-----BEGIN PRIVATE KEY-----'),true);
  assert.equal(hasSecrets('api_key = abcdefghijklmnop'),true);
@@ -30,4 +30,12 @@ test('publication policy detects short/default passwords without forbidding pass
  assert.equal(requestsPasswordValue('Qual a senha do equipamento?'),true);
  assert.equal(requestsPasswordValue('A senha pode ser fixture-short?'),true);
  assert.equal(requestsPasswordValue('Como redefinir a senha do equipamento?'),false);
+});
+
+test('legacy access notes expose only an exact address; mixed procedures are quarantined',()=>{
+ assert.equal(projectKnowledgeContent('IP: 192.0.2.53 login: fixture-account senha: fixture-short'),'IP: 192.0.2.53');
+ assert.equal(projectKnowledgeContent('Abra o painel.\nSenha: fixture-short'),null);
+ assert.deepEqual(safeKnowledgeSource({title:'Acesso',content:'IP: 192.0.2.53 senha: fixture-short',completeDocument:true}),
+  {title:'Acesso',content:'IP: 192.0.2.53',completeDocument:false});
+ assert.equal(projectKnowledgeContent('Redefina a senha pelo menu Segurança.'),'Redefina a senha pelo menu Segurança.');
 });

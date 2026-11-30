@@ -35,13 +35,14 @@ test('literal fallback matches Portuguese inflection and formats an inline RIS c
  assert.deepEqual(fallback.sources[0].excerpts,[ris.content]);
  assert.equal(literalGroundingFallback('como habilito uma guia no ERP?', [ris]),null);
 });
-test('focused fallback returns only an exact authorized operational value',()=>{
- const focused=focusedGroundingFallback('A senha pode ser admin?', [{...source,content:'3. Use a senha padrão admin.\n4. Account Active: YES'}]);
+test('focused fallback returns an authorized non-secret value, never a password',()=>{
+ const focused=focusedGroundingFallback('A porta pode ser 5070?', [{...source,content:'3. Porta: 5070.\n4. Account Active: YES'}]);
  assert.ok(focused);
- assert.equal(focused.answer,'Use a senha padrão admin. [1]');
- assert.deepEqual(focused.sources[0].excerpts,['Use a senha padrão admin.']);
- assert.equal(focusedGroundingFallback('A senha pode ser root?', [{...source,content:'Use a senha padrão admin.'}]),null);
- assert.equal(focusedGroundingFallback('Qual a senha?', [{...source,historical:true,content:'Use a senha padrão admin.'}]),null);
+ assert.equal(focused.answer,'Porta: 5070. [1]');
+ assert.deepEqual(focused.sources[0].excerpts,['3. Porta: 5070.']);
+ assert.equal(focusedGroundingFallback('A porta pode ser 5071?', [{...source,content:'Porta: 5070.'}]),null);
+ assert.equal(focusedGroundingFallback('Qual a porta?', [{...source,historical:true,content:'Porta: 5070.'}]),null);
+ assert.equal(focusedGroundingFallback('A senha pode ser fixture-short?', [{...source,content:'Use a senha padrão fixture-short.'}]),null);
 });
 test('guided fallback turns only the first documented stage into a short interaction',()=>{
  const phone={...source,title:'Configurar telefone',content:'# Ver o IP do telefone\n- Segurar o botão central.\n- Status > Network Status > IPV4\n# Configurar SIP\n- Account Active: YES\n- SIP Server: sip.example.test'};
@@ -207,9 +208,9 @@ test('source-aligned recovery requires a full authorized version and excludes cr
  ])assert.equal(sourceAlignedProcedureCandidate([{...doc,content}]),null);
 });
 
-test('source-aligned recovery admits only one explicitly documented equipment-default step for review',()=>{
+test('source-aligned recovery rejects even one explicitly documented equipment-default password',()=>{
  const doc:Source={...source,ordinal:-1,completeDocument:true,content:'1. Abra o painel.\n2. Use a senha padrão demo-default.\n3. Confirme a opção.'};
- assert.equal(sourceAlignedProcedureCandidate([doc]),doc.content);
+ assert.equal(sourceAlignedProcedureCandidate([doc]),null);
  for(const content of [
   '1. Abra o painel.\n2. Use a senha demo-default.',
   '1. Abra o painel.\n2. Use a senha padrão demo-default.\n3. Informe seu login.',

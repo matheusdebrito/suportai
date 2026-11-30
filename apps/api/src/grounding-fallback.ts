@@ -1,5 +1,6 @@
 import type {Source} from './retrieval.js';
-import {hasInfrastructureSecrets,hasSecrets} from './knowledge.js';
+import {hasInfrastructureSecrets,hasSecrets,hasKnowledgeSecrets,parseAccessNote} from './credential-policy.js';
+export {parseAccessNote} from './credential-policy.js';
 import {lastProgressQuestion} from './support-dialogue.js';
 const common=new Set('preciso quero saber como qual quais configurar configuracao configuro fazer instalar instalacao procedimento procedimentos passo passos completo completa inteiro inteira tutorial instrucoes roteiro todos todas etapas manual ajuda preciso necessario tenho pode poderia passe passar envie enviar mostre mostrar forneca sim claro beleza certo agora orientacao tecnica por favor para sobre meu minha um uma do da de dos das no na o a os as em com e ou que isso esse essa modelo marca nao sei fixo problema sistema ambiente'.split(' '));
 const normal=(s:string)=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
@@ -45,13 +46,13 @@ function eligibleSource(question:string,sources:Source[],allowGeneric=false):Sou
  if(sensitiveRequest.test(question)||/\b(?:anterior|antigo|hist[oó]ric[oa]|comparar|vers[oõ]es)\b/i.test(question))return null;
  const current=sources.filter(s=>!s.historical);
  if(!current.length||sources.some(s=>s.historical)||new Set(current.map(s=>s.versionId)).size!==1)return null;
- if(current.some(s=>hostile.test(s.title)||hostile.test(s.content)||hasSecrets(s.title)||hasInfrastructureSecrets(s.content)||personalCredential.test(s.content)))return null;
+ if(current.some(s=>hostile.test(s.title)||hostile.test(s.content)||hasSecrets(s.title)||hasInfrastructureSecrets(s.content)||(!parseAccessNote(s.content)&&hasKnowledgeSecrets(s.content))||personalCredential.test(s.content)))return null;
  const terms=[...new Set(words(question).filter(w=>!common.has(w)))];
  if(!terms.length&&!allowGeneric)return null;
  // Require all specific terms in the retrieved document, and one in the title.
  // Never infer applicability solely from vector similarity or a generic word.
- const best=current.find(s=>s.ordinal===-1&&s.completeDocument===true&&s.content.length<=3500)??current.find(s=>s.ordinal===0&&s.completeDocument!==false&&s.content.length<=1100);
- if(!best||best.content.trim().length<20)return null;
+ const best=current.find(s=>s.ordinal===-1&&s.completeDocument===true&&s.content.length<=3500)??current.find(s=>s.ordinal===0&&s.completeDocument!==false&&s.content.length<=1100)??current.find(s=>parseAccessNote(s.content)?.quote);
+ if(!best||(best.content.trim().length<20&&!parseAccessNote(best.content)?.quote))return null;
  const title=words(best.title);
  const body=words(best.content);
  if(terms.length&&(!terms.some(term=>hasLexeme(title,term))||terms.some(term=>!hasLexeme(title,term)&&!hasLexeme(body,term))))return null;
@@ -59,37 +60,6 @@ function eligibleSource(question:string,sources:Source[],allowGeneric=false):Sou
  return best;
 }
 type FallbackResult={answer:string;sources:Source[]};
-type AccessNote={ip?:string;quote?:string;privateValues?:string[]};
-/** A short record consisting entirely of access fields is not a procedure.
- * Parse only unambiguous key/value notes; never infer a menu or an operation
- * from a title. In particular, an unqualified password is not evidence that
- * the value is a public equipment default. */
-export function parseAccessNote(content:string):AccessNote|null{
- const text=content.trim();
- if(!text||text.length>1100)return null;
- const matches=[...text.matchAll(/(?:^|\s)(IP|endere[cç]o\s+IP|login|usu[aá]rio|senha|password)\s*:\s*/giu)];
- if(!matches.length||matches[0].index!==0)return null;
- const note:AccessNote={};
- const seen=new Set<string>();
- for(const [index,match] of matches.entries()){
-  const rawLabel=normal(match[1]).replace(/\s+/g,' ');
-  const label=rawLabel==='endereco ip'?'ip':rawLabel==='usuario'?'login':rawLabel==='password'?'senha':rawLabel;
-  const start=match.index!+match[0].length;
-  const end=matches[index+1]?.index??text.length;
-  const value=text.slice(start,end).trim();
-  // Non-field prose, embedded line breaks or instructions make this no
-  // longer a pure access note. Do not discard conditions from such a source.
-  if(!value||value.length>160||!/^[^\s:<>]{1,80}(?:[ \t]+ou[ \t]+[^\s:<>]{1,80}){0,2}$/iu.test(value))return null;
-  if(seen.has(label))return null;
-  seen.add(label);
-  if(label==='ip'){
-   if(!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(value)||value.split('.').some(part=>Number(part)>255))return null;
-   note.ip=value;
-   note.quote=text.slice(match.index!,end).trim();
-  }else note.privateValues=[...(note.privateValues??[]),...value.split(/\s+ou\s+/i)];
- }
- return note;
-}
 /** undefined: not an access-only record; null: unsafe/insufficient match.
  * A partial reply is allowed only for a specifically applicable record, and
  * the citation excerpt contains the address alone, never the login/password. */
@@ -128,17 +98,15 @@ export function literalGroundingFallback(question:string,sources:Source[]):{answ
   sources:[{...best,excerpts:[best.content]}]};
 }
 
-/** A focused value lookup may return one exact authorized line, including an
- * operational default password. It never synthesizes, combines versions or
- * exposes personal/infrastructure secrets. */
+/** A focused lookup may return one authorized non-secret value. */
 export function focusedGroundingFallback(question:string,sources:Source[],contextualQuery=question):{answer:string;sources:Source[]}|null{
  const normalized=question.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
  const focus=['senha','usuario','login','endereco','ip','porta','servidor','url','link','valor','codigo','caminho','menu']
   .find(term=>new RegExp(`\\b${term}\\b`).test(normalized));
- if(!focus||/\b(?:anterior|antigo|historico|comparar|versoes|pessoal|minha conta|meu usuario|de outro usuario)\b/.test(normalized)||hasSecrets(question))return null;
+ if(!focus||focus==='senha'||/\b(?:anterior|antigo|historico|comparar|versoes|pessoal|minha conta|meu usuario|de outro usuario)\b/.test(normalized)||hasSecrets(question))return null;
  const current=sources.filter(source=>!source.historical);
  if(!current.length||sources.some(source=>source.historical)||new Set(current.map(source=>source.versionId)).size!==1)return null;
- if(current.some(source=>hostile.test(source.title)||hostile.test(source.content)||hasSecrets(source.title)||hasInfrastructureSecrets(source.content)||personalCredential.test(source.content)))return null;
+ if(current.some(source=>hostile.test(source.title)||hostile.test(source.content)||hasSecrets(source.title)||hasInfrastructureSecrets(source.content)||(!parseAccessNote(source.content)&&hasKnowledgeSecrets(source.content))||personalCredential.test(source.content)))return null;
  const proposed=/\bpode ser\s+([\p{L}\p{N}._-]{2,80})/iu.exec(question)?.[1];
  const proposalMatches=(text:string)=>!proposed||text.split(/[^\p{L}\p{N}._-]+/u).some(value=>value.replace(/\.$/,'')===proposed);
  const contextTerms=words(contextualQuery).filter(term=>!common.has(term)&&!['dado','configuracao','senha','usuario','login','endereco','porta','servidor','url','link','valor','codigo','caminho','menu','interface','acessar','acesso','parte','entendi','ser'].includes(term)&&term!==normal(proposed??''));
@@ -309,16 +277,12 @@ export function sourceAlignedProcedureSource(sources:readonly Source[],selectedV
  if(new Set(current.map(s=>s.versionId)).size!==1)return null;
  const doc=current.find(s=>s.ordinal===-1&&s.completeDocument===true);
  if(!doc||doc.content.trim().length<20||doc.content.length>3500||
-    hostile.test(doc.title)||hostile.test(doc.content)||hasSecrets(doc.title)||hasSecrets(doc.content)||
+    hostile.test(doc.title)||hostile.test(doc.content)||hasKnowledgeSecrets(doc.title)||hasKnowledgeSecrets(doc.content)||
     hasInfrastructureSecrets(doc.content)||personalCredential.test(doc.content)||parseAccessNote(doc.content))return null;
  if(current.some(s=>s.completeDocument&&s.content!==doc.content))return null;
- // The published policy permits an explicitly documented equipment default
- // when necessary. Only one simple default-password instruction in a listed
- // step may enter this independently reviewed path. No unqualified access
- // fields, personal credentials, tokens, logins or raw fallback are allowed.
+ // Keep exact-source recovery conservative around credential-bearing text.
  const credentialLines=contentLines(doc.content).filter(line=>/\b(?:senha|password|login|usu[aá]rio|credencia(?:l|is)|tokens?|segredo|secret|chave)\b/i.test(line));
- const documentedDefault=/^(?:\d+[.)]|[-*+])\s+(?:use|utilize|digite|informe)\s+(?:a\s+)?senha\s+padr[aã]o(?:\s+do\s+equipamento)?\s*:?\s+["']?[\p{L}\p{N}_.-]{1,40}["']?\.?$/iu;
- if(credentialLines.length>1||credentialLines.some(line=>!documentedDefault.test(line)))return null;
+ if(credentialLines.length)return null;
  return doc;
 }
 export function sourceAlignedProcedureCandidate(sources:readonly Source[],selectedVersion?:string):string|null{

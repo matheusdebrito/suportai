@@ -17,3 +17,63 @@ export function requestsPasswordValue(text:string):boolean{
  const n=text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
  return /\b(?:qual|quais)\s+(?:(?:e|sao)\s+)?(?:a\s+|as\s+)?(?:senhas?|passwords?)\b|\b(?:senhas?|passwords?)(?:\s+padrao)?\s+(?:pode ser|seria)\s+\S|\b(?:me (?:diga|passe|informe|envie)|revele)\s+(?:a\s+)?(?:senhas?|passwords?)\b/.test(n);
 }
+
+type AccessNote={ip?:string;quote?:string;privateValues?:string[]};
+/** A short record consisting entirely of access fields is not a procedure.
+ * Parse only unambiguous key/value notes; never infer a menu or an operation
+ * from a title. In particular, an unqualified password is not evidence that
+ * the value is a public equipment default. */
+export function parseAccessNote(content:string):AccessNote|null{
+ const text=content.trim();
+ if(!text||text.length>1100)return null;
+ const matches=[...text.matchAll(/(?:^|\s)(IP|endere[cç]o\s+IP|login|usu[aá]rio|senha|password)\s*:\s*/giu)];
+ if(!matches.length||matches[0].index!==0)return null;
+ const note:AccessNote={};
+ const seen=new Set<string>();
+ for(const [index,match] of matches.entries()){
+  const rawLabel=match[1].normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/\s+/g,' ');
+  const label=rawLabel==='endereco ip'?'ip':rawLabel==='usuario'?'login':rawLabel==='password'?'senha':rawLabel;
+  const start=match.index!+match[0].length;
+  const end=matches[index+1]?.index??text.length;
+  const value=text.slice(start,end).trim();
+  // Non-field prose, embedded line breaks or instructions make this no
+  // longer a pure access note. Do not discard conditions from such a source.
+  if(!value||value.length>160||!/^[^\s:<>]{1,80}(?:[ \t]+ou[ \t]+[^\s:<>]{1,80}){0,2}$/iu.test(value))return null;
+  if(seen.has(label))return null;
+  seen.add(label);
+  if(label==='ip'){
+   if(!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(value)||value.split('.').some(part=>Number(part)>255))return null;
+   note.ip=value;
+   note.quote=text.slice(match.index!,end).trim();
+  }else note.privateValues=[...(note.privateValues??[]),...value.split(/\s+ou\s+/i)];
+ }
+ return note;
+}
+
+export function hasSecrets(text:string) {
+ return /-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----|(?:api[_-]?key|secret|senha|password|token|authorization)\s*[:=]\s*(?:bearer\s+)?(?:["'][^"'\r\n]{12,}["']|[^\s"']{12,})|(?:ghp|gho|ghu|ghs|ghr)_[a-z0-9]{30,}|github_pat_[a-z0-9_]{25,}|sk-[a-z0-9_-]{20,}|AKIA[0-9A-Z]{16}/i.test(text);
+}
+// Infrastructure secrets are a separate category; knowledge must exclude both.
+export function hasInfrastructureSecrets(text:string){
+ return /-----BEGIN [^\r\n]*PRIVATE KEY-----|(?:api[_-]?key|secret|token|authorization)\s*[:=]\s*(?:bearer\s+)?(?:["'][^"'\r\n]{12,}["']|[^\s"']{12,})|(?:ghp|gho|ghu|ghs|ghr)_[a-z0-9]{30,}|github_pat_[a-z0-9_]{25,}|sk-[a-z0-9_-]{20,}|AKIA[0-9A-Z]{16}/i.test(text);
+}
+/** Content intended for publication or delivery cannot contain passwords,
+ * including documented equipment defaults. */
+export function hasKnowledgeSecrets(text:string):boolean{
+ return hasSecrets(text)||hasInfrastructureSecrets(text)||hasPasswordLiteral(text);
+}
+
+/** Legacy access-only records may expose only their exact IP field.
+ * Quarantine mixed procedures rather than removing a potentially critical step. */
+export function projectKnowledgeContent(content:string):string|null{
+ if(hasInfrastructureSecrets(content))return null;
+ const note=parseAccessNote(content);
+ if(note)return note.quote??null;
+ return hasKnowledgeSecrets(content)?null:content;
+}
+export function safeKnowledgeSource<T extends {title:string;content:string;completeDocument?:boolean;excerpts?:string[]}>(source:T):T|null{
+ if(hasKnowledgeSecrets(source.title))return null;
+ const content=projectKnowledgeContent(source.content);
+ if(content===null||source.excerpts?.some(hasKnowledgeSecrets))return null;
+ return content===source.content?source:{...source,content,completeDocument:false};
+}
