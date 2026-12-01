@@ -14,6 +14,33 @@ if(!process.env.TEST_DATABASE_URL){
  if(process.env.DATABASE_URL!==process.env.TEST_DATABASE_URL)throw new Error('Ranking tests require an isolated PostgreSQL database');
  after(()=>pool.end());
 
+ test('SA00 F01-F03/S01: null embeddings preserve authorized lexical hits but not unrelated or restricted evidence',async()=>{
+  const actor:Actor={id:randomUUID(),role:'USER',auth_revision:0,must_change_password:false};
+  const term='Sabiacron'+randomUUID().replace(/-/g,'');
+  const seed=await transaction(async client=>{
+   await client.query("INSERT INTO users(id,email,password_hash) VALUES($1,$2,'fixture')",[actor.id,`${actor.id}@example.test`]);
+   const spaces=await client.query<{id:string;visibility:string}>("SELECT id,visibility FROM spaces WHERE name IN ('Conhecimento geral','TI - restrito')");
+   const shared=spaces.rows.find(space=>space.visibility==='SHARED')!.id;
+   const restricted=spaces.rows.find(space=>space.visibility==='RESTRICTED')!.id;
+   const visible=await insertDocument(client,actor.id,shared,term,[term+' calibração por referência.']);
+   const hidden=await insertDocument(client,actor.id,restricted,term,[term+' medição reservada.']);
+   return {visible,hidden};
+  });
+  try{
+   const stored=await query('SELECT c.embedding IS NULL AS missing,v.index_status FROM knowledge_chunks c JOIN document_versions v ON v.id=c.version_id WHERE v.document_id=$1',[seed.visible]);
+   assert.equal(stored.rowCount,1);assert.equal(stored.rows[0].missing,true);assert.equal(stored.rows[0].index_status,'READY');
+   const results=await retrieveKnowledgeCandidates(actor,term,5,null);
+   assert.ok(results.some(source=>source.documentId===seed.visible));
+   assert.ok(results.every(source=>source.documentId!==seed.hidden));
+   assert.deepEqual(await retrieveKnowledgeCandidates(actor,'Vagalumecrom'+randomUUID().replace(/-/g,''),5,null),[]);
+   // This fixture characterizes lexical-only storage and retrieval; it does
+   // not distinguish disabled embeddings from a failed provider yet.
+  }finally{
+   await query('DELETE FROM documents WHERE id=ANY($1::uuid[])',[[seed.visible,seed.hidden]]);
+   await query('DELETE FROM users WHERE id=$1',[actor.id]);
+  }
+ });
+
  test('authorized reranking improves top-3 on a fictional lexical corpus and retains strong vector hits',async()=>{
   const actor:Actor={id:randomUUID(),role:'USER',auth_revision:0,must_change_password:false};
   const seed=await transaction(async client=>{

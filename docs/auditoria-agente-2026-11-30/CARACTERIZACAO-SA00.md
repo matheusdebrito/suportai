@@ -17,3 +17,8 @@
 | A18/Q01–Q02 | profundidade/aplicabilidade | contrato atual favorece guided para ajuda operacional inicial; notação literal preservada na camada de composição. | Avaliação real comparável necessária para demonstrar falha de objetivo. Não hardcode VPN. |
 
 Nenhuma eficácia semântica ou frequência de falha inferida desses testes. Não houve chamadas pagas, alterações de modelo, migrations ou deploy.
+
+## Evidência incremental
+
+- CI [46547607295](https://github.com/matheusdebrito/suportai/actions/runs/46547607295), SHA `0144929`: 478 testes, 472 aprovados (incluindo os 7 novos), 0 falhas, 6 opt-in ignorados; E2E 3/3. Auditoria de dependências [46547607426](https://github.com/matheusdebrito/suportai/actions/runs/46547607426) aprovada.
+- Três novas caracterizações: F05 via rota/DB preserva memória e impede geração; K08/K09 usa fixture de turno persistido, prova replay, recuperação autorizada no histórico, expiração e ausência de duplicação; F01–F03/S01 usa artigos sintéticos com embedding NULL, busca lexical e exclusão de restrito. CI dessas novas provas pendente. Não prova falha do provedor de embeddings ou atomicidade da criação da prévia; não congela pergunta genérica/ausência de prévia como comportamento desejado. Casos F04 e S03 e injeção efetiva de falha permanecem para os contratos correspondentes.

@@ -21,7 +21,7 @@ Status abaixo reflete apenas evidência disponível. Critérios, componentes e r
 | SA00.1 | A01 | Concluída | BASELINE-SA00.json e BASELINE-SA00.md; configuração implantada não verificada |
 | SA00.2 | A01 | Concluída | CI 46546644365: baseline em DB descartável, 465 pass, 6 opt-in skip; caracterização nova em SA00.4 |
 | SA00.3 | A01 | Bloqueada | Três rodadas reais comparáveis; autorização de custo e ambiente |
-| SA00.4 | A01–A24 | Em andamento | 25 labels separados e 7 testes de contrato novos; CI candidato e casos de integração/falha pendentes |
+| SA00.4 | A01–A24 | Em andamento | 25 labels; 7 testes aprovados (CI 46547607295); 3 caracterizações adicionais em DB descartável aguardam CI |
 | SA00.5 | A01–A24 | Em andamento | Primeiras causas A02/A03/A05/A04/A18 em CARACTERIZACAO-SA00.md; real pendente |
 | SA01.1 | A02/A24 | Pendente | Caracterizar ingestão e busca degradadas |
 | SA01.2 | A04 | Pendente | Medir diversidade/recall autorizado |
@@ -47,6 +47,6 @@ Status abaixo reflete apenas evidência disponível. Critérios, componentes e r
 
 ## Handoff
 
-Conferir CI dos 7 testes de caracterização novos; consultar [CARACTERIZACAO-SA00.md](CARACTERIZACAO-SA00.md). Completar caracterização A02/A03/A05 por contratos e integração, então corrigir defeitos demonstrados. Não marcar melhoria comportamental como concluída sem rodadas reais.
+CI 46547607295 em 0144929 aprovado: 478 testes, 472 pass, 6 opt-in skip, E2E 3/3; auditoria 46547607426 aprovada. Conferir CI das 3 novas caracterizações em DB; consultar [CARACTERIZACAO-SA00.md](CARACTERIZACAO-SA00.md). Completar caracterização A02/A03/A05 por contratos e integração, então corrigir defeitos demonstrados. Não marcar melhoria comportamental como concluída sem rodadas reais.
 
 Decisões documentais desta sessão: roadmap oficial mantém detalhes SA delegados (sem fila concorrente), PROGRESSO é estado único; histórico preservado com aviso; H-T020 explicitamente reaberta conforme revisão de 26/11; procedimento de testes incrementais prevalece sobre instrução histórica de testar no final. Limite de duas tentativas sem evidência nova é convenção de desenvolvimento; não altera orçamento do produto.

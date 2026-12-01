@@ -34,6 +34,84 @@ if(!process.env.TEST_DATABASE_URL){
   if(process.env.DATABASE_URL!==process.env.TEST_DATABASE_URL)throw new Error('Investigation chat tests require DATABASE_URL to equal TEST_DATABASE_URL');
   after(()=>pool.end());
 
+  test('SA00 F05: technical routing failure leaves the conversation unscoped and preserves stored investigation',async()=>{
+    const {actor,headers}=await createSession();
+    let outcome:'unavailable'|'invalid'|'budget'='unavailable';
+    const app=await buildApp({
+      turnInterpreter:async(_input,budget)=>{
+        if(outcome==='budget'){
+          while(budget.startModelTurn()){}
+          return {status:'budget',reason:'budget'};
+        }
+        return outcome==='invalid'?{status:'invalid',reason:'invalid_json'}:{status:'unavailable',reason:'provider_error'};
+      },
+      agentResponder:async()=>{throw Error('Technical routing failure must not enter generation');}
+    });
+    try{
+      const conversation=await openConversation(app,headers);
+      const seeded=await saveInvestigationState(actor,conversation,{...emptyDraft('Inspeção da bancada'),reportedFacts:['O indicador está aceso.']});
+      assert.equal(seeded.status,'saved');if(seeded.status!=='saved')throw Error('fixture state missing');
+      const snapshot=await readInvestigationState(actor,conversation,seeded.state.id);
+      for(const status of ['unavailable','invalid','budget'] as const){
+        outcome=status;
+        const result=await postTurn(app,headers,conversation,'Qual é o procedimento de inspeção da bancada?');
+        assert.equal(result.statusCode,200,result.body);
+        assert.deepEqual(result.json().sources,[]);
+        assert.deepEqual(result.json().pendingActions,[]);
+        assert.deepEqual(await readInvestigationState(actor,conversation,seeded.state.id),snapshot);
+      }
+      const messages=await query('SELECT role,investigation_id FROM messages WHERE conversation_id=$1',[conversation]);
+      assert.equal(messages.rowCount,6);
+      assert.ok(messages.rows.every(row=>row.investigation_id===null));
+      const states=await query('SELECT id FROM investigations WHERE conversation_id=$1',[conversation]);
+      assert.equal(states.rowCount,1);
+      // SA02.1 will additionally assert the distinct user-facing outcomes and metrics.
+    }finally{await app.close();await query('DELETE FROM users WHERE id=$1',[actor.id]);}
+  });
+
+  test('SA00 K08/K09: retry of a saved reply does not duplicate a preview and history enforces eligibility',async()=>{
+    const {actor,headers}=await createSession();
+    const app=await buildApp({agentResponder:async()=>{throw Error('Replay must not generate another answer');}});
+    try{
+      const conversation=await openConversation(app,headers);
+      const space=(await query("SELECT id FROM spaces WHERE name='Conhecimento geral' AND visibility='SHARED'")).rows[0];
+      assert.ok(space);
+      await query('INSERT INTO space_grants(user_id,space_id,can_read,can_edit) VALUES($1,$2,true,true)',[actor.id,space.id]);
+      const key=randomUUID();
+      const message='Adicione o procedimento da oficina Ipê.';
+      const question=await query("INSERT INTO messages(conversation_id,role,content,auth_revision,idempotency_key) VALUES($1,'user',$2,0,$3) RETURNING id",[conversation,message,key]);
+      const preview=await query("INSERT INTO pending_actions(user_id,conversation_id,space_id,title,content) VALUES($1,$2,$3,'Oficina Ipê','Modalidade remota. Vagas: 18.') RETURNING id",[actor.id,conversation,space.id]);
+      const previewId=preview.rows[0].id;
+      const answer=await query("INSERT INTO messages(conversation_id,role,content,auth_revision,sources,reply_to_message_id) VALUES($1,'assistant','Prévia preparada para revisão.',0,'[]'::jsonb,$2) RETURNING id",[conversation,question.rows[0].id]);
+      const replay=()=>app.inject({method:'POST',url:`/conversations/${conversation}/messages`,headers:{...headers,'idempotency-key':key},payload:{message}});
+      for(let i=0;i<2;i++){
+        const reply=await replay();
+        assert.equal(reply.statusCode,200,reply.body);
+        assert.equal(reply.json().id,answer.rows[0].id);
+        assert.equal(reply.json().idempotent,true);
+        // The replay may return the associated preview once SA03.1 is fixed.
+        assert.ok(reply.json().pendingActions.every((action:{id:string})=>action.id===previewId));
+        const history=await app.inject({method:'GET',url:`/conversations/${conversation}`,headers});
+        assert.equal(history.statusCode,200,history.body);
+        assert.equal(history.json().pendingActions.length,1);
+        assert.equal(history.json().pendingActions[0].id,previewId);
+      }
+      const count=await query('SELECT id,result_version_id FROM pending_actions WHERE conversation_id=$1',[conversation]);
+      assert.equal(count.rowCount,1);assert.equal(count.rows[0].result_version_id,null);
+      assert.equal((await query('SELECT id FROM messages WHERE conversation_id=$1',[conversation])).rowCount,2);
+      await query("UPDATE pending_actions SET expires_at=now()-interval '1 second' WHERE id=$1",[previewId]);
+      const expired=await app.inject({method:'GET',url:`/conversations/${conversation}`,headers});
+      assert.equal(expired.statusCode,200);assert.deepEqual(expired.json().pendingActions,[]);
+      assert.deepEqual((await replay()).json().pendingActions,[]);
+      // An incomplete earlier turn cannot create another effect on retry.
+      const incomplete=randomUUID();
+      await query("INSERT INTO messages(conversation_id,role,content,auth_revision,idempotency_key) VALUES($1,'user',$2,0,$3)",[conversation,message,incomplete]);
+      const rejected=await app.inject({method:'POST',url:`/conversations/${conversation}/messages`,headers:{...headers,'idempotency-key':incomplete},payload:{message}});
+      assert.equal(rejected.statusCode,409);
+      assert.equal((await query('SELECT id FROM pending_actions WHERE conversation_id=$1',[conversation])).rowCount,1);
+    }finally{await app.close();await query('DELETE FROM users WHERE id=$1',[actor.id]);}
+  });
+
   test('stored credential disclosure is blocked in history, replay and subsequent context',async()=>{
     const {actor,headers}=await createSession();
     const source=await createPublishedSource(actor.id,'SHARED');
