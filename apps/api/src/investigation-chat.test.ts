@@ -36,36 +36,58 @@ if(!process.env.TEST_DATABASE_URL){
 
   test('SA00 F05: technical routing failure leaves the conversation unscoped and preserves stored investigation',async()=>{
     const {actor,headers}=await createSession();
-    let outcome:'unavailable'|'invalid'|'budget'='unavailable';
+    let outcome:'unavailable'|'invalid'|'budget'|'timeout'|'interrupted'|'recovered'='unavailable';
+    let generations=0;
     const app=await buildApp({
       turnInterpreter:async(_input,budget)=>{
         if(outcome==='budget'){
           while(budget.startModelTurn()){}
           return {status:'budget',reason:'budget'};
         }
+        if(outcome==='recovered')return {status:'disabled'};
+        if(outcome==='timeout')return {status:'unavailable',reason:'provider_timeout'};
+        if(outcome==='interrupted')return {status:'unavailable',reason:'provider_interrupted'};
         return outcome==='invalid'?{status:'invalid',reason:'invalid_json'}:{status:'unavailable',reason:'provider_error'};
       },
-      agentResponder:async()=>{throw Error('Technical routing failure must not enter generation');}
+      agentResponder:async()=>{
+        assert.equal(outcome,'recovered','Technical routing failure must not enter generation');
+        generations++;
+        return {answer:'Resposta sintética retomada.',sources:[],pendingActions:[]};
+      }
     });
     try{
       const conversation=await openConversation(app,headers);
       const seeded=await saveInvestigationState(actor,conversation,{...emptyDraft('Inspeção da bancada'),reportedFacts:['O indicador está aceso.']});
       assert.equal(seeded.status,'saved');if(seeded.status!=='saved')throw Error('fixture state missing');
       const snapshot=await readInvestigationState(actor,conversation,seeded.state.id);
-      for(const status of ['unavailable','invalid','budget'] as const){
+      const expected=['provider_failure','provider_failure','step_budget','model_timeout','model_interrupted'];
+      const answers:string[]=[];
+      for(const status of ['unavailable','invalid','budget','timeout','interrupted'] as const){
         outcome=status;
         const result=await postTurn(app,headers,conversation,'Qual é o procedimento de inspeção da bancada?');
         assert.equal(result.statusCode,200,result.body);
+        assert.match(result.json().answer,/Tente novamente/);
+        assert.doesNotMatch(result.json().answer,/\?/);
+        answers.push(result.json().answer);
         assert.deepEqual(result.json().sources,[]);
         assert.deepEqual(result.json().pendingActions,[]);
         assert.deepEqual(await readInvestigationState(actor,conversation,seeded.state.id),snapshot);
       }
       const messages=await query('SELECT role,investigation_id FROM messages WHERE conversation_id=$1',[conversation]);
-      assert.equal(messages.rowCount,6);
+      assert.equal(messages.rowCount,10);
       assert.ok(messages.rows.every(row=>row.investigation_id===null));
       const states=await query('SELECT id FROM investigations WHERE conversation_id=$1',[conversation]);
       assert.equal(states.rowCount,1);
-      // SA02.1 will additionally assert the distinct user-facing outcomes and metrics.
+      assert.equal(new Set(answers).size,5);
+      assert.equal(generations,0);
+      const telemetry=await query('SELECT stop_reason,clarification_requested FROM request_telemetry WHERE conversation_id=$1 ORDER BY id',[conversation]);
+      assert.deepEqual(telemetry.rows.map(row=>row.stop_reason),expected);
+      assert.ok(telemetry.rows.every(row=>!row.clarification_requested));
+      outcome='recovered';
+      const recovered=await postTurn(app,headers,conversation,'Oi');
+      assert.equal(recovered.statusCode,200,recovered.body);
+      assert.equal(generations,1);
+      assert.equal(recovered.json().answer,'Resposta sintética retomada.');
     }finally{await app.close();await query('DELETE FROM users WHERE id=$1',[actor.id]);}
   });
 

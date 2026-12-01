@@ -1,5 +1,6 @@
 import type OpenAI from 'openai';
-import type {AgentBudget} from './agent-budget.js';
+import type {AgentBudget,AgentStopReason} from './agent-budget.js';
+import {isDeadlineError} from './agent-deadline.js';
 import type {HistoryMessage} from './conversation-memory.js';
 import type {InvestigationDraft,InvestigationSubject} from './investigation-state.js';
 import {hasKnowledgeSecrets} from './credential-policy.js';
@@ -21,10 +22,25 @@ export type SemanticTurn={
  currentObjective?:string|null;subjectRelation?:SubjectRelation;relationQuote?:string|null;
 };
 export type SemanticTurnInput={message:string;subjects:InvestigationSubject[];activeId:string|null;lastKnownId?:string|null;history:HistoryMessage[];subjectContext?:{id:string;lastUserMessage:string;earliestVisibleUserMessage?:string}[]};
-export type SemanticFailure='schema_invalid'|'invalid_json'|'unknown_subject'|'missing_query'|'unsafe_query'|'routing_or_observation_invalid'|'invalid_response_goal'|'invalid_route_intent'|'missing_subject'|'incompatible_subject_field'|'named_resume_conflict'|'invalid_query'|'invalid_observation_shape'|'unsafe_subject'|'invalid_objective'|'invalid_subject_relation'|'provider_interrupted'|'provider_error'|'budget';
+export type SemanticFailure='schema_invalid'|'invalid_json'|'unknown_subject'|'missing_query'|'unsafe_query'|'routing_or_observation_invalid'|'invalid_response_goal'|'invalid_route_intent'|'missing_subject'|'incompatible_subject_field'|'named_resume_conflict'|'invalid_query'|'invalid_observation_shape'|'unsafe_subject'|'invalid_objective'|'invalid_subject_relation'|'provider_interrupted'|'provider_error'|'provider_timeout'|'budget';
 export type SemanticAuxiliaryDiagnostics={discardedObservations:number;discardedContextFields:number};
 export type SemanticTurnResult={status:'accepted';decision:SemanticTurn;auxiliaryDiagnostics?:SemanticAuxiliaryDiagnostics}|{status:'disabled'|'invalid'|'unavailable'|'budget';reason?:SemanticFailure};
 export type TurnInterpreter=(input:SemanticTurnInput,budget:AgentBudget)=>Promise<SemanticTurnResult>;
+
+/** The HTTP adaptation never mistakes a technical failure for a question
+ * about the user's intent. Reuse the existing stop-reason vocabulary. */
+export function semanticFailureReply(result:SemanticTurnResult,budget:AgentBudget):{answer:string;stopReason:AgentStopReason}|null{
+ if(result.status==='accepted'||result.status==='disabled')return null;
+ if(result.status==='budget'){
+  const stopReason=budget.stopCause()??'token_budget';
+  return {answer:stopReason==='time_budget'?'A interpretação atingiu o limite de tempo. Tente novamente.':
+    'A interpretação atingiu o limite seguro de processamento. Tente novamente.',stopReason};
+ }
+ if(result.reason==='provider_timeout')return {answer:'A interpretação excedeu o prazo. Tente novamente.',stopReason:'model_timeout'};
+ if(result.reason==='provider_interrupted')return {answer:'Não consegui concluir a interpretação desta mensagem. Tente novamente.',stopReason:'model_interrupted'};
+ if(result.status==='unavailable'||result.reason==='provider_error')return {answer:'Não foi possível consultar o agente neste momento. Tente novamente.',stopReason:'provider_failure'};
+ return {answer:'Não consegui processar sua solicitação com segurança. Tente novamente.',stopReason:'provider_failure'};
+}
 const keys=['route','investigationId','topic','intent','mode','focused','query','equipment','environment','observations'];
 const providerKeys=keys.filter(key=>key!=='mode'&&key!=='focused').concat('responseGoal','currentObjective','subjectRelation','relationQuote');
 const stringOrNull={type:['string','null']};
@@ -189,10 +205,11 @@ export async function interpretSemanticTurn(provider:OpenAI|null,input:SemanticT
   const instructions=system+(attempt?' A decisão anterior foi rejeitada pelo contrato local ('+lastFailure+'). Refaça a interpretação, usando somente IDs da lista, topic nulo para existing, responseGoal único para a mensagem atual e campos nulos quando não se aplicarem. Consulte repairHint quando fornecido: ele indica uma correspondência nominal única entre os assuntos visíveis; reavalie o pedido original e use existing com esse ID se for a retomada explicitamente solicitada. Se o assunto continuar incerto, use uncertain/clarify; não invente assunto, fatos ou IDs.':'');
   const candidate=attempt&&lastFailure==='named_resume_conflict'?explicitResumeCandidate({...input,subjects:input.subjects.slice(0,40)}):undefined;
   const payload=candidate?JSON.stringify({...JSON.parse(data),repairHint:{kind:'unique_named_resume',investigationId:candidate.id}}):data;
+  const signal=AbortSignal.timeout(allocation.timeoutMs);
   try{
    const response=await provider.chat.completions.create({model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',temperature:0,
     max_tokens:Math.min(allocation.maxTokens,850),response_format:SEMANTIC_TURN_FORMAT,messages:[{role:'system',content:instructions},{role:'user',content:payload}]},
-    {timeout:allocation.timeoutMs,maxRetries:0,signal:AbortSignal.timeout(allocation.timeoutMs)});
+    {timeout:allocation.timeoutMs,maxRetries:0,signal});
    const choice=response.choices[0];
    budget.recordModelUsage(response.usage,instructions.length+payload.length,choice?.message?.content?.length??0);
    if(choice?.message?.refusal||choice?.finish_reason==='length'||choice?.finish_reason==='content_filter')return {status:'unavailable',reason:'provider_interrupted'};
@@ -202,8 +219,9 @@ export async function interpretSemanticTurn(provider:OpenAI|null,input:SemanticT
    const parsed=validateProviderSemanticTurn(raw,{...input,subjects:input.subjects.slice(0,40)});
    if(parsed.ok)return {status:'accepted',decision:parsed.decision,...(parsed.auxiliaryDiagnostics?{auxiliaryDiagnostics:parsed.auxiliaryDiagnostics}:{})};
    lastFailure=parsed.reason;
-  }catch{
-   return {status:attempt?'invalid':'unavailable',reason:'provider_error'};
+  }catch(error){
+   // A failed repair is still a provider failure, not a malformed decision.
+   return {status:'unavailable',reason:signal.aborted||isDeadlineError(error)?'provider_timeout':'provider_error'};
   }
   if(budget.stopCause())return {status:'budget',reason:'budget'};
  }

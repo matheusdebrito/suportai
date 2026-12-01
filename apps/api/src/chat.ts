@@ -13,7 +13,7 @@ import {progressSourceVersions,validInvestigationProgress} from './investigation
 import {recordTurnTelemetry} from './telemetry.js';
 import {client} from './llm.js';
 import {AgentBudget} from './agent-budget.js';
-import {interpretSemanticTurn,applySemanticMemory,type TurnInterpreter,type SemanticTurnResult} from './semantic-turn.js';
+import {interpretSemanticTurn,applySemanticMemory,semanticFailureReply,type TurnInterpreter,type SemanticTurnResult} from './semantic-turn.js';
 
 const credentialHistoryPlaceholder='Mensagem anterior indisponível por revisão de credenciais.';
 type StoredHistory={content:string;sources:unknown;context_source_version_ids?:unknown};
@@ -257,10 +257,10 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
      :semantic.route==='new'?{kind:'new' as const,topic:semantic.topic!}:null)
      :interpreted.status==='disabled'?routeInvestigation(userMessage,subjects,legacyActiveId,lastAssistant):null;
    const investigation=route?.kind==='existing'?await readInvestigationState(a,id,route.id):null;
-   const routingFailed=interpreted.status!=='accepted'&&interpreted.status!=='disabled';
-   const clarification=routingFailed?'Não consegui interpretar o contexto desta mensagem com segurança. Pode informar qual assunto deseja consultar?':
-     route?.kind==='clarify'?route.question:route?.kind==='existing'&&!investigation
+   const routingFailure=semanticFailureReply(interpreted,budget);
+   const clarification=route?.kind==='clarify'?route.question:route?.kind==='existing'&&!investigation
      ?'O contexto anterior não está disponível. Qual sistema ou equipamento você quer investigar agora?':null;
+   const immediateAnswer=routingFailure?.answer??clarification;
    const investigationId=investigation?.id??(route?.kind==='new'?randomUUID():null);
    const topic=investigation?.topic??(route?.kind==='new'?route.topic:null);
    const draft=topic?(semantic?applySemanticMemory(topic,semantic,investigation??undefined,userMessage)
@@ -279,9 +279,9 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
      return inserted.rows[0].id as string;
    });
    try {
-     const output=clarification ? {answer:clarification,sources:[],pendingActions:[],...(routingFailed?{
-       metrics:{...budget.metrics('provider_failure'),readAttempts:0,readsWithNewEvidence:0,evidenceCount:0,emptyReads:0,duplicateReads:0,readTimeouts:0,unavailableReads:0,inaccessibleReads:0,stalledSteps:0,clarificationRequests:0,conflicts:0,blockedWriteRetries:0,semanticTurnStatus:interpreted.status,...(interpreted.reason?{semanticFailureReason:interpreted.reason}:{})}
-     }:{})} :
+     const output=immediateAnswer ? {answer:immediateAnswer,sources:[],pendingActions:[],
+       metrics:{...budget.metrics(routingFailure?.stopReason??'clarified'),readAttempts:0,readsWithNewEvidence:0,evidenceCount:0,emptyReads:0,duplicateReads:0,readTimeouts:0,unavailableReads:0,inaccessibleReads:0,stalledSteps:0,clarificationRequests:routingFailure?0:1,conflicts:0,blockedWriteRetries:0,semanticTurnStatus:interpreted.status,...('reason' in interpreted&&interpreted.reason?{semanticFailureReason:interpreted.reason}:{})}
+     } :
        await runAgent(a,id,userMessage,history,undefined,undefined,{investigation:investigation??undefined,semantic,semanticTurnStatus:interpreted.status,budget,executeInterpretedLookup:interpreted.status==='accepted',continuesActiveSubject:!!investigation&&activeId===investigation.id,
          ...(semantic?.route==='uncertain'?{subjectCandidates:subjects.map(s=>s.topic).slice(0,12)}:{})});
      if(hasKnowledgeSecrets(output.answer)||hasUnsafeStoredCitation(output.sources)||output.pendingActions.some(p=>[p.title,p.content,p.beforeContent??''].some(hasKnowledgeSecrets)))

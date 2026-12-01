@@ -27,7 +27,7 @@ Status abaixo reflete apenas evidência disponível. Critérios, componentes e r
 | SA01.2 | A04 | Pendente | Medir diversidade/recall autorizado |
 | SA01.3 | A15/A16/A18 | Pendente | Caracterizar informação estruturada e truncamento |
 | SA01.4 | A14 | Pendente | Verificar identidade/dimensão/reindexação |
-| SA02.1 | A03 | Pendente | Caracterizar HTTP por desfecho técnico |
+| SA02.1 | A03 | Implementada, aguardando validação | Mapeamento de falhas técnicas, timeout, reparo e orçamento; regressões de rota/memória e CI pendentes |
 | SA02.2 | A18 | Pendente | Avaliar ficha simultânea e objetivo |
 | SA02.3 | A19/A20 | Pendente | Categorizar rejeições, medir reparo/abstenção |
 | SA02.4 | A01/A19 | Pendente | Avaliar consultas e fontes concorrentes/complementares |
@@ -47,6 +47,6 @@ Status abaixo reflete apenas evidência disponível. Critérios, componentes e r
 
 ## Handoff
 
-CI 46549246558 em e8b69e3 aprovado: 481 testes, 475 pass, 6 opt-in skip, E2E 3/3, todos os 10 novos testes SA00 aprovados; auditoria 46549246591 aprovada. SA00.4 entrega labels, holdout reservado e caracterização, sem declarar SA00.5/SA00.3 concluídas. Consultar [CARACTERIZACAO-SA00.md](CARACTERIZACAO-SA00.md). SA01.1 enviada para CI; conferir diff e resultado. Prosseguir SA02.1; SA03.1 depende de vínculo confiável de prévia/turno. Não executar migration nova. Não marcar melhoria comportamental como concluída sem rodadas reais.
+CI 46549246558 em e8b69e3 aprovado: 481 testes, 475 pass, 6 opt-in skip, E2E 3/3, todos os 10 novos testes SA00 aprovados; auditoria 46549246591 aprovada. SA00.4 entrega labels, holdout reservado e caracterização, sem declarar SA00.5/SA00.3 concluídas. Consultar [CARACTERIZACAO-SA00.md](CARACTERIZACAO-SA00.md). SA01.1 e SA02.1 enviadas; confirmar CI de ambos os incrementos. SA03.1 depende de vínculo confiável de prévia/turno. Não executar migration nova. Não marcar melhoria comportamental como concluída sem rodadas reais.
 
 Decisões documentais desta sessão: roadmap oficial mantém detalhes SA delegados (sem fila concorrente), PROGRESSO é estado único; histórico preservado com aviso; H-T020 explicitamente reaberta conforme revisão de 26/11; procedimento de testes incrementais prevalece sobre instrução histórica de testar no final. Limite de duas tentativas sem evidência nova é convenção de desenvolvimento; não altera orçamento do produto.

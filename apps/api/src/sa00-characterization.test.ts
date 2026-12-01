@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import type OpenAI from 'openai';
 import {AgentBudget,DEFAULT_AGENT_LIMITS} from './agent-budget.js';
-import {interpretSemanticTurn,type SemanticTurnInput} from './semantic-turn.js';
+import {interpretSemanticTurn,semanticFailureReply,type SemanticTurnInput} from './semantic-turn.js';
 import {chunks} from './knowledge.js';
 import {TurnEvidenceIndex,resolveResponsePlan} from './response-plan.js';
 import {contradictsStructuredNotation} from './structured-evidence.js';
@@ -101,4 +101,41 @@ test('SA00 S06: a reference not issued by the current evidence catalog is reject
  const snapshot=new TurnEvidenceIndex().snapshot([fixture('D01')]);
  const result=resolveResponsePlan({operation:'Consultar gateway',coverage:'sufficient',units:[{kind:'configuration_value',text:'',refs:['unissued-reference']}],progress:null},snapshot);
  assert.equal(result,null);
+});
+
+
+test('SA02.1: provider timeout, interruption, schema violation and failure during repair are classified by cause',async()=>{
+ const scripted=(fn:()=>Promise<unknown>)=>({chat:{completions:{create:fn}}} as unknown as OpenAI);
+ const response=(content:string,finish_reason='stop')=>({choices:[{message:{content},finish_reason}],usage:{prompt_tokens:100,completion_tokens:10}});
+ const timeout=await interpretSemanticTurn(scripted(async()=>{const e=new Error('private timeout');e.name='APIConnectionTimeoutError';throw e;}),input,new AgentBudget());
+ assert.deepEqual(timeout,{status:'unavailable',reason:'provider_timeout'});
+ assert.equal(semanticFailureReply(timeout,new AgentBudget())?.stopReason,'model_timeout');
+ const interruption=await interpretSemanticTurn(scripted(async()=>response('', 'length')),input,new AgentBudget());
+ assert.deepEqual(interruption,{status:'unavailable',reason:'provider_interrupted'});
+ assert.equal(semanticFailureReply(interruption,new AgentBudget())?.stopReason,'model_interrupted');
+ const invalid=await interpretSemanticTurn(scripted(async()=>response('{}')),input,new AgentBudget());
+ assert.equal(invalid.status,'invalid');
+ assert.equal(semanticFailureReply(invalid,new AgentBudget())?.stopReason,'provider_failure');
+ let calls=0;
+ const repair=await interpretSemanticTurn(scripted(async()=>{
+   if(++calls===1)return response('not-json');
+   throw Error('private provider error');
+ }),input,new AgentBudget());
+ assert.equal(calls,2);
+ assert.deepEqual(repair,{status:'unavailable',reason:'provider_error'});
+ assert.doesNotMatch(semanticFailureReply(repair,new AgentBudget())!.answer,/private|\?/);
+ assert.equal(semanticFailureReply({status:'disabled'},new AgentBudget()),null);
+});
+
+test('SA02.1: the shared budget keeps its actual stop reason',()=>{
+ const steps=new AgentBudget({...DEFAULT_AGENT_LIMITS,maxSteps:2});
+ steps.startModelTurn();steps.startModelTurn();
+ assert.equal(semanticFailureReply({status:'budget',reason:'budget'},steps)?.stopReason,'step_budget');
+ let now=0;
+ const time=new AgentBudget({...DEFAULT_AGENT_LIMITS,maxElapsedMs:15000},()=>now);
+ now=15000;
+ assert.equal(semanticFailureReply({status:'budget',reason:'budget'},time)?.stopReason,'time_budget');
+ const tokens=new AgentBudget({...DEFAULT_AGENT_LIMITS,maxTotalTokens:5000});
+ tokens.recordModelUsage({prompt_tokens:4900,completion_tokens:100},0,0);
+ assert.equal(semanticFailureReply({status:'budget',reason:'budget'},tokens)?.stopReason,'token_budget');
 });
