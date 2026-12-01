@@ -29,7 +29,7 @@ Seleção: tarefa explícita autorizada > retomada elegível > risco crítico co
 | SA02.3 | SA00.3/5, SA02.1–2 quando afetarem os casos | Comparação real e labels humanos; sem afrouxar guardrails |
 | SA02.4 | SA00.3/5 e SA01/SA02.1–3 aplicáveis | Holdout independente, fontes concorrentes e complementares |
 | SA03.1 | SA00.1/2/4, caracterização A05/A12 | Banco real de teste, replay e concorrência |
-| SA03.2 | SA00.2/4, SA03.1 nos contratos de escrita | Fidelidade/confirmacão/ACL; real para intenção |
+| SA03.2 | SA00.2/4, SA03.1 nos contratos de escrita | Fidelidade/confirmação/ACL; real para intenção |
 | SA03.3 | SA00.2/4, estabilidade do estado em SA02/SA03.1 | Revogação, retenção, troca de assunto |
 | SA03.4 | SA00.2/4, contratos afetados de SA01–03 | Segurança crítica pode ser investigada antes; revisão humana de dados externos |
 | SA04.1 | SA01–03 estáveis no fluxo extraído | Caracterização antes/depois; sem reescrita |
