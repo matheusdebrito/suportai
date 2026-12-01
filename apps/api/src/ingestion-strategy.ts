@@ -20,7 +20,7 @@ export function ingestionSettings(model:string,dimensions:number,strategy:Ingest
 export function ingestionManifest(settings:IngestionSettings){
  // Explicit field order, not a hash of object insertion order or document data.
  const configuration={schemaVersion:1,strategy:settings.strategy,normalizer:'line-endings-v1',
-  segmentation:settings.strategy===LEGACY_INGESTION?'structural-v1':'section-lines-v2',
+  segmentation:settings.strategy===LEGACY_INGESTION?'structural-v1':'section-lines-v3',
   contextualization:settings.strategy===LEGACY_INGESTION?'none':'title-section-v1',
   size:settings.size,overlap:settings.overlap,embeddingModel:settings.embeddingModel,
   embeddingDimensions:settings.embeddingDimensions};
@@ -58,6 +58,25 @@ export function documentSections(text:string):Section[]{
  }
  flush();return sections;
 }
+function headingOnly(text:string):boolean{
+ return linesOf(text).every(line=>!line.trim()||Boolean(headingOf(line)));
+}
+function descendant(parent:readonly Heading[],child:readonly Heading[]):boolean{
+ return parent.length>0&&child.length>parent.length&&parent.every((h,i)=>h.level===child[i].level&&h.title===child[i].title);
+}
+/** A parent heading with no body is structural context, not independent
+ * evidence. Coalesce it only with its immediate descendant, never a sibling.
+ * Preserve every original line, the descendant ordinal and its full path. */
+function sectionsForChunks(text:string):Section[]{
+ const result:Section[]=[];
+ for(const section of documentSections(text)){
+  const previous=result.at(-1);
+  if(previous&&headingOnly(previous.text)&&descendant(previous.path,section.path)){
+   result[result.length-1]={...section,text:previous.text+section.text};
+  }else result.push(section);
+ }
+ return result;
+}
 function tableDivider(line:string){return /^\s*\|?[\s:|-]*-[\s:|-]*\|[\s:|-]*$/.test(line);}
 
 /** Pack complete blocks when possible. Split long lines only as a last
@@ -88,8 +107,13 @@ function splitSection(text:string,size:number,overlap:number):string[]{
  function pack(value:string){
   if(!value)return;
   if(buffer.length+value.length<=size){buffer+=value;return;}
-  flush();
-  if(value.length<=size){buffer=value;return;}
+  // Avoid an isolated heading when a body starts with a line that fits.
+  // Other complete blocks still move together to the next chunk.
+  const retainHeading=Boolean(buffer.trim())&&headingOnly(buffer);
+  if(!retainHeading){
+   flush();
+   if(value.length<=size){buffer=value;return;}
+  }
   for(const line of linesOf(value)){
    if(line.length>size){flush();for(const piece of splitLong(line,size))push(piece);}
    else{if(buffer.length+line.length>size)flush();buffer+=line;}
@@ -103,7 +127,12 @@ function splitSection(text:string,size:number,overlap:number):string[]{
    const table=lines.slice(i,end).join('');
    if(table.length<=size){pack(table);}
    else if(header.length+2<=size){
-    flush();let part=header;
+    // Retain the section heading with the first real table row when possible.
+    // Subsequent chunks repeat only the real table header.
+    const firstRow=lines[i+2]??'';
+    const prefix=headingOnly(buffer)&&buffer.length+header.length+firstRow.length<=size?buffer:'';
+    if(prefix)buffer='';else flush();
+    let part=prefix+header;
     const capacity=size-header.length;
     for(const row of lines.slice(i+2,end)){
      if(part.length+row.length<=size){part+=row;continue;}
@@ -165,7 +194,7 @@ export function prepareIngestion(title:string,text:string,settings:IngestionSett
   for(const content of chunks(text,size,overlap))prepared.push({ordinal:prepared.length,content,sectionOrdinal:null,sectionPath:[],embeddingInput:content});
  }else{
   if(size<2)throw new Error('Invalid contextual chunk size');
-  for(const section of documentSections(text)){
+  for(const section of sectionsForChunks(text)){
    for(const content of splitSection(section.text,size,overlap)){
     if(prepared.length>=500)throw new Error('Quantidade de trechos excede o limite');
     prepared.push({ordinal:prepared.length,content,sectionOrdinal:section.ordinal,sectionPath:section.path,

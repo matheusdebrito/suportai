@@ -23,8 +23,9 @@ test('SA01.3-C: development comparison freezes labels, ablates context and measu
   for(const c of r.cases)for(const metric of [c.documentRecall,c.documentPrecision,c.mrr,c.ndcg,c.chunkRecall,c.chunkPrecision,c.evidenceCoverage,c.structuralCoverage])
    assert.ok(metric>=0&&metric<=1);
  }
- // Log only synthetic aggregate metrics in CI. No assertion of semantic gain.
- console.log('SA01.3-C ingestion comparison',JSON.stringify(result.reports.map(r=>({policy:r.policy.id,chunks:r.chunks,embeddingInputChars:r.embeddingInputChars,metrics:r.metrics}))));
+ // Log only synthetic aggregate metrics and case IDs with uncovered labels.
+ // No assertion of semantic gain.
+ console.log('SA01.3-C ingestion comparison',JSON.stringify(result.reports.map(r=>({policy:r.policy.id,chunks:r.chunks,embeddingInputChars:r.embeddingInputChars,metrics:r.metrics,incompleteCases:r.cases.filter(c=>c.evidenceCoverage<1).map(c=>({id:c.id,covered:c.coveredEvidenceUnits,expected:c.expectedEvidenceUnits}))}))));
 });
 
 test('SA01.3-C: real comparison checks the entire budget before any outbound call',async()=>{

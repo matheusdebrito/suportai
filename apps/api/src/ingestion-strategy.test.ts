@@ -119,3 +119,19 @@ test('SA01.3-C: bounded segmentation preserves supplementary Unicode and rejects
  }
  assert.throws(()=>prepareIngestion('Manual','x'.repeat(10000),{...settings,size:10,overlap:0}),/limite/);
 });
+
+
+test('SA01.3-C: headings with no body travel with descendant evidence instead of occupying retrieval slots',()=>{
+ const text='# Operação\n## Inspeção\n'+Array.from({length:20},(_,i)=>'Registro '+i+': anote o resultado.\n').join('')+'## Verificação\nResultado: 18\n';
+ const prepared=prepareIngestion('Manual',text,{...settings,size:120,overlap:10});
+ assert.equal(prepared.chunks.map(chunk=>chunk.content).join(''),text);
+ assert.ok(prepared.chunks.every(chunk=>chunk.content.split('\n').some(line=>line.trim()&&!/^#{1,6}\s/.test(line))));
+ assert.ok(prepared.chunks[0].content.startsWith('# Operação\n## Inspeção\nRegistro 0'));
+ assert.deepEqual(prepared.chunks[0].sectionPath.map(heading=>heading.title),['Operação','Inspeção']);
+ assert.ok(prepared.chunks.some(chunk=>chunk.content.includes('Resultado: 18')&&chunk.sectionPath.at(-1)?.title==='Verificação'));
+ const table='# Lista\n## Prazos\n| Campo | Prazo |\n| --- | --- |\n'+Array.from({length:12},(_,i)=>'| Item '+i+' | 18 dias |\n').join('');
+ const rows=prepareIngestion('Manual',table,{...settings,size:100,overlap:10});
+ assert.ok(rows.chunks[0].content.includes('# Lista\n## Prazos\n| Campo | Prazo |'));
+ assert.ok(rows.chunks[0].content.includes('| Item 0 | 18 dias |'));
+ assert.ok(rows.chunks.every(chunk=>chunk.content.length<=100));
+});
