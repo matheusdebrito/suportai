@@ -6,7 +6,7 @@
 
 - PR #84 aberto; branch `natural-support-responses`. SHA base funcional da auditoria `66a318dbae9791aeaa7b33084b574976a82dacb6`; SHA documental verificado antes desta consolidação `108787c7b80fdef7e4346d4fa13c47032a6dd42d`. Conferir HEAD atual e CI antes de retomar; o checkpoint não tenta antecipar o hash do próprio commit.
 - CI da base funcional [46430344615](https://github.com/matheusdebrito/suportai/actions/runs/46430344615): 471 registrados, 465 aprovados, 6 ignorados, 0 falhas; E2E 3/3; [auditoria de dependências](https://github.com/matheusdebrito/suportai/actions/runs/46430344710) aprovada. CI [46544349862](https://github.com/matheusdebrito/suportai/actions/runs/46544349862) e [auditoria de dependências 46544349669](https://github.com/matheusdebrito/suportai/actions/runs/46544349669) aprovados em 108787c; contagem dessa execução não reextraída.
-- Revisão simulada de continuidade: [validação documental](VALIDACAO-HARNESS-DESENVOLVIMENTO.md), 20 perguntas com fonte. Trabalho desta sessão: consolidação documental; nenhuma alteração funcional, migration, dependência, chamada paga, merge ou deploy. CI do novo commit deve ser consultado após push. Validação local não executada nesta sessão.
+- Revisão simulada de continuidade: [validação documental](VALIDACAO-HARNESS-DESENVOLVIMENTO.md), 20 perguntas com fonte. Sessão atual: SA01.1, SA02.1 e SA03.1 implementadas; validação em CI com serviços e bancos descartáveis. Nenhuma migration nova, dependência nova, chamada paga, merge ou deploy. Conferir CI do HEAD; validação local não executada (acesso ao clone indisponível).
 - Macrofase atual **SA00**. SA00.1 e baseline SA00.2 concluídas com evidência do candidato congelado `3e6087650f226a5808b0186775f80fa207376085`: [manifesto](BASELINE-SA00.json) e [relatório](BASELINE-SA00.md). Missão atual: SA01.1, SA02.1 e SA03.1, respeitando as caracterizações por contrato. Configuração efetiva implantada não verificada; não ler/imprimir chaves.
 - SA00.2: CI do candidato congelado aprovado (471 testes, 465 pass, 6 skips opt-in, E2E 3/3), validação nova por SA00.4. SA00.3 depende de autorização de custo; SA00.5 aceita evidência determinística parcial, não conclusão semântica.
 - Última evidência real localizada: b7ace04, 31 turnos, 7/10 episódios limpos, 10 checks primários e 4 complementares reprovados; desafio de entailment 10/10; RAG ampliado não executado. Não é resultado do HEAD. BRA-03, H-T020, fase H5 e T025 do MVP continuam abertos; nenhuma homologação real.
@@ -14,7 +14,7 @@
 
 ## Tarefas e rastreabilidade
 
-Status abaixo reflete apenas evidência disponível. Critérios, componentes e riscos de cada ID: [detalhamento](ROADMAP-HARNESS.md); dependências: [fila](../roadmap-harness.md). Nenhum achado A01–A24 foi encerrado por esta entrega documental.
+Status abaixo reflete apenas evidência disponível. Critérios, componentes e riscos de cada ID: [detalhamento](ROADMAP-HARNESS.md); dependências: [fila](../roadmap-harness.md). Os estados não encerram achados globais nem substituem avaliação real; evidências determinísticas vinculadas ao SHA efetivamente testado.
 
 | ID | Achados | Estado | Evidência ou próxima ação |
 |---|---|---|---|
@@ -23,15 +23,15 @@ Status abaixo reflete apenas evidência disponível. Critérios, componentes e r
 | SA00.3 | A01 | Bloqueada | Três rodadas reais comparáveis; autorização de custo e ambiente |
 | SA00.4 | A01–A24 | Concluída | 25 labels separados, 10 testes novos aprovados no CI 46549246558 (e8b69e3); holdout humano reservado |
 | SA00.5 | A01–A24 | Em andamento | Primeiras causas A02/A03/A05/A04/A18 em CARACTERIZACAO-SA00.md; real pendente |
-| SA01.1 | A02/A24 | Validada deterministicamente | CI 46552396819 aprovado em bcf8248; integração adicional de persistência e falha do driver aguarda CI do HEAD |
+| SA01.1 | A02/A24 | Validada deterministicamente | CI 46552396819 e cumulativo 46553137049 aprovados; testes adicionais de persistência e driver passaram na etapa npm test de 46553419746; conferir CI completo do HEAD. |
 | SA01.2 | A04 | Pendente | Medir diversidade/recall autorizado |
 | SA01.3 | A15/A16/A18 | Pendente | Caracterizar informação estruturada e truncamento |
 | SA01.4 | A14 | Pendente | Verificar identidade/dimensão/reindexação |
-| SA02.1 | A03 | Implementada, aguardando validação | Mapeamento de falhas técnicas, timeout, reparo e orçamento; regressões de rota/memória e CI pendentes |
+| SA02.1 | A03 | Validada deterministicamente | CI cumulativo 46553137049 (8292636) aprovado; falha técnica não gera esclarecimento nem mutação de investigação; testes de reparo, timeout, orçamento, telemetria e retomada. |
 | SA02.2 | A18 | Pendente | Avaliar ficha simultânea e objetivo |
 | SA02.3 | A19/A20 | Pendente | Categorizar rejeições, medir reparo/abstenção |
 | SA02.4 | A01/A19 | Pendente | Avaliar consultas e fontes concorrentes/complementares |
-| SA03.1 | A05/A12 | Implementada, aguardando validação | Staging/commit atômico e replay exato; teste de integração passou em 9d7fad (CI global falhou em fixture SA02, corrigida em 2845346); UI com chave estável e recuperação, CI cumulativo pendente |
+| SA03.1 | A05/A12 | Validada deterministicamente | CI 46553137049 aprovado, inclusive integração PostgreSQL e E2E de resposta perdida; reforço fail-closed em 913b5fe passou npm test; validar HEAD. Legado só pelo histórico autorizado. |
 | SA03.2 | A21 | Pendente | Prévia/diff e alvo fiel |
 | SA03.3 | A11 | Pendente | Continuidade, expiração e proveniência |
 | SA03.4 | A06/A07/A09 | Pendente | Segurança, revisão externa e grants runtime |
@@ -50,3 +50,14 @@ Status abaixo reflete apenas evidência disponível. Critérios, componentes e r
 CI 46549246558 em e8b69e3 aprovado: 481 testes, 475 pass, 6 opt-in skip, E2E 3/3, todos os 10 novos testes SA00 aprovados; auditoria 46549246591 aprovada. SA00.4 entrega labels, holdout reservado e caracterização, sem declarar SA00.5/SA00.3 concluídas. Consultar [CARACTERIZACAO-SA00.md](CARACTERIZACAO-SA00.md). SA01.1 validada no CI 46552396819 (bcf8248). CI SA02.1 46552519045 falhou em um teste histórico porque o provedor fake esgotou as respostas na tentativa de reparo; o teste de resposta inválida agora oferece duas respostas inválidas (mesma asserção), e o novo teste de falha no reparo exige unavailable. Confirmar CI cumulativo de SA02.1/SA03.1; corrigir regressões. A12 já resolvido pela migration 009 (unicidade por conversa); novas prévias usam ID determinístico versionado e transação de resposta. Legado continua acessível exclusivamente pelo histórico autorizado, sem associação inferida. Não executar migration nova. Não marcar melhoria comportamental como concluída sem rodadas reais.
 
 Decisões documentais desta sessão: roadmap oficial mantém detalhes SA delegados (sem fila concorrente), PROGRESSO é estado único; histórico preservado com aviso; H-T020 explicitamente reaberta conforme revisão de 26/11; procedimento de testes incrementais prevalece sobre instrução histórica de testar no final. Limite de duas tentativas sem evidência nova é convenção de desenvolvimento; não altera orçamento do produto.
+
+## Evidência de entrega SA01.1 / SA02.1 / SA03.1
+
+- Baseline e8b69e3: 481 testes, 475 aprovados, 6 opt-in, 0 falhas; E2E 3/3.
+- [bcf8248](https://github.com/matheusdebrito/suportai/commit/bcf8248): embedding disponível/desabilitado/falho, diagnóstico de indexação e recuperação lexical degradada. CI 46552396819 aprovado (485 registrados, 479 aprovados, 6 opt-in, 0 falhas); E2E 3/3.
+- 4787d06: mapeamento de desfechos do interpretador, reparo e motivo de parada. 2845346 ajusta fixture de duas respostas inválidas sem mudar sua asserção, acrescentada regressão explícita de falha do provedor no reparo. Mantido contrato HTTP, caminho offline, controle de memória e verificador.
+- 9d7fada: prévia preparada em memória e inserida na mesma transação da resposta, revalidação de autorização e versão. UUIDv8 determinístico derivado da mensagem persistida como PK existente, sem migration/FK nova; não confundir com garantias externas de exactly-once. A12 (unicidade por conversa) já contemplada na migration 009. V4 legado não recebe vínculo aproximado; histórico autorizado recupera ações válidas. Turno incompleto retorna TURN_INCOMPLETE/409, sem reexecutar.
+- 8292636: interface usa chave estável durante recuperação explícita; reconcilia histórico, sem duplicação de mensagens ou armazenamento persistente da chave no navegador. Reload permite consultar histórico, não recuperar chave perdida. [CI cumulativo 46553137049](https://github.com/matheusdebrito/suportai/actions/runs/46553137049) aprovado: 488 testes, 482 aprovados, 6 opt-in, 0 falhas; E2E 3/3 incluindo perda de resposta; backup/restore, build, smoke Compose, RAG determinístico e auditoria de dependências aprovados.
+- 913b5fe: regressões adicionais de persistência de chunks parciais, falhos e desabilitados em PostgreSQL descartável; falha de driver com pool real encerrado; rejeição de prévia não preparada ou divergente. CI 46553419746 confirmou typecheck, npm test e avaliação RAG determinística; demais etapas ainda em execução na consulta.
+- 4c9810d: corrige corrida de prontidão do script de restore observado no CI 46552941150 (482 pass e E2E 3/3, porém restore falhou com servidor em shutdown). pg_isready via loopback TCP do container networkless aguarda servidor definitivo em vez do temporário socket-only; mantidos isolamento, limite de espera e verificações. CI 46553595282 em execução na consulta. Nenhuma validação eliminada.
+- Próximo passo: conferir CI cumulativo do HEAD. Se aprovado, seguir SA01.2 (medir diversidade/recall autorizado antes de alterar ranking), sem marcar SA00.3/SA00.5 ou homologação real concluídas. SA01.1 não resolve toda observabilidade A24, não recupera causa de vetor histórico ausente nem prova qualidade semântica real. SA03.1 preserva confirmação humana e não prova exatamente uma chamada externa ao modelo.
