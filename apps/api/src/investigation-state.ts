@@ -1,11 +1,13 @@
 import {pool,transaction} from './db.js';
 import {validDocumentId} from './agent-knowledge-tools.js';
-import {hasSecrets} from './knowledge.js';
+import {hasKnowledgeSecrets,projectKnowledgeContent,containsAccessSecret} from './credential-policy.js';
+import {validInvestigationProgress,progressSourceVersions,type InvestigationProgress} from './investigation-progress.js';
 import {requireCurrentActor,type Actor} from './security.js';
 import type {PoolClient} from 'pg';
 
 export type InvestigationDraft={
   topic:string;
+  supportPreference?:'adaptive'|'guided'|'complete';
   equipmentOrSystem?:string|null;
   environment?:string|null;
   reportedFacts:string[];
@@ -13,6 +15,7 @@ export type InvestigationDraft={
   openQuestions:string[];
   tests:{content:string;result?:string|null}[];
   sourceVersionIds:string[];
+  progress?:InvestigationProgress;
 };
 
 type InvestigationMetadata={id:string;revision:number;lastActivityAt:Date};
@@ -49,17 +52,17 @@ const visibleInvestigation=`i.user_id=$1 AND i.conversation_id=$2 AND i.auth_rev
       AND NOT EXISTS (SELECT 1 ${visibleInvestigationVersions('$1')} AND v.id=src.version_id)
   )`;
 
-export type InvestigationSubject=Pick<InvestigationState,'id'|'topic'|'equipmentOrSystem'>;
+export type InvestigationSubject=Pick<InvestigationState,'id'|'topic'|'equipmentOrSystem'|'environment'|'supportPreference'>;
 export async function listInvestigationSubjects(actor:Actor,conversationId:string):Promise<InvestigationSubject[]>{
-  const result=await pool.query<InvestigationSubject>(`SELECT i.id,i.topic,i.equipment_or_system AS "equipmentOrSystem"
+  const result=await pool.query<InvestigationSubject>(`SELECT i.id,i.topic,i.equipment_or_system AS "equipmentOrSystem",i.environment,i.support_preference AS "supportPreference"
     FROM investigations i JOIN users u ON u.id=i.user_id WHERE ${visibleInvestigation}
     ORDER BY i.last_activity_at DESC,i.id DESC LIMIT 40`,[actor.id,conversationId,actor.auth_revision,actor.role]);
-  return result.rows;
+  return result.rows.filter(subject=>![subject.topic,subject.equipmentOrSystem??'',subject.environment??''].some(hasKnowledgeSecrets));
 }
 
 export async function readInvestigationState(actor:Actor,conversationId:string,id:string):Promise<InvestigationState|null>{
   const result=await pool.query<InvestigationState>(`SELECT i.id,i.revision,i.last_activity_at AS "lastActivityAt",
-    i.topic,i.equipment_or_system AS "equipmentOrSystem",i.environment,
+    i.topic,i.equipment_or_system AS "equipmentOrSystem",i.environment,i.support_preference AS "supportPreference",i.progress,
     COALESCE(notes.facts,'{}') AS "reportedFacts",COALESCE(notes.hypotheses,'{}') AS hypotheses,
     COALESCE(notes.questions,'{}') AS "openQuestions",COALESCE(notes.tests,'[]') AS tests,
     ARRAY(SELECT src.version_id FROM investigation_sources src
@@ -74,7 +77,20 @@ export async function readInvestigationState(actor:Actor,conversationId:string,i
       FROM investigation_notes n WHERE n.investigation_id=i.id
     ) notes
     WHERE ${visibleInvestigation} AND i.id=$5`,[actor.id,conversationId,actor.auth_revision,actor.role,id]);
-  return result.rows[0]??null;
+  const row=result.rows[0];
+  if(!row)return null;
+  const {progress,...state}=row;
+  if([state.topic,state.equipmentOrSystem??'',state.environment??'',...state.reportedFacts,...state.hypotheses,...state.openQuestions,...state.tests.flatMap(test=>[test.content,test.result??''])].some(hasKnowledgeSecrets))return null;
+  // The old state may contain a bare private value linked to a legacy source.
+  // Revalidate the authorized material as well as the shape of the state.
+  if(state.sourceVersionIds.length){
+    const material=await pool.query<{id:string;title:string;content:string}>(`SELECT v.id,d.title,v.content ${visibleInvestigationVersions('$1')} AND v.id=ANY($2::uuid[])`,[actor.id,state.sourceVersionIds]);
+    const serialized=JSON.stringify({state,progress});
+    if(material.rowCount!==state.sourceVersionIds.length||material.rows.some(source=>hasKnowledgeSecrets(source.title)||projectKnowledgeContent(source.content)===null||containsAccessSecret(serialized,source.content)))return null;
+  }
+  if(progress===null||progress===undefined)return state;
+  if(!validInvestigationProgress(progress)||progressSourceVersions(progress).some(id=>!state.sourceVersionIds.includes(id)))return null;
+  return {...state,progress};
 }
 
 /** Save a complete snapshot. Include every source on which the stored notes depend. */
@@ -90,11 +106,13 @@ export async function saveInvestigationState(
     {kind:'TEST',entries:tests}
   ];
   const sourceVersionIds=draft.sourceVersionIds.map(id=>id.toLowerCase());
+  if(draft.progress!==undefined&&(!validInvestigationProgress(draft.progress)||progressSourceVersions(draft.progress).some(id=>!sourceVersionIds.includes(id.toLowerCase()))))
+    throw Object.assign(new Error('Progresso de investigação inválido ou sem vínculo com fontes'),{statusCode:400});
   const state={...draft,sourceVersionIds,equipmentOrSystem:draft.equipmentOrSystem??null,
-    environment:draft.environment??null,tests};
+    environment:draft.environment??null,supportPreference:draft.supportPreference??'adaptive',tests};
   const details=[state.equipmentOrSystem,state.environment];
   const notes=groups.flatMap(({kind,entries})=>entries.map(({content,result},index)=>({kind,position:index+1,content,result})));
-  if(!draft.topic.trim() || draft.topic.length>160 || details.some(value=>value!==null && value.length>160) ||
+  if(!['adaptive','guided','complete'].includes(state.supportPreference)||!draft.topic.trim() || draft.topic.length>160 || details.some(value=>value!==null && value.length>160) ||
      groups.some(group=>group.entries.length>12) || notes.some(note=>!note.content.trim() || note.content.length>400 ||
        (note.result!==null && (!note.result.trim() || note.result.length>400))) ||
      sourceVersionIds.length>12 || sourceVersionIds.some(id=>!validDocumentId(id)) ||
@@ -103,7 +121,7 @@ export async function saveInvestigationState(
     throw Object.assign(new Error('Estado de investigação inválido'),{statusCode:400});
   }
   const text=[draft.topic,...details,...notes.flatMap(note=>[note.content,note.result])].join('\n');
-  if(hasSecrets(text) || /(?:^|\n)\s*%PDF-/.test(text)){
+  if(hasKnowledgeSecrets(text) || /(?:^|\n)\s*%PDF-/.test(text)){
     throw Object.assign(new Error('Possível credencial ou conteúdo bruto de PDF no estado da investigação'),{statusCode:422});
   }
 
@@ -132,16 +150,17 @@ export async function saveInvestigationState(
       if(visible.rowCount!==requiredSources.length)return {status:'source_unavailable'};
     }
 
-    const fields=[state.topic,state.equipmentOrSystem,state.environment];
+    const fields=[state.topic,state.equipmentOrSystem,state.environment,state.supportPreference];
+    const progress=state.progress===undefined?null:JSON.stringify(state.progress);
     const saved=update
-      ? await client.query<InvestigationMetadata>(`UPDATE investigations i SET topic=$6,equipment_or_system=$7,environment=$8,
+      ? await client.query<InvestigationMetadata>(`UPDATE investigations i SET topic=$6,equipment_or_system=$7,environment=$8,support_preference=$9,progress=$10::jsonb,
           revision=i.revision+1,last_activity_at=clock_timestamp()
           WHERE i.user_id=$1 AND i.conversation_id=$2 AND i.auth_revision=$3 AND i.id=$4 AND i.revision=$5
             AND ${activeInvestigation} RETURNING id,revision,last_activity_at AS "lastActivityAt"`,
-        [...scope,update.expectedRevision,...fields])
-      : await client.query<InvestigationMetadata>(`INSERT INTO investigations(user_id,conversation_id,auth_revision,topic,equipment_or_system,environment,last_activity_at,id)
-          VALUES($1,$2,$3,$4,$5,$6,clock_timestamp(),COALESCE($7::uuid,gen_random_uuid())) RETURNING id,revision,last_activity_at AS "lastActivityAt"`,
-        [actor.id,conversationId,actor.auth_revision,...fields,target?.id??null]);
+        [...scope,update.expectedRevision,...fields,progress])
+      : await client.query<InvestigationMetadata>(`INSERT INTO investigations(user_id,conversation_id,auth_revision,topic,equipment_or_system,environment,support_preference,last_activity_at,id,progress)
+          VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp(),COALESCE($8::uuid,gen_random_uuid()),$9::jsonb) RETURNING id,revision,last_activity_at AS "lastActivityAt"`,
+        [actor.id,conversationId,actor.auth_revision,...fields,target?.id??null,progress]);
     const metadata=saved.rows[0];
     if(!metadata)return {status:'not_found'};
     if(update){

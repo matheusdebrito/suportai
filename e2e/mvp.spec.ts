@@ -97,6 +97,34 @@ test('cadastro, primeiro acesso, conhecimento, conversa e feedback sobrevivem ao
  await page.locator('.conversations-panel .conversation-item').first().click();
  await expect(page.locator('.bubble.assistant').last()).toContainText('Não encontrei um procedimento confirmado no cérebro');
  await expect(page.getByRole('button',{name:'Resposta útil'})).toHaveAttribute('aria-pressed','true');
+ // Exercise actual persistence, then lose the HTTP response at the browser
+ // boundary. Recovering the same key must not append a duplicate turn.
+ const recoveryQuestion='Qual o procedimento de inspeção da bancada fictícia?';
+ let lostKey:string|undefined;
+ let retryKey:string|undefined;
+ let dropped=false;
+ await page.route('**/conversations/*/messages',async route=>{
+   if(route.request().method()!=='POST')return route.continue();
+   const key=route.request().headers()['idempotency-key'];
+   if(!dropped){
+     lostKey=key;dropped=true;
+     const response=await route.fetch();
+     expect(response.status()).toBe(200);
+     await route.abort('failed');
+   }else{
+     retryKey=key;await route.continue();
+   }
+ });
+ await page.getByPlaceholder('Digite sua pergunta...').fill(recoveryQuestion);
+ await page.getByRole('button',{name:'Enviar mensagem'}).click();
+ await expect(page.getByRole('button',{name:'Recuperar envio'})).toBeVisible();
+ await page.getByRole('button',{name:'Recuperar envio'}).click();
+ await expect(page.getByRole('button',{name:'Recuperar envio'})).toHaveCount(0);
+ expect(lostKey).toMatch(/^[0-9a-f-]{36}$/);
+ expect(retryKey).toBe(lostKey);
+ await expect(page.locator('.bubble.user',{hasText:recoveryQuestion})).toHaveCount(1);
+ await expect(page.locator('.bubble.assistant')).toHaveCount(2);
+ await page.unroute('**/conversations/*/messages');
  page.once('dialog',dialog=>{void dialog.accept();});
  await page.getByRole('button',{name:/Excluir conversa/}).first().click();
  await expect(page.locator('.conversations-panel .conversation-item')).toHaveCount(0);

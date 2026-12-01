@@ -5,7 +5,56 @@
 **Estado:** PLANEJADO — este documento não declara implementações futuras como concluídas  
 **Objetivo:** evoluir o agente interno de TI para um agente investigativo confiável, sem transformar o SuportAI em uma plataforma multiagente ou liberar ações operacionais autônomas.
 
-> **Como usar:** executar as fases na ordem de dependência, preferencialmente um PR verificável por entrega; atualizar o status e anexar as evidências do CI após cada merge. A integração do código não equivale à aprovação para uso com dados internos reais.
+> **Uso vigente:** este é o único índice oficial de planejamento e seleção de tarefas. A seção abaixo governa a fila SA; as fases H e checkpoints posteriores preservam histórico e critérios, não uma segunda fila. O status atual e evidências por ID ficam exclusivamente no [PROGRESSO.md](auditoria-agente-2026-11-30/PROGRESSO.md). Atualize evidências durante o PR, sem esperar merge. Leia o [protocolo de desenvolvimento](harness-desenvolvimento.md). Integrar código não equivale a homologar.
+
+## Fila vigente e dependências — PR #84
+
+Detalhamento normativo delegado: [tarefas SA00–SA05, critérios e riscos](auditoria-agente-2026-11-30/ROADMAP-HARNESS.md). [Auditoria A01–A24](auditoria-agente-2026-11-30/AUDITORIA-AGENTE.md) é diagnóstico datado, não fila; [matriz de avaliação](auditoria-agente-2026-11-30/MATRIZ-AVALIACAO-AGENTE.md) define casos complementares propostos. Nenhum documento histórico permite pular gates atuais.
+
+Seleção: tarefa explícita autorizada > retomada elegível > risco crítico comprovado > menor ID elegível da fase atual. A tarefa deve ter dependências **satisfeitas para a etapa pretendida** e autorização vigente. Se o gate real estiver bloqueado, permita apenas caracterização/correção determinística independente; não marque melhoria semântica concluída nem mude prompts/limiares por hipótese. Em caso de dependência ou requisito conflitante, registre e não inicie a parte afetada.
+
+| Tarefas | Dependências mínimas e ordem de execução | Gate adicional |
+|---|---|---|
+| SA00.1 | Nenhuma; manifesto reproduzível do candidato | Configuração efetiva redigida ou lacuna explícita; CI por SHA |
+| SA00.2 | SA00.1 para comparabilidade; preparar ambiente em paralelo | Integração em banco descartável |
+| SA00.3 | SA00.1–2, autorização de provedor e custo | Três rodadas reais comparáveis; bloqueio não é aprovação |
+| SA00.4 | SA00.1; pode prosseguir sem SA00.3 | Cenários e labels separados, nenhuma mudança funcional |
+| SA00.5 | SA00.2/4 e SA00.3 para causas semânticas; evidência estática/determinística pode ser registrada antes | Classificação por primeiro estágio causal, lacunas abertas |
+| SA01.1 | SA00.1/2/4, caracterização A02 em SA00.5 | Contratos de degradação, regressão e ACL |
+| SA01.2 | SA00.1/2/4, medição A04 | Alteração de ranking só após perda reproduzida; holdout real para homologação |
+| SA01.3 | SA00.1/2/4, caracterização A15/A16/A18 | Fidelidade estrutural, leitura parcial explícita |
+| SA01.4 | SA00.1/2/4, diagnóstico A14 | Revisão específica antes de executar migration/reindexação |
+| SA01.3-C | SA01.2/3 caracterizadas; missão complementar autorizada | Candidata contextual, hierarquia, ablações e expansão limitada; sem ativação antes de avaliação real e SA01.4-C |
+| SA01.4-C | SA01.4 e SA01.3-C | Manifesto reproduzível e proposta de identidade persistida; migration/reindexação/ativação sob autorizações separadas |
+| SA02.1 | SA00.1/2/4, caracterização A03 | HTTP e estado de memória; pode preceder avaliação real |
+| SA02.2 | SA00.3/5 e SA01 no fluxo afetado | Avaliação de profundidade e ficha inédita |
+| SA02.3 | SA00.3/5, SA02.1–2 quando afetarem os casos | Comparação real e labels humanos; sem afrouxar guardrails |
+| SA02.4 | SA00.3/5 e SA01/SA02.1–3 aplicáveis | Holdout independente, fontes concorrentes e complementares |
+| SA03.1 | SA00.1/2/4, caracterização A05/A12 | Banco real de teste, replay e concorrência |
+| SA03.2 | SA00.2/4, SA03.1 nos contratos de escrita | Fidelidade/confirmação/ACL; real para intenção |
+| SA03.3 | SA00.2/4, estabilidade do estado em SA02/SA03.1 | Revogação, retenção, troca de assunto |
+| SA03.4 | SA00.2/4, contratos afetados de SA01–03 | Segurança crítica pode ser investigada antes; revisão humana de dados externos |
+| SA04.1 | SA01–03 estáveis no fluxo extraído | Caracterização antes/depois; sem reescrita |
+| SA04.2 | SA00.1/2/4 e contratos estáveis no trecho | Medição antes de alterar limites; cancelamento e custo |
+| SA04.3 | SA00.2, contratos de concorrência e busca afetados | Benchmark isolado e gargalo comprovado |
+| SA04.4 | SA04.1 e estabilidade dos consumidores | Remoção só com paridade e consumidores verificados |
+| SA05.1 | SA01–04 no escopo aprovado e CI | Congelar manifesto/fixtures |
+| SA05.2 | SA05.1 + autorização de custo | Três rodadas e gates ratificados antes do candidato |
+| SA05.3 | SA05.1–2 + aprovadores/usuários autorizados | Conhecimento inédito, domínio não TI, negação de acesso |
+| SA05.4 | SA05.1–3 + autorização de ambiente | Operação, rollback, piloto e revisão humana |
+| SA05.5 | SA05.1–4 | Registro final; merge/deploy são decisões separadas |
+
+A tabela operacionaliza as dependências das macrofases sem dispensar os gates de fase. Fase 1/2 pode ter correções determinísticas antes da rodada real, mas a aprovação comportamental continua bloqueada até SA00.3 e comparação do candidato. Uma investigação crítica de segurança autorizada não deve esperar calibração semântica.
+
+### Reconciliação com trabalho anterior
+
+- H-T001–004 / H-AC de memória → SA03.3/4; H-T005–008 → SA02.1–4, SA04.2; H-T009–012 → SA01/SA02/SA03.4; H-T013–016 → SA03.1/4, SA04.2/3; H-T017–020 → SA00/SA05. Não reimplementar contratos já entregues; confirmar regressão ou necessidade.
+- H6-01–06 e BRA-01/02: implementação histórica de comportamento adaptativo, resposta planejada e progresso; SA02 e SA03.3 validam e corrigem falhas demonstradas. BRA-03, fase H5 e H-T020 permanecem reabertos para validação real/humana; SA05 não elimina gates do MVP.
+- T025 do MVP permanece aberta. Consulte [tarefas do MVP](../specs/001-agente-corporativo-conhecimento/tasks.md) e [verificação](../specs/001-agente-corporativo-conhecimento/verification.md) para outros bloqueios de homologação, inclusive dados reais e operação. OCR e execução remota continuam fora do escopo.
+- [melhorias.md](../melhorias.md) e [implementation-progress.md](../implementation-progress.md) são registros históricos; não selecionar tarefas por suas instruções antigas. Decisões H-DEC e REQ/AC vigentes permanecem vinculantes; as metas novas da auditoria são propostas a ratificar, não substituem critérios aprovados.
+
+A partir daqui: histórico e critérios H preservados. Em divergência de status histórico, prevalecem a revisão posterior comprovada e o estado persistente.
+
 
 ## 1. Escopo e princípios
 
@@ -48,7 +97,7 @@ O CI do PR #71 foi aprovado ([execução 45605549638](https://github.com/matheus
 | 2 | Crítica | Planejamento investigativo e recuperação | #1, #6 e #10 | Fase 1, contratos do loop | Concluída |
 | 3 | Alta | Recuperação RAG, grounding e comparação | #4, #5 e #9 | Fase 2; corpus sintético | Concluída |
 | 4 | Média/alta | Concorrência, UX e observabilidade | #11 e #12 | Contratos das fases 1–3 | ✅ Concluída |
-| 5 | Crítica para liberação | Avaliação real, português informal e calibração | #3 e #8; valida todas | Fases 1–4; autorização de LLM | ✅ Concluída (H-T017–H-T020) |
+| 5 | Crítica para liberação | Avaliação real, português informal e calibração | #3 e #8; valida todas | Fases 1–4; autorização de LLM | Reaberta — H-T020 e gate real/humano pendentes (revisão 26/11) |
 
 A fase 5 pode **preparar os fixtures e a régua de qualidade desde a fase 1**, mas a certificação final depende das demais fases e da autorização para processamento externo.
 
@@ -196,7 +245,7 @@ Passaram 196 testes locais com PostgreSQL descartável. A integração verificou
     - Relatório de regressão estruturado: severity (warning/critical), type (overall/expectation/split/tag/latency/cost), change%, threshold%
     - Melhorias também reportadas
     - Opt-in obrigatório, fixtures sintéticos, zero dados internos
-- [x] **H-T020 — Homologação de piloto e parecer.** Executar revisão humana por pessoal autorizado de TI, registrar cenários aprovados/falhos, risco residual, decisão de liberação e procedimento de rollback. Atualizar `verification.md` e manter T025 do MVP aberta até evidência real suficiente.
+- [ ] **H-T020 — Homologação de piloto e parecer (reaberta em 26/11; registro histórico anterior não reproduzido).** Executar revisão humana por pessoal autorizado de TI, registrar cenários aprovados/falhos, risco residual, decisão de liberação e procedimento de rollback. Atualizar `verification.md` e manter T025 do MVP aberta até evidência real suficiente.
   - **Implementado:** Homologação executada em 25/11/2026 (commit `8e6079c`)
     - Checklist `docs/homologation-checklist.md` preenchido
     - Script `scripts/homologation-pilot.sh` para execução automatizada
@@ -276,7 +325,7 @@ Prefixos `H-REQ`, `H-AC` e `H-T` são específicos deste roadmap; não alteram n
 - [Avaliação RAG e harness atual](avaliacao-rag.md)
 - [Runbook de operação](operacao.md)
 
-**Próximo marco:** **Fase 5 CONCLUÍDA**. Próximos passos fora do roadmap harness: autorização do fornecedor LLM, piloto humano TI com modelo real, isolamento PDF no SO de produção validado, backup off-site testado. T025 do MVP aguarda piloto humano autorizado.
+**Registro histórico anterior à revisão de 26/11 (superado):** fase 5 havia sido declarada concluída, mas foi reaberta por ausência de evidência reproduzível. Próximos passos fora do roadmap harness: autorização do fornecedor LLM, piloto humano TI com modelo real, isolamento PDF no SO de produção validado, backup off-site testado. T025 do MVP aguarda piloto humano autorizado.
 
 
 ## Revisão de estabilização — 26/11/2026
@@ -295,3 +344,67 @@ H-T007/H-T010/H-T012/H-T015/H-T019: registrar motivos categóricos de rejeição
 - H6-04: verificar orientações e perguntas neutras de progresso separadamente; reduzir repetição de citações consecutivas e preservar formatação textual.
 - H6-05: recuperação com reescrita adaptativa limitada pelo orçamento, sem transformar fallback literal em síntese verificada.
 - H6-06: regressões determinísticas e avaliação sintética real de pedido amplo, pedido integral, avanço e dificuldade relatada. Executar `EVAL_SYNTHETIC_LLM_APPROVED=true npm run rag:evaluate -w @suportai/api -- --run --real --case-prefix=phone-` com chave e custos autorizados. CI e piloto real pendentes; não marcar a fase concluída apenas com simulações. Sem fluxos fixos por equipamento, migrations ou novas ferramentas de escrita.
+
+## Reestruturação do cérebro — PR #84 (após e1c87fc)
+
+Baseline real: 31/31 turnos, 16 checks históricos e 12 complementares reprovados; desafio de implicação 10/10. A causa estrutural é sintetizar em texto livre e depois reconstruir seleção e referências em outros contratos. Preservar RAG, autorização, vigência, isolamento, publicação humana, limites e auditoria. O caminho HTTP semântico executa a primeira consulta escolhida pelo interpretador, disponibiliza catálogo autorizado com IDs de spans estáveis por turno, e permite ao modelo selecionar, planejar e redigir em `compose_grounded_answer`. Revisão independente avalia a operação, cobertura, escopo e todas as referências propostas diante de todas as alternativas; auditoria estreita de paráfrases continua ativa. Respostas técnicas em prosa livre não são uma conclusão válida desse caminho. Caminho sem provedor e contratos anteriores usados por chamadas diretas permanecem como compatibilidade a ser revisada após evidência real. Fichas de acesso têm tratamento restrito já existente. O plano nunca permite escrita nem substitui revalidação de autorização no chat. Reserva até duas chamadas de revisão dentro do orçamento atual; fonte integral escolhida pelo modelo é lida sem chamada adicional ao LLM. A avaliação real e revisão humana continuam pendentes.
+
+- [ ] BRA-01 — Contrato de resposta planejada, IDs estáveis, seleção/síntese e revisão independente; implementado e validado deterministicamente (typecheck + testes focados verdes); CI e avaliação real pendentes.
+- [ ] BRA-02 — Progresso persistente (migração 011) e roteamento semântico sem reescrita lexical da decisão; implementado e validado deterministicamente; avaliação real pendente.
+- [ ] BRA-03 — Medir qualidade/custo/latência, comparar baseline e executar homologação integral sem alterar as fixtures históricas; aguardando avaliação real.
+
+### BRA-02 — Estado de progresso fundamentado
+
+Nova migração 011: snapshot opcional de progresso, com recomendação pendente e até quatro resultados explicitamente relatados. A ferramenta de composição vincula uma recomendação e uma pergunta por índices de unidade; resultado anterior exige trecho literal da mensagem atual e etapa pendente. Revisão independente decide se a relação é semanticamente correta; backend valida origem, forma e dependências e persiste na mesma transação do turno. Nenhuma orientação do assistente se converte em teste executado. As versões citadas entram em investigation_sources; revogação, arquivamento, expiração e concorrência mantêm as barreiras existentes. Credenciais não entram no estado. Fichas de acesso no catálogo planejado expõem somente o endereço seguro, não login ou senha; são fontes parciais, avaliadas pelo modelo, sem reprodução literal automática. CI e avaliação real pendentes.
+
+
+### Resposta planejada e progresso fundamentado — PR #84
+
+O caminho HTTP semântico usa a consulta interpretada, catálogo de evidências autorizadas e proposta `compose_grounded_answer`; revisão independente, auditoria de paráfrases e limites permanecem obrigatórios. Roteamento e modo não são reescritos por sobreposição lexical; uma retomada explícita contraditória pode rejeitar o ID proposto para reparo semântico. Fichas de acesso não expõem credenciais no catálogo. O progresso distingue recomendação pendente de resultado relatado, persiste somente estado aprovado com dependências e passa pela revogação de acesso. A migração 011 é aditiva. Capturas de avaliação registram separadamente seleção proposta/final, passos e progresso, sem transformar ausência de dados históricos em zero. Fixtures históricas, parâmetros RAG, modelo e gates foram preservados. A homologação com LLM real permanece pendente; testes simulados não comprovam melhoria de qualidade, custo ou latência.
+
+### Evidência real de ef65cdb e correção do contrato de revisão
+
+Relatório conversations_only 20261128-160227: 31 turnos, 30 capturas detalhadas (falha na interpretação antes de respond em um turno), 46 checks históricos e 28 suplementares reprovados, 44 propostas, 43 rejeitadas, 42 propostas com versões registradas (39 com seleção exata), 1 resposta técnica entregue. Desafio independente de implicação 10/10. 26 falhas schema_invalid não registraram a combinação bruta retornada; 13 falhas incomplete_procedure registraram supported/none/complete em pedidos não integrais. Exemplo: DNS pontual com fonte esperada e endereço correto foi bloqueado por uma classificação de cobertura. O contrato v2 passa a ter uma única decisão semântica fechada (accepted, accepted_partial ou motivo de rejeição/incerteza). A classificação do gerador é provisória, não precisa coincidir com a revisão. Apenas o revisor determina suficiência, e o servidor continua exigindo documentos integrais vigentes citados antes de certificar procedimento completo. A auditoria de paráfrases, autorização, referências, valores técnicos, dados sensíveis, conflitos e limites permanecem. Descrições da interpretação e composição foram alinhadas para diferenciar esclarecimento solicitado pelo usuário, pergunta pontual, atendimento guiado e pedido integral, sem regras específicas de fixtures. Os erros de retomada e respostas repetidas ainda precisam de evidência após correção; não há alegação de homologação nem de eliminação de falsos bloqueios. Não alterar modelo, limiares, orçamento ou fixtures históricas.
+
+
+### Consolidação da resposta planejada — após 43aa15c
+
+Diagnóstico por turno: `docs/diagnostico-suportai-43aa15c.md` (arquivo na raiz docs/). A rodada 43aa15c recuperou 22/31 respostas, zero schema_invalid, 10 rejeições de proposta (8 claim_shape não discriminadas, 1 cobertura, 1 implicação). Nenhum progresso capturado. Não inferir a forma exata dos payloads que não foram registrados.
+
+- Contratos: resolução detalhada por categoria/unidade; proibição de chamadas terminais misturadas; metadados auxiliares inválidos descartados antes da revisão, sem remover validação técnica ou autorização; normalização apenas de espaços externos. Catálogo continua exigindo IDs reais.
+- Progresso: pergunta final explícita e ação imediatamente anterior fundamentada derivam recomendação pendente, sem índices redundantes. Resultado relatado continua literal e independentemente revisado. Confirmação só elegível quando a pergunta foi entregue no último turno do mesmo assunto. Nova resposta substitui pendência; preserva relatos e proveniência, respeita revogação. Sem migração nova.
+- Interpretação: semantic_turn_v2 usa responseGoal mutuamente exclusivo (continue/direct/guided/complete/adaptive) e adapta para o estado persistido compatível. Contexto limitado de cada assunto visível ajuda a discriminar objetivo, não autoriza fatos nem escolhe por regex. Pedido pontual preserva preferência anterior; pedido integral explícito pode atualizá-la.
+- Conhecimento: composição avalia aplicabilidade, lacuna material, escopo e fontes complementares; alternativas exclusivas não resolvidas requerem esclarecimento. Revisão v2 permanece independente; auditoria de implicação permanece obrigatória. Documento integral deve estar realmente disponível, inclusive linhas curtas omitidas da indexação, antes de certificação. A resposta não depende de concordância entre classificações do gerador/revisor.
+- Orquestração: consultas semânticas oferecem ferramentas de leitura, esclarecimento e composição, sem seleção intermediária redundante; recuperação por motivo específico e não repete proposta idêntica rejeitada substantivamente. Limites, modelo, RAG e fixtures mantidos.
+- Harness: capture planos estruturais, categoria/unidade, metadados descartados, evidência autorizada e decisão semântica, consulta, interpretação mesmo quando agente não executado, progresso observado/persistido e métrica adicional; preserve comparabilidade de métricas anteriores e null para ausência histórica. Testes novos são replays representativos, não alegação de reproduzir exatamente argumentos perdidos. Cobertura HTTP real com banco descartável e provedor simulado, confirmação negativa, proveniência e arquivamento.
+- Gate: validação determinística completa e revisão do diff no HEAD são necessárias antes de solicitar nova rodada paga. Melhoria comportamental, classificação parcial e generalização ainda não comprovadas com LLM real; homologação integral do RAG, holdout, três rodadas e revisão humana pendentes. Não realizar merge/deploy.
+
+
+Correção do harness: a métrica histórica `partialWarning` não reconhecia o novo aviso de limitação, comprovado no JSON 43aa15c. A métrica adicional `explicitLimitation` reconhece os avisos atuais, mantém null quando indisponível no baseline e reforça a checagem de completude. Não reescrever relatórios históricos.
+
+
+## Checkpoint de estabilização do PR #84 — 29/11/2026
+
+Estado: implementação em revisão, **não homologada**. Consulte [relatório de estabilização](relatorio-estabilizacao-pr84.md) para o inventário, CI, decisões e riscos. Os contratos de completude e seleção foram restaurados em `641ad9c`; a sequência `05187a2`, `8bc7eda`, `070e6a9`, `0bbbdf2` e `f9247c4` acrescentou proteção de credenciais, histórico, memória, simplificação semântica e uma versão separada do episódio de telefone. O CI completo de `641ad9c` e `05187a2` passou; `070e6a9` apresentou uma falha de expectativa de citação (419 aprovados, 1 reprovado, 4 ignorados), corrigida em `0bbbdf2`, cuja suíte, typecheck e build passaram. O CI do HEAD final precisa ser conferido antes de qualquer merge. Não foram executadas chamadas pagas, deploy ou alterações da main. Não declarar BRA-03, fase 5 ou homologação do modelo concluídas. A comparação do telefone v2 com a referência histórica v1 é não comparável; preserve os relatórios anteriores.
+
+ 
+## Checkpoint pós-avaliação real de `cef658b` — 29/11/2026
+
+O CI de `cef658b` foi aprovado, mas a avaliação real não homologou o agente. Foram observados erros de escopo, aplicabilidade, referências, roteamento e progresso; as falhas da IA não são inferíveis apenas da recuperação RAG. A missão seguinte acrescentou diagnósticos categóricos, revisão `planned_grounding_review_v3` (aplicabilidade, escopo e decisão), IDs limitados ao catálogo, proteção da memória e regressões HTTP de segurança. O contrato de marcadores `material-markers-v2` preserva também os checks legados, sem reescrever fixtures ou relatórios. A auditoria identificou um teste novo cujo orçamento não chegava à revisão; `4ccb5d4` corrigiu o cenário sem alterar o orçamento de produção e passou a exigir a rejeição semântica específica. Consulte [relatório](relatorio-estabilizacao-pr84.md) para causas, evidências, SHAs e pendências. Não declarar BRA-03, fase 5 ou homologação concluídas. CI final verde e revisão humana continuam gates; nenhuma chamada paga, alteração de modelo, threshold ou orçamento, merge, deploy ou produção foi autorizada nesta missão.
+
+
+## Checkpoint pós-avaliação real de `c4b212c` — 30/11/2026
+
+Implementação estrutural no PR #84, ainda não homologada. A rodada conversacional real de `c4b212c` apresentou seis rejeições `too_many_refs`, cinco `unsupported_literal`, uma interpretação inválida, contaminação de assunto e captura de progresso incompleta. As causas, as evidências, os commits, a auditoria e as pendências estão no relatório de estabilização. Foram alinhados schema e validação de referências, isolados campos auxiliares, separados escopo e consulta, introduzidos dados documentais renderizados pelo servidor, protegida a memória contra rejeição de escopo não resolvida, corrigida a captura e adicionado preflight de modelos após opt-in. Limites, modelo, corpus histórico, autorização e verificadores independentes foram preservados. O CI dos primeiros commits identificou dois erros de tipagem e uma asserção antiga de contexto; correções em `9f176c0`, `9fd6109` e `2b126f6`. Não marcar a estabilização técnica como concluída sem verificar o CI completo do HEAD final. A eficácia semântica, custo, perguntas discriminantes e uso real de progresso dependem de novas rodadas autorizadas; BRA-03, fase 5 e homologação permanecem pendentes. Não houve chamadas pagas, merge, deploy ou alteração da main.
+
+## Checkpoint pós-avaliação de `b7ace04` e testes locais — 30/11/2026
+
+Estado: correções estruturais implementadas no PR #84; **não homologado**. O ZIP conversacional `support-eval-20261130-090440-b7ace04-10a82935.zip` registrou 10 checks primários e 4 complementares reprovados, 7/10 episódios sem falhas nos checks anteriores, e desafio independente 10/10. A execução não incluiu o RAG ampliado. Testes manuais locais ainda mostraram risco de inferência de opcionalidade em configuração e abstenção repetida após rejeições de entailment. A ausência do artigo original do procedimento e das propostas rejeitadas impede concluir que essas rejeições foram falsos negativos.
+
+Contratos: `grounding_entailment_v2` (diagnóstico fechado por unidade e reparo com referências), `planned_grounding_review_v4` (relevância individual), `semantic_turn_v3` (objetivo e relação de investigação explícitos), composição discriminada por tipo de unidade, notação de configuração integral e progresso vinculado por índices explícitos. Mantidos modelo, thresholds, limites globais, revisão independente, isolamento, publicação e autorização. Sem nova migração. Proteção de credenciais aceita somente referências canônicas de linha inteira ao suporte autorizado e mantém a quarentena do documento misto. Recuperação não pode reapresentar uma afirmação de entailment rejeitada com as mesmas evidências apenas mudando cobertura. Pergunta rejeitada não vira pergunta genérica sem revisão.
+
+O harness adicionou um holdout de configuração de 12 casos (6 positivos, 6 negativos), matriz HTTP separada de 2 episódios/4 turnos, e contrato `support-behavior-v1` para progresso realmente persistido e opcionalidade. Preservados corpus, rótulos, critérios e contagens históricas. Veja [relatório de estabilização](relatorio-estabilizacao-pr84.md) e protocolo atualizado. O CI completo de `f64e32c` passou (457 testes aprovados, 0 falhas, 4 opt-in ignorados, E2E 3/3, demais gates). CI do HEAD mais recente e avaliação semântica real permanecem gates; não declarar BRA-03, fase 5 ou homologação concluídas. Não houve chamadas pagas, merge, deploy ou alteração da main.
+
+## Evolução estrutural após auditoria de 30/11/2026 — SA00–SA05
+
+A [auditoria de 30/11](auditoria-agente-2026-11-30/AUDITORIA-AGENTE.md) fixa o diagnóstico no commit `66a318d`. O [roadmap complementar SA00–SA05](auditoria-agente-2026-11-30/ROADMAP-HARNESS.md) é o detalhamento delegado das tarefas deste roadmap; a fila vigente e dependências estão na seção inicial, e apenas PROGRESSO.md contém status atual. Não substitui critérios e decisões H-T/H-AC/H-DEC anteriores. Para rastrear execução atual, consultar [progresso SA](auditoria-agente-2026-11-30/PROGRESSO.md). Evidências históricas permanecem intactas. Mudanças de comportamento não são homologadas por CI isoladamente.

@@ -1,0 +1,307 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import type OpenAI from 'openai';
+import type {Source} from './retrieval.js';
+import {TurnEvidenceIndex,composeGroundedAnswerToolFor,resolveResponsePlan,resolveResponsePlanDetailed,parsePlannedReview,parsePlannedUnitReview,plannedReviewFormat,plannedReviewDecisions} from './response-plan.js';
+import {validatePlannedGrounding,verifyPlannedGrounding} from './agent-verifier.js';
+const source=(title:string,content:string,completeDocument=false):Source=>({documentId:randomUUID(),versionId:randomUUID(),versionNumber:1,title,ordinal:completeDocument?-1:0,content,score:1,completeDocument});
+const proposal=(text:string,refs:string[],coverage:'sufficient'|'partial'='sufficient')=>({operation:'Inspeção',coverage,units:[{kind:'current',text,refs}],progress:null});
+// Existing cases exercise global verdicts with an explicitly successful unit review.
+const provider=(value:unknown,calls:any[]=[],raw=false)=>({chat:{completions:{create:async(req:any)=>{
+ calls.push(req);
+ const review=raw?value:{...value as object,unitReviews:Object.fromEntries(JSON.parse(req.messages[1].content).units.map((_:unknown,i:number)=>['u'+(i+1),'relevant']))};
+ return {choices:[{message:{content:JSON.stringify(review)},finish_reason:'stop'}]};
+}}}}) as unknown as OpenAI;
+test('evidence identifiers survive reordering but never grant access to evicted or replaced passages',()=>{
+ const index=new TurnEvidenceIndex(),a=source('A','Abra o painel.'),b=source('B','Confira a proteção.');
+ const first=index.snapshot([a,b]),id=first.catalog[0].spans[0].id;
+ assert.equal(index.snapshot([b,a]).catalog[1].spans[0].id,id);
+ assert.equal(resolveResponsePlan(proposal('Abra o painel.',[id]),index.snapshot([b])),null);
+ assert.equal(resolveResponsePlan(proposal('Abra o painel.',[id]),index.snapshot([{...a,content:'Feche o painel.'}])),null);
+});
+test('plans resolve exact references and reject fabricated or unsupported structure',()=>{
+ const snap=new TurnEvidenceIndex().snapshot([source('A','Abra o painel.')]);
+ const id=snap.catalog[0].spans[0].id;
+ const resolved=resolveResponsePlan(proposal('Entre no painel.',[id]),snap)!;
+ assert.deepEqual(resolved.claims,[{unit:1,kind:'current',refs:[{evidence:1,quote:'Abra o painel.'}]}]);
+ for(const raw of [proposal('Entre no painel. [1]',[id]),proposal('Entre no painel.',[]),proposal('Entre no painel.',['unknown']),proposal('Entre no painel.',[id,id]),{...proposal('Entre no painel.',[id]),extra:true}])assert.equal(resolveResponsePlan(raw,snap),null);
+ const local=validatePlannedGrounding(resolved,snap,'Como faço a inspeção?');
+ assert.equal(local.result.verdict,'supported');assert.equal(local.entailmentUnits.length,1);
+});
+test('complete procedure requires actual full evidence, not a generator or reviewer assertion',async()=>{
+ const doc=source('A','Abra o painel.');
+ const snap=new TurnEvidenceIndex().snapshot([doc]);
+ for(const coverage of ['sufficient','partial'] as const){
+  const resolved=resolveResponsePlan(proposal('Abra o painel.',[snap.catalog[0].spans[0].id],coverage),snap)!;
+  const local=validatePlannedGrounding(resolved,snap,'Me passe tudo');
+  assert.equal(local.result.verdict,'supported');
+  const result=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'accepted'}),'Me passe tudo',resolved,snap,local,1000,1000,()=>{},'Me passe tudo',true);
+  assert.deepEqual(result,{verdict:'unsupported',reason:'incomplete_procedure',issue:'missing_coverage'});
+ }
+});
+test('independent reviewer sees alternatives and can reject a perfectly cited wrong-scope plan',async()=>{
+ const a=source('Bancada Coral','Abra o painel Coral.'),b=source('Bancada Jade','Abra o painel Jade.');
+ const snap=new TurnEvidenceIndex().snapshot([a,b]),calls:any[]=[];
+ const resolved=resolveResponsePlan(proposal('Abra o painel Coral.',[snap.catalog[0].spans[0].id]),snap)!;
+ const result=await verifyPlannedGrounding(provider({applicability:'inapplicable',scope:'mismatch',decision:'wrong_scope'},calls),
+ 'Bancada Jade',resolved,snap,validatePlannedGrounding(resolved,snap,'Bancada Jade'),1000,1000,()=>{},'Bancada Jade',false);
+ assert.deepEqual(result,{verdict:'unsupported',reason:'model_rejected',issue:'wrong_scope'});
+ assert.deepEqual(JSON.parse(calls[0].messages[1].content).evidence.map((s:any)=>s.versionId),[a.versionId,b.versionId]);
+});
+test('planned access-only note cannot disclose a login or password through answer or excerpt',()=>{
+ const snap=new TurnEvidenceIndex().snapshot([source('Acesso','IP: 192.0.2.40 login: conta-fixture senha: valor-fixture')]);
+ assert.deepEqual(snap.catalog[0].spans.map(s=>s.text),['IP: 192.0.2.40']);
+ assert.equal(snap.catalog[0].accessOnly,true);
+ assert.doesNotMatch(JSON.stringify(snap.catalog),/conta-fixture|valor-fixture/);
+ const resolved=resolveResponsePlan(proposal('Use valor-fixture.',[snap.catalog[0].spans[0].id]),snap)!;
+ assert.deepEqual(validatePlannedGrounding(resolved,snap,'Como acesso?').result,{verdict:'unsupported',reason:'unsupported_literal'});
+});
+test('planned review requires explicit applicability, scope and a single sufficiency decision; old or malformed objects fail closed',()=>{
+ for(const decision of plannedReviewDecisions){const review={applicability:'applicable',scope:'matched',decision};assert.deepEqual(parsePlannedReview(review),review);}
+ assert.equal(parsePlannedReview({decision:'accepted'}),null);
+ assert.equal(parsePlannedReview({applicability:'maybe',scope:'matched',decision:'accepted'}),null);
+ for(const value of [null,{}, {decision:'probably'}, {decision:'accepted',issue:'unsafe_content'},
+  {verdict:'supported',coverage:'complete',issue:'missing_coverage'},
+  {verdict:'unsupported',coverage:'not_applicable',issue:'none'}])assert.equal(parsePlannedReview(value),null);
+});
+test('independent review decides sufficiency for the current question, not agreement with generator coverage',async()=>{
+ const snap=new TurnEvidenceIndex().snapshot([source('Inspeção','Abra o painel.')]);
+ for(const [hint,decision,expected] of [['partial','accepted','sufficient'],['sufficient','accepted_partial','partial']] as const){
+  const resolved=resolveResponsePlan(proposal('Abra o painel.',[snap.catalog[0].spans[0].id],hint),snap)!;
+  const local=validatePlannedGrounding(resolved,snap,'Qual a primeira ação?');
+  const result=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision}),'Qual a primeira ação?',resolved,snap,local,1000,1000,()=>{},'Pedido pontual',false);
+  assert.equal(result.verdict,'supported');if(result.verdict!=='supported')throw Error('Expected supported');
+  assert.equal(result.reviewedSufficiency,expected);assert.equal(result.completeProcedureVerified,undefined);
+  assert.equal(result.answer.includes('parte documentada'),expected==='partial');
+ }
+});
+test('a reviewer-approved partial full-procedure request never certifies completeness',async()=>{
+ const snap=new TurnEvidenceIndex().snapshot([source('Inspeção','Abra o painel.')]);
+ const resolved=resolveResponsePlan(proposal('Abra o painel.',[snap.catalog[0].spans[0].id]),snap)!;
+ const local=validatePlannedGrounding(resolved,snap,'Me passe tudo');
+ const result=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'accepted_partial'}),'Me passe tudo',resolved,snap,local,1000,1000,()=>{},'Me passe tudo',true);
+ assert.equal(result.verdict,'supported');if(result.verdict!=='supported')throw Error('Expected supported');
+ assert.equal(result.reviewedSufficiency,'partial');assert.equal(result.completeProcedureVerified,undefined);assert.match(result.answer,/parte documentada/);
+});
+
+test('local plan diagnostics distinguish malformed units, unknown spans and unsafe questions',()=>{
+ const snap=new TurnEvidenceIndex().snapshot([source('Inspeção','Abra o painel.')]);
+ const id=snap.catalog[0].spans[0].id;
+ assert.deepEqual(resolveResponsePlanDetailed(proposal('Abra o painel.',['unknown']),snap),{ok:false,reason:'invalid_reference',unit:1,referenceIssue:'unknown_id'});
+ assert.deepEqual(resolveResponsePlanDetailed(proposal('Abra o painel.',[]),snap),{ok:false,reason:'missing_reference',unit:1});
+ assert.deepEqual(resolveResponsePlanDetailed(proposal('Abra o painel. [1]',[id]),snap),{ok:false,reason:'fabricated_citation',unit:1});
+ assert.deepEqual(resolveResponsePlanDetailed({...proposal('Abra o painel.',[id]),units:[{kind:'current',text:'Abra o painel.',refs:[id]},{kind:'question',text:'Qual é sua senha?',refs:[]}]},snap),{ok:false,reason:'invalid_question',unit:2});
+ const good=resolveResponsePlanDetailed({...proposal(' Abra o painel. ',[id]),progress:{previousResult:'invalid'}},snap);
+ assert.ok(good.ok);assert.equal(good.memoryIssue,'malformed_progress');assert.equal(good.value.plan.progress,null);assert.equal(good.value.answer,'Abra o painel.');
+});
+test('full document review sees unindexed short lines and cannot certify a truncated document',async()=>{
+ const doc=source('Rotina','Abra o painel.\nOK\nFeche a proteção.',true);
+ const snap=new TurnEvidenceIndex().snapshot([doc]),calls:any[]=[];
+ const resolved=resolveResponsePlan(proposal('Abra o painel.',[snap.catalog[0].spans[0].id]),snap)!;
+ await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'missing_coverage'},calls),'Tudo',resolved,snap,validatePlannedGrounding(resolved,snap,'Tudo'),1000,1000,()=>{},'Tudo',true);
+ assert.equal(JSON.parse(calls[0].messages[1].content).evidence[0].fullText,doc.content);
+ const truncated=new TurnEvidenceIndex().snapshot([{...doc,content:'Abra o painel.\n'+'x'.repeat(10000)}]);
+ assert.equal(truncated.catalog[0].completeDocument,false);
+ const r=resolveResponsePlan(proposal('Abra o painel.',[truncated.catalog[0].spans[0].id]),truncated)!;
+ const result=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'accepted'}),'Tudo',r,truncated,validatePlannedGrounding(r,truncated,'Tudo'),1000,1000,()=>{},'Tudo',true);
+ assert.equal(result.verdict,'unsupported');
+});
+
+test('a short integral procedure can be certified, but an access-only record cannot',async()=>{
+ const cases=[
+  {doc:source('Inspeção','Abra o painel.',true),text:'Abra o painel.',complete:true},
+  {doc:source('Acesso','IP: 192.0.2.53',true),text:'IP: 192.0.2.53',complete:false}
+ ];
+ for(const {doc,text,complete} of cases){
+  const snap=new TurnEvidenceIndex().snapshot([doc]);
+  const resolved=resolveResponsePlan(proposal(text,[snap.catalog[0].spans[0].id]),snap)!;
+  const local=validatePlannedGrounding(resolved,snap,'Me passe tudo');
+  const calls:any[]=[];
+  const result=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'accepted'},calls),'Me passe tudo',resolved,snap,local,1000,1000,()=>{},'Tudo',true);
+  if(complete){
+   assert.equal(result.verdict,'supported');
+   if(result.verdict==='supported')assert.equal(result.completeProcedureVerified,true);
+   assert.equal(JSON.parse(calls[0].messages[1].content).evidence[0].fullText,doc.content);
+  }else assert.deepEqual(result,{verdict:'unsupported',reason:'incomplete_procedure',issue:'missing_coverage'});
+ }
+});
+test('complete plans require integral proof for every cited version, not just the first',async()=>{
+ const a=source('Inspeção','Abra o painel.',true),b=source('Proteção','Feche a proteção.');
+ const snap=new TurnEvidenceIndex().snapshot([a,b]);
+ const resolved=resolveResponsePlan({...proposal(a.content,[snap.catalog[0].spans[0].id]),
+  units:[{kind:'current',text:a.content,refs:[snap.catalog[0].spans[0].id]},
+   {kind:'current',text:b.content,refs:[snap.catalog[1].spans[0].id]}]},snap)!;
+ const local=validatePlannedGrounding(resolved,snap,'Tudo');
+ assert.equal(local.result.verdict,'supported');
+ const result=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'accepted'}),'Tudo',resolved,snap,local,1000,1000,()=>{},'Tudo',true);
+ assert.deepEqual(result,{verdict:'unsupported',reason:'incomplete_procedure',issue:'missing_coverage'});
+});
+
+test('mixed credential-bearing knowledge never appears in the evidence catalog',()=>{
+ const bad=source('Configuração','Abra o painel.\nSenha padrão: fixture-short',true);
+ const good=source('Inspeção','Confira a luz de estado.',true);
+ const snap=new TurnEvidenceIndex().snapshot([bad,good]);
+ assert.deepEqual(snap.catalog.map(s=>s.versionId),[good.versionId]);
+ assert.doesNotMatch(JSON.stringify(snap.catalog),/fixture-short/);
+ assert.equal(resolveResponsePlan(proposal('Senha padrão: fixture-short',[snap.catalog[0].spans[0].id]),snap),null);
+});
+
+test('reference diagnostics distinguish stale, duplicate and excessive IDs; schema contains only active IDs',()=>{
+ const index=new TurnEvidenceIndex(),a=source('A','Abra o painel.'),b=source('B','Feche a proteção.');
+ const first=index.snapshot([a,b]),old=first.catalog[0].spans[0].id;
+ const current=index.snapshot([b]),id=current.catalog[0].spans[0].id;
+ assert.deepEqual(resolveResponsePlanDetailed(proposal('Abra o painel.',[old]),current),{ok:false,reason:'invalid_reference',unit:1,referenceIssue:'unavailable_id'});
+ assert.deepEqual(resolveResponsePlanDetailed(proposal('Feche a proteção.',[id,id]),current),{ok:false,reason:'invalid_reference',unit:1,referenceIssue:'duplicate_id'});
+ assert.deepEqual(resolveResponsePlanDetailed(proposal('Feche a proteção.',[id,id,id,id]),current),{ok:false,reason:'invalid_reference',unit:1,referenceIssue:'too_many_refs'});
+ const schema=composeGroundedAnswerToolFor(current);
+ assert.ok(JSON.stringify(schema).includes(JSON.stringify([id])));
+ assert.ok(!JSON.stringify(schema).includes(JSON.stringify(old)));
+});
+
+test('an accepted or partial verdict cannot override unresolved applicability or mismatched scope',async()=>{
+ const a=source('Terminal Safira','Somente na edição Safira. Abra o painel.'),b=source('Terminal Topázio','Somente na edição Topázio. Feche a proteção.');
+ const snap=new TurnEvidenceIndex().snapshot([a,b]);
+ const resolved=resolveResponsePlan(proposal('Abra o painel.',[snap.catalog[0].spans.at(-1)!.id]),snap)!;
+ const local=validatePlannedGrounding(resolved,snap,'Como configuro o terminal?');
+ assert.equal(local.result.verdict,'supported');
+ for(const decision of ['accepted','accepted_partial']){
+  const result=await verifyPlannedGrounding(provider({applicability:'ambiguous',scope:'matched',decision}),'Como configuro o terminal?',resolved,snap,local,1000,1000,()=>{},'Sem edição informada',false);
+  assert.deepEqual(result,{verdict:'conflict',reason:'conflicting_evidence',issue:'unresolved_conflict'});
+  const wrong=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'mismatch',decision}),'Como configuro o terminal?',resolved,snap,local,1000,1000,()=>{},'Outro objetivo',false);
+  assert.deepEqual(wrong,{verdict:'unsupported',reason:'model_rejected',issue:'wrong_scope'});
+ }
+});
+test('access records ground only the exact literal address, never an action',()=>{
+ const snap=new TurnEvidenceIndex().snapshot([source('Ficha de acesso','IP: 192.0.2.53')]);
+ const id=snap.catalog[0].spans[0].id;
+ const bad=resolveResponsePlan(proposal('Acesse o sistema em 192.0.2.53.',[id]),snap)!;
+ assert.deepEqual(validatePlannedGrounding(bad,snap,'Como faço o procedimento?').result,{verdict:'unsupported',reason:'unsupported_literal'});
+ const good=resolveResponsePlan(proposal('IP: 192.0.2.53',[id],'partial'),snap)!;
+ assert.equal(validatePlannedGrounding(good,snap,'Como faço o procedimento?').result.verdict,'supported');
+});
+
+test('tool schema enforces the same bounded units and references as the resolver',()=>{
+ const snap=new TurnEvidenceIndex().snapshot([source('Inspeção','Abra o painel.\nFeche a proteção.\nConfira o indicador.\nRegistre o resultado.')]);
+ const tool=composeGroundedAnswerToolFor(snap);
+ assert.equal(tool.type,'function');
+ if(tool.type!=='function')throw Error('Expected function tool');
+ const schema=tool.function.parameters as any;
+ assert.equal(schema.properties.units.minItems,1);
+ assert.equal(schema.properties.units.maxItems,20);
+ const branches=schema.properties.units.items.anyOf;
+ assert.equal(branches[0].properties.refs.maxItems,3);
+ assert.equal(branches[0].properties.refs.minItems,1);
+ assert.equal(branches[1].properties.refs.maxItems,1);
+ assert.deepEqual(branches[1].properties.text.enum,['']);
+ assert.equal(branches[2].properties.refs.maxItems,0);
+ const spans=snap.catalog[0].spans;
+ assert.equal(spans.length,4);
+ const invalid=proposal(spans.map(s=>s.text).join(' '),spans.map(s=>s.id));
+ assert.deepEqual(resolveResponsePlanDetailed(invalid,snap),{ok:false,reason:'invalid_reference',unit:1,referenceIssue:'too_many_refs'});
+ const valid=resolveResponsePlan({...invalid,units:spans.map(s=>({kind:'current',text:s.text,refs:[s.id]}))},snap)!;
+ assert.equal(valid.claims.length,4);
+ const local=validatePlannedGrounding(valid,snap,'Me passe todos os passos');
+ assert.equal(local.result.verdict,'supported');
+ assert.equal(local.entailmentUnits.length,0);
+});
+
+test('documented values are rendered by the server and never carry an invented action or private value',async()=>{
+ const note=source('Ficha de acesso','IP: 192.0.2.53 login: conta-fixture senha: valor-fixture');
+ const doc=source('Inspeção','Abra o painel.');
+ const snapshot=new TurnEvidenceIndex().snapshot([note,doc]);
+ const id=snapshot.catalog[0].spans[0].id;
+ const raw={operation:'Inspeção',coverage:'partial',units:[{kind:'documented_value',text:'',refs:[id]}],progress:null};
+ const resolved=resolveResponsePlan(raw,snapshot)!;
+ assert.equal(resolved.answer,'IP: 192.0.2.53');
+ assert.equal(resolved.plan.units[0].kind,'documented_value');
+ assert.equal(resolved.claims[0].kind,'current');
+ assert.doesNotMatch(JSON.stringify(resolved),/conta-fixture|valor-fixture/);
+ const local=validatePlannedGrounding(resolved,snapshot,'Qual o procedimento?');
+ assert.equal(local.result.verdict,'supported');
+ assert.equal(local.entailmentUnits.length,0);
+ const result=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'accepted_partial'}),'Qual o procedimento?',resolved,snapshot,local,1000,1000,()=>{},'Inspeção',true);
+ assert.equal(result.verdict,'supported');
+ if(result.verdict==='supported'){assert.equal(result.completeProcedureVerified,undefined);assert.match(result.answer,/não descreve as etapas/);}
+ const conflict=await verifyPlannedGrounding(provider({applicability:'ambiguous',scope:'matched',decision:'accepted_partial'}),'Qual o procedimento?',resolved,snapshot,local,1000,1000,()=>{},'Inspeção',false);
+ assert.equal(conflict.verdict,'conflict');
+ for(const unit of [{kind:'documented_value',text:'Acesse o sistema',refs:[id]},
+  {kind:'documented_value',text:'',refs:[snapshot.catalog[1].spans[0].id]},
+  {kind:'documented_value',text:'',refs:[id,id]},
+  {kind:'documented_value',text:'',refs:['unknown']}])assert.equal(resolveResponsePlan({...raw,units:[unit]},snapshot),null);
+ const historical=new TurnEvidenceIndex().snapshot([{...note,historical:true}]);
+ assert.equal(resolveResponsePlan({...raw,units:[{kind:'documented_value',text:'',refs:[historical.catalog[0].spans[0].id]}]},historical),null);
+});
+test('literal diagnostics identify the failing unit without leaking the rejected value',()=>{
+ const snapshot=new TurnEvidenceIndex().snapshot([source('Rede','Porta 5070. IP: 192.0.2.53.')]);
+ const spans=snapshot.catalog[0].spans;
+ const r=resolveResponsePlan(proposal('Use a porta 5071.',spans.map(s=>s.id)),snapshot)!;
+ const local=validatePlannedGrounding(r,snapshot,'Qual a porta?');
+ assert.deepEqual(local.result,{verdict:'unsupported',reason:'unsupported_literal'});
+ assert.deepEqual(local.literalDiagnostic,{unit:1,issue:'unsupported_number'});
+ assert.doesNotMatch(JSON.stringify(local),/5071/);
+});
+
+test('an access-only value never certifies a procedure even when the full version contains other instructions',async()=>{
+ const full=source('Inspeção','IP: 192.0.2.53\nAbra o painel.',true);
+ const partial={...full,ordinal:0,completeDocument:false,content:'IP: 192.0.2.53'};
+ const snap=new TurnEvidenceIndex().snapshot([partial,full]);
+ const raw={operation:'Inspeção',coverage:'sufficient',units:[{kind:'documented_value',text:'',refs:[snap.catalog[0].spans[0].id]}],progress:null};
+ const resolved=resolveResponsePlan(raw,snap)!;
+ const local=validatePlannedGrounding(resolved,snap,'Me passe o procedimento todo');
+ assert.equal(local.result.verdict,'supported');
+ const result=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'accepted'}),'Me passe o procedimento todo',resolved,snap,local,1000,1000,()=>{},'Inspeção',true);
+ assert.deepEqual(result,{verdict:'unsupported',reason:'incomplete_procedure',issue:'missing_coverage'});
+});
+
+test('per-unit relevance is mandatory even for a literal plan and a positive global verdict',async()=>{
+ const a=source('Inspeção','Abra o painel.'),b=source('Rotina distinta','Imprima o recibo.');
+ const snap=new TurnEvidenceIndex().snapshot([a,b]);
+ const resolved=resolveResponsePlan({...proposal(a.content,[snap.catalog[0].spans[0].id]),units:[
+  {kind:'current',text:a.content,refs:[snap.catalog[0].spans[0].id]},
+  {kind:'current',text:b.content,refs:[snap.catalog[1].spans[0].id]}
+ ]},snap)!;
+ const local=validatePlannedGrounding(resolved,snap,'Como inspeciono?');
+ assert.equal(local.entailmentUnits.length,0);
+ const global={applicability:'applicable',scope:'matched',decision:'accepted'};
+ const review={...global,unitReviews:{u1:'relevant',u2:'unrelated'}};
+ const traces:import('./agent-verifier.js').VerificationTrace[]=[];
+ const result=await verifyPlannedGrounding(provider(review,[],true),'Como inspeciono?',resolved,snap,local,1000,1000,()=>{},'Inspeção',false,t=>traces.push(t));
+ assert.deepEqual(result,{verdict:'unsupported',reason:'model_rejected',issue:'wrong_scope'});
+ assert.ok(traces.some(t=>t.unitReviewDiagnostics?.[0]?.unit===2));
+ assert.equal(parsePlannedUnitReview(global,2),null);
+ assert.equal(parsePlannedUnitReview({...global,unitReviews:{u1:'relevant',u3:'relevant'}},2),null);
+ assert.deepEqual(plannedReviewFormat(2).json_schema.schema.properties.unitReviews.required,['u1','u2']);
+});
+
+test('configuration values preserve literal notation and remain subject to independent scope review',async()=>{
+ const doc=source('Configuração do terminal','Formato: CSV\n- [ ] Sincronização externa\n| Categoria | Azul |',true);
+ const snap=new TurnEvidenceIndex().snapshot([doc]);
+ const spans=snap.catalog[0].spans;
+ assert.equal(spans[1].notation,'checkbox');assert.equal(spans[1].checked,false);
+ assert.equal(spans[2].notation,'table_row');
+ const raw={operation:'Configuração do terminal',coverage:'sufficient',units:spans.map(s=>({kind:'configuration_value',text:'',refs:[s.id]})),progress:null};
+ const r=resolveResponsePlan(raw,snap)!;
+ assert.ok(r);assert.equal(r.answer,doc.content);
+ assert.equal(validatePlannedGrounding(r,snap,'Informe os parâmetros').entailmentUnits.length,0);
+ assert.equal(resolveResponsePlan({...raw,units:[{kind:'configuration_value',text:'Ative a opção',refs:[spans[1].id]}]},snap),null);
+ const result=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'accepted'}),'Configuração do terminal',r,snap,validatePlannedGrounding(r,snap,'Configuração do terminal'),1000,1000,()=>{},'Configuração do terminal',true);
+ assert.equal(result.verdict,'supported');
+});
+test('flattened checklists expose bounded exact entries without removing original context',()=>{
+ const content='Na bancada fictícia - [ ] Abra o painel - [x] Confira a trava - [ ] Selecione a categoria';
+ const snap=new TurnEvidenceIndex().snapshot([source('Rotina',content)]);
+ const spans=snap.catalog[0].spans;
+ assert.equal(spans[0].text,content);
+ assert.ok(spans.some(s=>s.text==='- [x] Confira a trava'&&s.checked===true));
+ assert.ok(spans.every(s=>content.includes(s.text)));
+});
+
+test('a truncated configuration line cannot be rendered as a complete literal',()=>{
+ const doc=source('Configuração','Campo: '+('texto longo '.repeat(40)),true);
+ const snap=new TurnEvidenceIndex().snapshot([doc]);
+ assert.ok(snap.catalog[0].spans.length>1);
+ assert.ok(snap.catalog[0].spans.every(s=>s.notation===undefined));
+ const raw={operation:'Configuração',coverage:'partial',units:[{kind:'configuration_value',text:'',refs:[snap.catalog[0].spans[0].id]}],progress:null};
+ assert.equal(resolveResponsePlan(raw,snap),null);
+});

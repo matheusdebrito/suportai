@@ -17,12 +17,29 @@ export type AgentStopReason=
  'answered'|'clarified'|'no_evidence'|'model_interrupted'|'unsafe_answer'|
  'provider_failure'|'search_unavailable'|'step_budget'|'time_budget'|
  'token_budget'|'repeated_search'|'tool_budget'|'read_timeout'|'model_timeout'|'source_inaccessible'|'source_conflict'|'other';
+export type TokenAccounting={
+ observedPromptTokens:number;observedCompletionTokens:number;
+ estimatedPromptTokens:number;estimatedCompletionTokens:number;
+};
 export type AgentMetrics={
+ promptContract?:{version:string;sha256:string};
  steps:number;searches:number;repeatedSearches:number;searchFailures:number;
  toolCalls:number;promptTokens:number;completionTokens:number;
+ tokenAccounting:TokenAccounting;
  durationMs:number;stopReason:AgentStopReason;
- verifierChecks?:number;verifierRejections?:number;recoverySearches?:number;literalFallbacks?:number;lastVerifierFailure?:GroundingFailure;
- adaptiveRewrites?:number;supportPreference?:'adaptive'|'guided'|'complete';
+ verifierChecks?:number;verifierRejections?:number;verifierRepairs?:number;sourceAlignedReviews?:number;entailmentChecks?:number;entailmentRejections?:number;plannedResponses?:number;plannedResponseRejections?:number;plannedResponseAccepted?:number;interpretedLookups?:number;memoryProposalsDiscarded?:number;completeProcedureVerified?:boolean;recoverySearches?:number;literalFallbacks?:number;lastVerifierFailure?:GroundingFailure;
+ entailmentDiagnostics?:{attempt:number;units:import('./grounding-entailment.js').EntailmentDiagnostic[]}[];
+  unitReviewDiagnostics?:{attempt:number;units:import('./response-plan.js').UnitReviewDiagnostic[]}[];
+  verifierFailures?:Partial<Record<GroundingFailure,number>>;referenceFailures?:Partial<Record<import('./response-plan.js').ReferenceIssue,number>>;fallbackReason?:GroundingFailure|AgentStopReason;
+ knowledgeSelectionAttempts?:number;knowledgeSelections?:number;knowledgeSelectionRejections?:number;knowledgeSelectionInvalidations?:number;
+ selectedKnowledgeVersions?:number;knowledgeSufficiency?:'sufficient'|'partial';
+ semanticTurnStatus?:'accepted'|'disabled'|'invalid'|'unavailable'|'budget';
+ semanticFailureReason?:import('./semantic-turn.js').SemanticFailure;
+ retrievalDiagnostics?:import('./retrieval.js').SearchDiagnostic[];
+ semanticSubjectRelation?:import('./semantic-turn.js').SubjectRelation;
+  semanticRoute?:'new'|'existing'|'standalone'|'uncertain';semanticIntent?:'knowledge'|'social'|'write'|'clarify';
+ unresolvedScope?:boolean;semanticObservations?:number;semanticResponseGoal?:import('./semantic-turn.js').ResponseGoal;selectionRequired?:number;conflictRecoveries?:number;clarificationChecks?:number;
+ adaptiveRewrites?:number;nonclaimsRemoved?:number;unsupportedUnits?:number;supportPreference?:'adaptive'|'guided'|'complete';
 };
 
 /** Limits are deliberately bounded; operators cannot configure unlimited agent calls. */
@@ -69,6 +86,10 @@ export class AgentBudget{
  toolCalls=0;
  promptTokens=0;
  completionTokens=0;
+ observedPromptTokens=0;
+ observedCompletionTokens=0;
+ estimatedPromptTokens=0;
+ estimatedCompletionTokens=0;
  constructor(limits:AgentLimits=resolveAgentLimits(),now:()=>number=Date.now){
   this.limits=limits;this.now=now;this.started=now();
  }
@@ -100,8 +121,16 @@ export class AgentBudget{
   // Test doubles and some providers do not expose usage. Estimates are
   // accounting guardrails, NOT accurate token counts or billing estimates.
   const estimate=(n:number)=>Math.max(1,Math.ceil(n/3));
-  this.promptTokens+=usage?.prompt_tokens??estimate(promptCharacters);
-  this.completionTokens+=usage?.completion_tokens??estimate(responseCharacters);
+  const observedPrompt=usage?.prompt_tokens;
+  const observedCompletion=usage?.completion_tokens;
+  const prompt=observedPrompt??estimate(promptCharacters);
+  const completion=observedCompletion??estimate(responseCharacters);
+  this.promptTokens+=prompt;
+  this.completionTokens+=completion;
+  if(observedPrompt===null||observedPrompt===undefined)this.estimatedPromptTokens+=prompt;
+  else this.observedPromptTokens+=prompt;
+  if(observedCompletion===null||observedCompletion===undefined)this.estimatedCompletionTokens+=completion;
+  else this.observedCompletionTokens+=completion;
  }
  lookup(query:string):
   {kind:'new'}|{kind:'cached';items:Source[]}|{kind:'error'}|
@@ -135,6 +164,10 @@ export class AgentBudget{
    steps:this.steps,searches:this.searches,repeatedSearches:this.repeatedSearches,
    searchFailures:this.searchFailures,toolCalls:this.toolCalls,
    promptTokens:this.promptTokens,completionTokens:this.completionTokens,
+   tokenAccounting:{observedPromptTokens:this.observedPromptTokens,
+    observedCompletionTokens:this.observedCompletionTokens,
+    estimatedPromptTokens:this.estimatedPromptTokens,
+    estimatedCompletionTokens:this.estimatedCompletionTokens},
    durationMs:Math.max(0,this.now()-this.started),stopReason
   };
  }

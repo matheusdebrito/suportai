@@ -26,3 +26,7 @@ test('unsourced technical explanations are always labeled non-validated',()=>{
  assert.equal(groundedReply('Executar procedimento.',true,1),'Executar procedimento.');
  assert.equal(groundedReply('Bom dia!',false,0),'Bom dia!');
 });
+
+test('absence of authorized evidence does not manufacture a clarification request',()=>{
+ assert.doesNotMatch(groundedReply('Execute X.',true,0),/Informe o sistema|mais detalhes|\?/);
+});

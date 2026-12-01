@@ -29,7 +29,10 @@ docker run -d --name "$container" --network none --memory 2g --cpus 1 \
   pgvector/pgvector:pg17 >/dev/null
 ready=false
 for ((i=0;i<60;i++)); do
-  if docker exec "$container" pg_isready -U suportai -d suportai_restore >/dev/null 2>&1; then
+  # The image starts a temporary socket-only server during initdb, then
+  # stops it before starting the final server. Wait for TCP on the isolated
+  # container loopback (no external network or published ports).
+  if docker exec "$container" pg_isready -h 127.0.0.1 -U suportai -d suportai_restore >/dev/null 2>&1; then
     ready=true
     break
   fi
