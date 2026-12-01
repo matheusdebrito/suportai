@@ -23,7 +23,7 @@ Status abaixo reflete apenas evidência disponível. Critérios, componentes e r
 | SA00.3 | A01 | Bloqueada | Três rodadas reais comparáveis; autorização de custo e ambiente |
 | SA00.4 | A01–A24 | Concluída | 25 labels separados, 10 testes novos aprovados no CI 46549246558 (e8b69e3); holdout humano reservado |
 | SA00.5 | A01–A24 | Em andamento | Primeiras causas A02/A03/A05/A04/A18 em CARACTERIZACAO-SA00.md; real pendente |
-| SA01.1 | A02/A24 | Validada deterministicamente | CI 46552396819 aprovado em bcf8248; aguarda validação cumulativa do HEAD |
+| SA01.1 | A02/A24 | Validada deterministicamente | CI 46552396819 aprovado em bcf8248; integração adicional de persistência e falha do driver aguarda CI do HEAD |
 | SA01.2 | A04 | Pendente | Medir diversidade/recall autorizado |
 | SA01.3 | A15/A16/A18 | Pendente | Caracterizar informação estruturada e truncamento |
 | SA01.4 | A14 | Pendente | Verificar identidade/dimensão/reindexação |

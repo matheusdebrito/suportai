@@ -4,7 +4,6 @@ import type OpenAI from 'openai';
 import {embedTextOutcome,type EmbeddingOutcome} from './llm.js';
 import {collectIndexEmbeddings} from './index-embeddings.js';
 import {respond} from './agent.js';
-import type {Source,SearchDiagnostic} from './retrieval.js';
 import type {Actor} from './security.js';
 
 const vector=[1,...Array<number>(1535).fill(0)];

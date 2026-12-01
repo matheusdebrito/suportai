@@ -335,9 +335,13 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
        }
        // A validated preview is committed atomically with its assistant reply.
        // A staged proposal omitted by safety/verification is never persisted.
+       if(output.pendingActions.length>1)throw Object.assign(new Error('Prévia inválida'),{statusCode:409});
        for(const action of output.pendingActions){
          const staged=stagedPreviews.get(action.id);
-         if(staged)await persistPreparedPreview(c,a,id,staged);
+         if(!staged||staged.title!==action.title||staged.content!==action.content||
+            staged.documentId!==(action.documentId??null))
+           throw Object.assign(new Error('Prévia não vinculada ao turno'),{statusCode:409});
+         await persistPreparedPreview(c,a,id,staged);
        }
        const result=await c.query(`INSERT INTO messages(conversation_id,role,content,sources,auth_revision,investigation_id,context_source_version_ids,reply_to_message_id)
          VALUES($1,'assistant',$2,$3,$4,$5,$6::uuid[],$7) RETURNING id`,

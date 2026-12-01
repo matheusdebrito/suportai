@@ -280,7 +280,9 @@ function App(){
      if(retryable)setError('Não foi possível confirmar o envio. Recupere o envio com a mesma chave ou consulte o histórico antes de iniciar outra mensagem.');
      else failed(error);
    }
-   try{await refreshConversations();}catch(error){if(!recovering)failed(error);}
+   // Sidebar refresh is independent of the outcome of a submitted turn.
+   // Never replace its recovery/permission message with a secondary error.
+   try{await refreshConversations();}catch{/* The user can refresh the list explicitly. */}
  }
  async function send(e:React.FormEvent){
   e.preventDefault();if(!input.trim()||busy||conversationLoading||unconfirmedTurn)return;setBusy(true);setError('');

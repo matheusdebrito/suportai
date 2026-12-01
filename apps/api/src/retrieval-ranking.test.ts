@@ -5,6 +5,8 @@ import type {PoolClient} from 'pg';
 import {pool,query,transaction} from './db.js';
 import {retrieveKnowledgeCandidates,rerankKnowledgeCandidates,searchKnowledge,type Source,type SearchDiagnostic} from './retrieval.js';
 import type {Actor} from './security.js';
+import {collectIndexEmbeddings} from './index-embeddings.js';
+import {renewLease,storeClaimedResult} from './worker-jobs.js';
 
 const vector=(first:number,second:number)=>JSON.stringify([first,second,...Array<number>(1534).fill(0)]);
 
@@ -53,6 +55,49 @@ if(!process.env.TEST_DATABASE_URL){
    assert.deepEqual(diagnostics.at(-1),{mode:'hybrid',status:'ok',resultCount:hybrid.length});
   }finally{
    await query('DELETE FROM documents WHERE id=ANY($1::uuid[])',[[seed.visible,seed.hidden]]);
+   await query('DELETE FROM users WHERE id=$1',[actor.id]);
+  }
+ });
+
+ test('SA01.1: committed partial and failed indexing retain lexical chunks and accurate vector coverage',async()=>{
+  const actor:Actor={id:randomUUID(),role:'USER',auth_revision:0,must_change_password:false};
+  const created=await transaction(async c=>{
+   await c.query("INSERT INTO users(id,email,password_hash) VALUES($1,$2,'fixture')",[actor.id,`${actor.id}@example.test`]);
+   const space=(await c.query("SELECT id FROM spaces WHERE name='Conhecimento geral' AND visibility='SHARED'")).rows[0];
+   assert.ok(space);
+   const docs=[];
+   for(const mode of ['partial','failed','disabled'] as const){
+    const term='Indexacao'+randomUUID().replace(/-/g,'');
+    const document=randomUUID(),versionId=randomUUID(),leaseToken=randomUUID();
+    const parts=[term+' inspeção do painel.',term+' registre a leitura.'];
+    await c.query("INSERT INTO documents(id,space_id,title,kind) VALUES($1,$2,$3,'ARTICLE')",[document,space.id,term]);
+    await c.query("INSERT INTO document_versions(id,document_id,version_number,status,index_status,authored_by,content) VALUES($1,$2,1,'PUBLISHED','PENDING',$3,$4)",[versionId,document,actor.id,parts.join('\n')]);
+    await c.query('UPDATE documents SET current_version_id=$2 WHERE id=$1',[document,versionId]);
+    await c.query("INSERT INTO ingestion_jobs(version_id,status,attempts,lease_token) VALUES($1,'RUNNING',1,$2)",[versionId,leaseToken]);
+    docs.push({mode,document,term,parts,job:{versionId,leaseToken,attempts:1}});
+   }
+   return docs;
+  });
+  try{
+   for(const fixture of created){
+    let calls=0;
+    const index=await collectIndexEmbeddings(fixture.parts,()=>renewLease(fixture.job),async()=>{
+      if(fixture.mode==='disabled')return {status:'disabled'};
+      if(fixture.mode==='partial'&&calls++===0)return {status:'available',vector:JSON.parse(vector(1,0))};
+      return {status:'failed',reason:'provider_error'};
+    });
+    assert.ok(index);assert.equal(index.summary.mode,fixture.mode);
+    assert.equal(await storeClaimedResult(fixture.job,fixture.parts.join('\n'),fixture.parts,index.vectors),true);
+    const stored=await query('SELECT v.index_status,j.status,c.content,c.embedding IS NOT NULL AS embedded FROM document_versions v JOIN ingestion_jobs j ON j.version_id=v.id JOIN knowledge_chunks c ON c.version_id=v.id WHERE v.id=$1 ORDER BY c.ordinal',[fixture.job.versionId]);
+    assert.equal(stored.rowCount,2);
+    assert.ok(stored.rows.every(row=>row.index_status==='READY'&&row.status==='DONE'));
+    assert.deepEqual(stored.rows.map(row=>row.content),fixture.parts);
+    assert.equal(stored.rows.filter(row=>row.embedded).length,index.summary.embeddedChunks);
+    const candidates=await retrieveKnowledgeCandidates(actor,fixture.term,5,null);
+    assert.ok(candidates.some(c=>c.documentId===fixture.document));
+   }
+  }finally{
+   await query('DELETE FROM documents WHERE id=ANY($1::uuid[])',[created.map(x=>x.document)]);
    await query('DELETE FROM users WHERE id=$1',[actor.id]);
   }
  });
