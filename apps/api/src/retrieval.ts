@@ -128,14 +128,18 @@ export async function retrieveKnowledgeCandidates(actor:Actor,text:string,limit:
      (lexical*4+relaxed+title_lexical*6+title_relaxed*2+GREATEST(semantic,0)) AS score
    FROM scored
    WHERE lexical>0 OR relaxed>0 OR title_lexical>0 OR title_relaxed>0 OR semantic>$8),
+   -- Rank only the bounded window with window functions; never sort every
+   -- authorized chunk just to discover the best row of each document.
+   extended AS (
+   SELECT * FROM prioritized ORDER BY score DESC,document_id,ordinal LIMIT $10),
    positioned AS (
-   SELECT prioritized.*,
+   SELECT extended.*,
      row_number() OVER (ORDER BY score DESC,document_id,ordinal) AS overall_position,
      row_number() OVER (PARTITION BY document_id ORDER BY score DESC,ordinal) AS document_position
-   FROM prioritized)
+   FROM extended)
    SELECT *, (SELECT full_v.content FROM document_versions full_v WHERE full_v.id=positioned.version_id) AS document_content
    FROM positioned
-   WHERE overall_position<=$4 OR ($9 AND document_position=1 AND overall_position<=$10)
+   WHERE overall_position<=$4 OR ($9 AND document_position=1)
    ORDER BY score DESC, document_id, ordinal`,[actor.id,safe,vector,candidatePool,relaxed,actor.auth_revision,actor.role,semanticCandidateMinimum,diversifyDocuments,documentWindow]);
   return r.rows.flatMap(x=>{
    // Inspect the authorized full version, not only the matching chunk.

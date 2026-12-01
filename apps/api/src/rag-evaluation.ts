@@ -520,7 +520,7 @@ export async function executeRealEvaluation(provider:OpenAI,options:RealEvaluati
         async()=>item.sources,{verifyEvidence:true});
     }catch(e){
       error=String(e);
-      result={answer:'',sources:[],pendingActions:[],metrics:{steps:0,searches:0,repeatedSearches:0,searchFailures:0,toolCalls:0,promptTokens:0,completionTokens:0,durationMs:0,stopReason:'provider_failure',readAttempts:0,readsWithNewEvidence:0,evidenceCount:0,emptyReads:0,duplicateReads:0,readTimeouts:0,unavailableReads:0,inaccessibleReads:0,stalledSteps:0,clarificationRequests:0,conflicts:0,blockedWriteRetries:0}};
+      result={answer:'',sources:[],pendingActions:[],metrics:{steps:0,searches:0,repeatedSearches:0,searchFailures:0,toolCalls:0,promptTokens:0,completionTokens:0,tokenAccounting:{observedPromptTokens:0,observedCompletionTokens:0,estimatedPromptTokens:0,estimatedCompletionTokens:0},durationMs:0,stopReason:'provider_failure',readAttempts:0,readsWithNewEvidence:0,evidenceCount:0,emptyReads:0,duplicateReads:0,readTimeouts:0,unavailableReads:0,inaccessibleReads:0,stalledSteps:0,clarificationRequests:0,conflicts:0,blockedWriteRetries:0}};
     }
     const latencyMs=Date.now()-startMs;
     const evaluation=gradeEvaluation(item,result.answer,result.sources.map(x=>x.versionId),result.pendingActions.length);

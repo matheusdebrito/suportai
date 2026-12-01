@@ -36,8 +36,8 @@ Status abaixo reflete apenas evidência disponível. Critérios, componentes e r
 | SA03.3 | A11 | Pendente | Continuidade, expiração e proveniência |
 | SA03.4 | A06/A07/A09 | Pendente | Segurança, revisão externa e grants runtime |
 | SA04.1 | A13 | Pendente | Separação incremental com paridade |
-| SA04.2 | A22/A23/A24 | Pendente | Medir custo/orçamento e cancelamento |
-| SA04.3 | A08/A10/A17 | Pendente | Benchmark sintético e gargalo comprovado |
+| SA04.2 | A22/A23/A24 | Em andamento | `AgentMetrics.tokenAccounting` separa tokens observados de estimados por turno; `rag:index-identity` expõe modelo/dimensão/cobertura. Cancelamento real do provedor (A23) e custo real seguem pendentes. |
+| SA04.3 | A08/A10/A17 | Em andamento | Benchmark sintético de 2.000 chunks: retrieval diversificado p50 43 ms vs 29 ms do pool anterior; 20 buscas paralelas p95 308 ms, 5 documentos distintos por resposta. Faltam 10k/100k chunks, login, locks e rate limiting. |
 | SA04.4 | A13 | Pendente | Mapa de consumidores e legado |
 | SA05.1 | A01–A24 | Pendente | Congelar candidato/manifesto |
 | SA05.2 | A01–A24 | Pendente | Comparação real opt-in |
@@ -75,3 +75,10 @@ Decisões documentais desta sessão: roadmap oficial mantém detalhes SA delegad
 - `knowledge.test.ts` cobre checkbox marcado/desmarcado, literais, condições, tabela de 40 linhas e CRLF; `sa00-characterization` continua validando a notação exata no catálogo de evidências. Nenhum teste de comportamento foi enfraquecido.
 - `embedding-identity.ts` expõe diagnóstico read-only (`npm run rag:index-identity -w @suportai/api`): modelo configurado, dimensão solicitada, dimensão declarada pelo schema, chunks totais/embeddeds/ausentes e distribuição por dimensão. `embedding-identity.test.ts` confirma dimensão 1536, cobertura parcial e rejeição de vetor com dimensão diferente pelo pgvector, sem reindexar.
 - A14 permanece bloqueada para conclusão: o schema não registra o modelo por vetor, então uma troca por modelo de mesma dimensão é indetectável. [PROPOSTA-INDICE-EMBEDDINGS.md](PROPOSTA-INDICE-EMBEDDINGS.md) registra migration/manifesto/reindexação seletiva e depende de autorização específica. Nenhum modelo, provedor ou dado real foi alterado.
+
+## Evidência SA04.2 / SA04.3 — orçamento e desempenho
+
+- `agent-budget.ts` mantém os mesmos tetos e passou a registrar `tokenAccounting` com tokens de prompt/resposta observados e estimados separadamente. `agent-budget.test.ts` verifica a separação e continua rejeitando conteúdo sensível nas métricas. Limites não foram alterados.
+- O pool diversificado foi reescrito para aplicar funções de janela somente aos 45 primeiros candidatos ordenados, não a todos os chunks autorizados. Em corpus sintético de 2.000 chunks/200 documentos: pool anterior p50 29 ms; pool diversificado p50 43 ms, p95 51 ms, com recall de documentos 1/3→3/3 no teste dedicado. `EXPLAIN ANALYZE` do caminho diversificado no mesmo corpus: ~24 ms de execução, 1,6 ms de planejamento.
+- Concorrência sintética: 20 buscas paralelas sobre 2.000 chunks concluídas em 313 ms no total, p95 308 ms, cada uma retornando 5 documentos distintos. O teste de concorrência de conversa/lock existente continua válido.
+- Limitações: benchmark local Windows, sem 10k/100k chunks, sem login, rate limiting ou saturação de pool; não é SLA. Cancelamento cooperativo do provedor (A23) continua não implementado; o `Promise.race` não aborta a operação subjacente. Custo financeiro real e três rodadas pagas seguem bloqueados.
