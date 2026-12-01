@@ -21,8 +21,8 @@ Status abaixo reflete apenas evidência disponível. Critérios, componentes e r
 | SA00.1 | A01 | Concluída | BASELINE-SA00.json e BASELINE-SA00.md; configuração implantada não verificada |
 | SA00.2 | A01 | Concluída | CI 46546644365: baseline em DB descartável, 465 pass, 6 opt-in skip; caracterização nova em SA00.4 |
 | SA00.3 | A01 | Bloqueada | Três rodadas reais comparáveis; autorização de custo e ambiente |
-| SA00.4 | A01–A24 | Pendente | Transformar matriz em fixtures/labels separados, sem mudança funcional |
-| SA00.5 | A01–A24 | Pendente | Classificar primeiro estágio causal; evidência semântica depende de rodada real |
+| SA00.4 | A01–A24 | Em andamento | 25 labels separados e 7 testes de contrato novos; CI candidato e casos de integração/falha pendentes |
+| SA00.5 | A01–A24 | Em andamento | Primeiras causas A02/A03/A05/A04/A18 em CARACTERIZACAO-SA00.md; real pendente |
 | SA01.1 | A02/A24 | Pendente | Caracterizar ingestão e busca degradadas |
 | SA01.2 | A04 | Pendente | Medir diversidade/recall autorizado |
 | SA01.3 | A15/A16/A18 | Pendente | Caracterizar informação estruturada e truncamento |
@@ -47,6 +47,6 @@ Status abaixo reflete apenas evidência disponível. Critérios, componentes e r
 
 ## Handoff
 
-Retomar SA00.4 após conferir HEAD/CI; preservar fixtures e expectativas históricas. Caracterizar A02/A03/A05, registrar causas em SA00.5. Não marcar melhoria comportamental como concluída sem rodadas reais.
+Conferir CI dos 7 testes de caracterização novos; consultar [CARACTERIZACAO-SA00.md](CARACTERIZACAO-SA00.md). Completar caracterização A02/A03/A05 por contratos e integração, então corrigir defeitos demonstrados. Não marcar melhoria comportamental como concluída sem rodadas reais.
 
 Decisões documentais desta sessão: roadmap oficial mantém detalhes SA delegados (sem fila concorrente), PROGRESSO é estado único; histórico preservado com aviso; H-T020 explicitamente reaberta conforme revisão de 26/11; procedimento de testes incrementais prevalece sobre instrução histórica de testar no final. Limite de duas tentativas sem evidência nova é convenção de desenvolvimento; não altera orçamento do produto.

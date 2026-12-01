@@ -1,0 +1,19 @@
+# SA00.4/SA00.5 — Caracterização complementar
+
+**Base:** 3e60876, manifesto [BASELINE-SA00.json](BASELINE-SA00.json). Não houve alteração de código de produção nesta entrega.
+
+- `apps/api/src/sa00-characterization-fixtures.ts`: 22 casos de desenvolvimento e 3 de segurança; expectativas explícitas da matriz (dado, pedido indireto, configuração, fontes concorrentes, criação/replay, falhas e domínio não TI). D12 holdout independente permanece reservado ao avaliador após congelamento; Q23-dev é apenas desenvolvimento. Corpus histórico não editado. Labels semânticos não são checks lexicais nem um resultado de avaliação real.
+- `apps/api/src/sa00-characterization.test.ts`: 7 testes determinísticos, incluindo LF/CRLF, renderização exata, marcadores, candidatos já autorizados, tabela, domínio não TI, desfechos do interpretador e referência não emitida. A suite usa runner Node existente. Não testa escolha semântica de documentos com modelo real nem autorização SQL usando candidatos sintéticos.
+- K08/K09, F01–F04, S01/S03 têm expectativas registradas, mas os testes específicos de integração/falha ainda precisam ser adicionados. O CI anterior comprova somente a cobertura histórica. Para SA00.4 concluir, validar os novos testes no SHA candidato e completar a caracterização de escrita/falha/ACL em banco isolado. Não alterar labels históricos.
+
+## SA00.5 — Primeiras causas verificadas estaticamente
+
+| Achado | Estágio inicial | Evidência de código no SHA congelado | Teste / próximo passo |
+|---|---|---|---|
+| A03/F05 | interpretação → adaptação HTTP | semantic-turn.ts retorna invalid/unavailable/budget separadamente; chat.ts transforma todos na mesma pergunta de assunto e stopReason provider_failure. Uma falha do provedor durante reparo também retorna invalid com reason provider_error. | Testes unitários caracterizam desfechos inferiores. Nova regressão HTTP deve exigir falha técnica explícita, nenhuma seleção lexical, nenhuma escrita de investigação, stopReason coerente com orçamento; não mudar ambiguidade real. |
+| A02/F01–F03 | ingestão / recuperação | worker.ts captura falha e grava null; worker-jobs.ts marca READY; retrieval.ts captura falha de embedding e retorna resultado lexical sem diagnóstico. READY pode significar prontidão lexical válida, não cobertura vetorial. | Caracterizar modo disabled, falha total/parcial e hit/miss lexical; conservar ACL e modo offline legítimo. Não mudar ranking antes de medição. |
+| A05/K08–K09 | persistência / entrega | chat.ts devolve pendingActions:[] no replay de resposta válida; mensagem sem resposta retorna 409. agent.ts prepara prévia em unidade separada. | Reproduzir perda de resposta, expiração e revogação em rota real/banco descartável. Sem duplicar efeitos. Não ampliar contrato de escrita sem testes. |
+| A04/Q11 | recuperação de candidatos | retrieval.ts limita candidatos por chunk antes de sanitizar/rerank. Teste novo apenas prova preservação das alternativas quando ambas já chegam ao reranker. | Medir perda no pool SQL em corpus autorizado global; risco ainda não reproduzido. |
+| A18/Q01–Q02 | profundidade/aplicabilidade | contrato atual favorece guided para ajuda operacional inicial; notação literal preservada na camada de composição. | Avaliação real comparável necessária para demonstrar falha de objetivo. Não hardcode VPN. |
+
+Nenhuma eficácia semântica ou frequência de falha inferida desses testes. Não houve chamadas pagas, alterações de modelo, migrations ou deploy.
