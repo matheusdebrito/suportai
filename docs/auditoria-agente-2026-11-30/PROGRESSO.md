@@ -31,7 +31,7 @@ Status abaixo reflete apenas evidência disponível. Critérios, componentes e r
 | SA02.2 | A18 | Pendente | Avaliar ficha simultânea e objetivo |
 | SA02.3 | A19/A20 | Pendente | Categorizar rejeições, medir reparo/abstenção |
 | SA02.4 | A01/A19 | Pendente | Avaliar consultas e fontes concorrentes/complementares |
-| SA03.1 | A05/A12 | Pendente | Caracterizar replay e efeito duplicado em banco descartável |
+| SA03.1 | A05/A12 | Implementada, aguardando validação | Staging e commit atômico, vínculo determinístico exato dos novos turnos e replay autorizado; integração/CI pendentes |
 | SA03.2 | A21 | Pendente | Prévia/diff e alvo fiel |
 | SA03.3 | A11 | Pendente | Continuidade, expiração e proveniência |
 | SA03.4 | A06/A07/A09 | Pendente | Segurança, revisão externa e grants runtime |
@@ -47,6 +47,6 @@ Status abaixo reflete apenas evidência disponível. Critérios, componentes e r
 
 ## Handoff
 
-CI 46549246558 em e8b69e3 aprovado: 481 testes, 475 pass, 6 opt-in skip, E2E 3/3, todos os 10 novos testes SA00 aprovados; auditoria 46549246591 aprovada. SA00.4 entrega labels, holdout reservado e caracterização, sem declarar SA00.5/SA00.3 concluídas. Consultar [CARACTERIZACAO-SA00.md](CARACTERIZACAO-SA00.md). SA01.1 e SA02.1 enviadas; confirmar CI de ambos os incrementos. SA03.1 depende de vínculo confiável de prévia/turno. Não executar migration nova. Não marcar melhoria comportamental como concluída sem rodadas reais.
+CI 46549246558 em e8b69e3 aprovado: 481 testes, 475 pass, 6 opt-in skip, E2E 3/3, todos os 10 novos testes SA00 aprovados; auditoria 46549246591 aprovada. SA00.4 entrega labels, holdout reservado e caracterização, sem declarar SA00.5/SA00.3 concluídas. Consultar [CARACTERIZACAO-SA00.md](CARACTERIZACAO-SA00.md). SA01.1, SA02.1 e SA03.1 enviadas. Confirmar CI do candidato; corrigir regressões. A12 já resolvido pela migration 009 (unicidade por conversa); novas prévias usam ID determinístico versionado e transação de resposta. Legado continua acessível exclusivamente pelo histórico autorizado, sem associação inferida. Não executar migration nova. Não marcar melhoria comportamental como concluída sem rodadas reais.
 
 Decisões documentais desta sessão: roadmap oficial mantém detalhes SA delegados (sem fila concorrente), PROGRESSO é estado único; histórico preservado com aviso; H-T020 explicitamente reaberta conforme revisão de 26/11; procedimento de testes incrementais prevalece sobre instrução histórica de testar no final. Limite de duas tentativas sem evidência nova é convenção de desenvolvimento; não altera orçamento do produto.

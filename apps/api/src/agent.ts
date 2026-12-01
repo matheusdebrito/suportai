@@ -1,6 +1,8 @@
 import {client} from './llm.js';
+import {randomUUID} from 'node:crypto';
+import {persistPreparedPreview,turnPreviewId,type PreparedPreview} from './pending-preview.js';
 import {query,transaction} from './db.js';
-import {spacePermission,requireCurrentActor,type Actor} from './security.js';
+import {spacePermission,type Actor} from './security.js';
 import {searchKnowledge,type Source,type SearchDiagnostic} from './retrieval.js';
 import {hasSecrets,hasInfrastructureSecrets,hasKnowledgeSecrets,safeKnowledgeSource,requestsPasswordValue,containsAccessSecret} from './credential-policy.js';
 import type OpenAI from 'openai';
@@ -57,7 +59,7 @@ export function plannedRecoveryInstruction(reason:GroundingFailure,issue?:Ground
 export type AgentOutput={answer:string;sources:Source[];progress?:InvestigationProgress;pendingActions:{id:string;title:string;content:string;spaceName:string;documentId?:string;beforeContent?:string}[];metrics?:AgentMetrics&InvestigationMetrics};
 export type EvaluationReview={candidate:string;verdict:'supported'|'unsupported'|'uncertain'|'conflict';reason?:GroundingFailure;issue?:GroundingReviewIssue;diagnostic?:VerificationTrace;proposedVersionIds?:string[];durationMs:number;promptTokens:number;completionTokens:number;usageObserved:boolean};
 export type EvaluationPlan={phase:'local_rejected'|'review_ready';reason?:GroundingFailure;unit?:number;referenceIssue?:ReferenceIssue;literalDiagnostic?:LiteralDiagnostic;memoryIssue?:'malformed_progress'|'invalid_progress_relation';plan?:ResponsePlan;versionIds?:string[];evidence?:EvidenceSnapshot['catalog']};
-export type AgentOptions={continuesActiveSubject?:boolean;evaluationPlanObserver?:(event:EvaluationPlan)=>void;verifyEvidence?:boolean;executeInterpretedLookup?:boolean;investigation?:InvestigationDraft;semantic?:SemanticTurn;semanticTurnStatus?:SemanticTurnResult['status'];budget?:AgentBudget;subjectCandidates?:string[];evaluationObserver?:(event:EvaluationReview)=>void};
+export type AgentOptions={previewTurn?:{userMessageId:string;stage:(preview:PreparedPreview)=>void};continuesActiveSubject?:boolean;evaluationPlanObserver?:(event:EvaluationPlan)=>void;verifyEvidence?:boolean;executeInterpretedLookup?:boolean;investigation?:InvestigationDraft;semantic?:SemanticTurn;semanticTurnStatus?:SemanticTurnResult['status'];budget?:AgentBudget;subjectCandidates?:string[];evaluationObserver?:(event:EvaluationReview)=>void};
 export async function respond(actor:Actor,conversationId:string,userMessage:string,history:{role:'user'|'assistant';content:string}[],provider:OpenAI|null=client,knowledgeSearch:typeof searchKnowledge=searchKnowledge,options:AgentOptions={}):Promise<AgentOutput>{
  const sources:Source[]=[];
  const historicalSources:Source[]=[];
@@ -1009,21 +1011,17 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
          }
          const dup=await query('SELECT id,title FROM documents WHERE space_id=$1 AND lower(title)=lower($2) AND archived_at IS NULL LIMIT 3',[args.spaceId,args.title]);
          if(budget.remainingMs()<1_000)return budgetReply('time_budget');
-         const r=await transaction(async c=>{
-           await requireCurrentActor(c,actor);
-           const perm=await c.query(`SELECT s.visibility,g.can_read,g.can_edit FROM spaces s
-             LEFT JOIN space_grants g ON g.space_id=s.id AND g.user_id=$2 WHERE s.id=$1`,
-             [args.spaceId,actor.id]);
-           const allowed=perm.rows[0];
-           if(!allowed || !(allowed.can_edit && (allowed.visibility==='SHARED'||allowed.can_read)))
-             throw new Error('Permissão de escrita revogada');
-           return c.query(`INSERT INTO pending_actions(user_id,conversation_id,space_id,title,content,document_id,base_version_id)
-             VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-             [actor.id,conversationId,args.spaceId,proposalTitle,args.content,docId,baseVersionId]);
-         });
-         pendingActions.push({id:r.rows[0].id,title:proposalTitle,content:args.content,spaceName:writableSpaces.find(s=>s.id===args.spaceId)?.name||'Espaço autorizado',...(docId?{documentId:docId,beforeContent}: {})});
+         const preview:PreparedPreview={
+           id:options.previewTurn?turnPreviewId(options.previewTurn.userMessageId):randomUUID(),
+           spaceId:args.spaceId,title:proposalTitle,content:args.content,documentId:docId,baseVersionId
+         };
+         // In HTTP turns no preview becomes visible until the response commits.
+         // Standalone callers retain their existing preparation contract.
+         if(options.previewTurn)options.previewTurn.stage(preview);
+         else await transaction(c=>persistPreparedPreview(c,actor,conversationId,preview));
+         pendingActions.push({id:preview.id,title:proposalTitle,content:args.content,spaceName:writableSpaces.find(s=>s.id===args.spaceId)?.name||'Espaço autorizado',...(docId?{documentId:docId,beforeContent}: {})});
          plan.recordProgress();
-         output={status:'PREVIEW_ONLY',actionId:r.rows[0].id,similarArticles:dup.rows,requiresExplicitConfirmation:true,message:'Prévia preparada. Usuário deve confirmar no botão antes de criar rascunho; a IA não pode confirmar sozinha.'};
+         output={status:'PREVIEW_ONLY',actionId:preview.id,similarArticles:dup.rows,requiresExplicitConfirmation:true,message:'Prévia preparada. Usuário deve confirmar no botão antes de criar rascunho; a IA não pode confirmar sozinha.'};
        } else {output={error:'Ferramenta indisponível'};}
      } catch(error){
        // No PostgreSQL/HTTP internal errors may enter the model's context.

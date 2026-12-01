@@ -501,10 +501,10 @@ export function registerKnowledge(app:FastifyInstance) {
      const r=await c.query('SELECT * FROM pending_actions WHERE id=$1 AND user_id=$2 FOR UPDATE',[id,a.id]);
      const pending=r.rows[0];
      if(!pending) return {error:'NOT_FOUND'};
-     if(pending.result_version_id) return {documentId:pending.document_id,versionId:pending.result_version_id};
-     if(pending.expires_at<=new Date()) return {error:'EXPIRED'};
      const p=await spacePermission(a,pending.space_id);
      if(!p?.edit) return {error:'FORBIDDEN'};
+     if(pending.result_version_id) return {documentId:pending.document_id,versionId:pending.result_version_id};
+     if(pending.expires_at<=new Date()) return {error:'EXPIRED'};
      if(hasKnowledgeSecrets(pending.title)||hasKnowledgeSecrets(pending.content)) return {error:'SECRETS'};
      let docId=pending.document_id;let version=1;
      let similarCount=0;

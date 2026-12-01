@@ -134,6 +134,106 @@ if(!process.env.TEST_DATABASE_URL){
     }finally{await app.close();await query('DELETE FROM pending_actions WHERE user_id=$1',[actor.id]);await query('DELETE FROM users WHERE id=$1',[actor.id]);}
   });
 
+  test('SA03.1: real preparation commits with its reply and replay returns only the linked valid preview',async()=>{
+    const {actor,headers}=await createSession();
+    const other=await createSession();
+    const space=(await query("SELECT id FROM spaces WHERE name='Conhecimento geral' AND visibility='SHARED'")).rows[0];
+    assert.ok(space);
+    await query('INSERT INTO space_grants(user_id,space_id,can_read,can_edit) VALUES($1,$2,true,true)',[actor.id,space.id]);
+    const title='Oficina sintética '+randomUUID();
+    const body='Modalidade remota. Vagas: 18. Solicite revisão antes de reservar.';
+    const begun=gate(),release=gate();
+    let executions=0,hold=true,interrupt=false;
+    const app=await buildApp({agentResponder:async(a,c,m,history,_p,_s,options)=>{
+      executions++;let calls=0;
+      const fake={chat:{completions:{create:async(req:any)=>{
+        if(req.response_format?.type==='json_object')return {choices:[{message:{role:'assistant',content:'{"requested":true}'},finish_reason:'stop'}]};
+        const message=++calls===1?{role:'assistant',content:null,tool_calls:[{id:'prepare',type:'function',function:{name:'prepare_article',arguments:JSON.stringify({spaceId:space.id,title,content:body})}}]}:
+          {role:'assistant',content:'Prévia preparada, confirme no painel para criar o rascunho.'};
+        return {choices:[{message,finish_reason:calls===1?'tool_calls':'stop'}],usage:{prompt_tokens:100,completion_tokens:40}};
+      }}}} as unknown as OpenAI;
+      const result=await respond(a,c,m,history,fake,undefined,options);
+      assert.equal(result.pendingActions.length,1,'real preparation must stage a preview');
+      if(hold){begun.open();await release.promise;}
+      if(interrupt)throw Error('synthetic interruption before reply commit');
+      return result;
+    }});
+    try{
+      const conversation=await openConversation(app,headers);
+      const key=randomUUID(),message='Adicione este procedimento ao Conhecimento geral';
+      const post=(id:string,k:string,text=message,auth=headers)=>app.inject({method:'POST',url:`/conversations/${id}/messages`,headers:{...auth,'idempotency-key':k},payload:{message:text}});
+      const first=post(conversation,key);
+      await Promise.race([begun.promise,first.then(r=>{throw Error('first turn finished before staging: '+r.statusCode);})]);
+      assert.equal((await query('SELECT id FROM pending_actions WHERE conversation_id=$1',[conversation])).rowCount,0,'preview cannot be visible before reply');
+      const competing=await post(conversation,key).finally(()=>release.open());
+      const initial=await first;
+      assert.equal(competing.statusCode,409);assert.equal(initial.statusCode,200,initial.body);
+      hold=false;
+      const firstAction=initial.json().pendingActions[0];
+      assert.ok(firstAction.id);
+      const linked=await query("SELECT id FROM messages WHERE conversation_id=$1 AND role='user' AND idempotency_key=$2",[conversation,key]);
+      assert.equal(linked.rowCount,1);
+      const retry=await post(conversation,key);
+      assert.equal(retry.statusCode,200,retry.body);
+      assert.equal(retry.json().id,initial.json().id);
+      assert.equal(retry.json().previewRecovery,'recovered');
+      assert.deepEqual(retry.json().pendingActions,[firstAction]);
+      assert.equal(executions,1);
+      assert.equal((await post(conversation,key,'Outra mensagem')).statusCode,409);
+      assert.equal((await post(conversation,key,message,other.headers)).statusCode,404);
+      const nextKey=randomUUID();
+      const second=await post(conversation,nextKey);
+      assert.equal(second.statusCode,200,second.body);
+      const secondAction=second.json().pendingActions[0];
+      assert.notEqual(secondAction.id,firstAction.id);
+      assert.deepEqual((await post(conversation,key)).json().pendingActions,[firstAction]);
+      const history=await app.inject({method:'GET',url:`/conversations/${conversation}`,headers});
+      assert.equal(history.json().pendingActions.length,2);
+      const another=await openConversation(app,headers);
+      const separate=await post(another,key);
+      assert.equal(separate.statusCode,200,separate.body);
+      assert.notEqual(separate.json().pendingActions[0].id,firstAction.id);
+      // The existing migration 009 scopes keys by conversation.
+      assert.equal((await query("SELECT id FROM messages WHERE idempotency_key=$1 AND role='user'",[key])).rowCount,2);
+      await query("UPDATE pending_actions SET expires_at=now()-interval '1 second' WHERE id=$1",[firstAction.id]);
+      const expired=await post(conversation,key);
+      assert.equal(expired.statusCode,200);assert.deepEqual(expired.json().pendingActions,[]);
+      assert.equal(expired.json().previewRecovery,'unavailable_or_unlinked');
+      const confirm=()=>app.inject({method:'POST',url:'/knowledge/pending/'+secondAction.id+'/confirm',headers});
+      const confirmed=await confirm();assert.equal(confirmed.statusCode,200,confirmed.body);
+      const repeated=await confirm();assert.equal(repeated.statusCode,200,repeated.body);assert.deepEqual(repeated.json(),confirmed.json());
+      const versions=await query('SELECT status FROM document_versions WHERE document_id=$1',[confirmed.json().documentId]);
+      assert.equal(versions.rowCount,1);assert.equal(versions.rows[0].status,'DRAFT');
+      assert.deepEqual((await post(conversation,nextKey)).json().pendingActions,[]);
+      interrupt=true;
+      const interruptedKey=randomUUID();
+      const failed=await post(conversation,interruptedKey);
+      assert.equal(failed.statusCode,503,failed.body);
+      assert.equal((await query('SELECT id FROM pending_actions WHERE conversation_id=$1',[conversation])).rowCount,2);
+      const beforeRetry=executions;
+      const incomplete=await post(conversation,interruptedKey);
+      assert.equal(incomplete.statusCode,409);
+      assert.equal(incomplete.json().code,'TURN_INCOMPLETE');assert.equal(executions,beforeRetry);
+      // Revoke current grants; replay/confirmation/history may not expose proposals.
+      await query('DELETE FROM space_grants WHERE user_id=$1 AND space_id=$2',[actor.id,space.id]);
+      await query('UPDATE users SET auth_revision=auth_revision+1 WHERE id=$1',[actor.id]);
+      assert.equal((await post(conversation,nextKey)).statusCode,409);
+      assert.deepEqual((await app.inject({method:'GET',url:`/conversations/${another}`,headers})).json().pendingActions,[]);
+      assert.equal((await confirm()).statusCode,403);
+    }finally{
+      release.open();await app.close();
+      const docs=await query('SELECT document_id FROM pending_actions WHERE user_id=$1 AND result_version_id IS NOT NULL',[actor.id]);
+      await query('DELETE FROM pending_actions WHERE user_id=$1',[actor.id]);
+      await query('DELETE FROM audit_events WHERE actor_id=$1',[actor.id]);
+      // Delete the one synthetic draft and its ingestion job in FK order.
+      for(const row of docs.rows){
+        await query('DELETE FROM ingestion_jobs WHERE version_id IN (SELECT id FROM document_versions WHERE document_id=$1)',[row.document_id]);
+        await query('DELETE FROM documents WHERE id=$1',[row.document_id]);
+      }
+      await query('DELETE FROM users WHERE id=ANY($1::uuid[])',[[actor.id,other.actor.id]]);
+    }
+  });
+
   test('stored credential disclosure is blocked in history, replay and subsequent context',async()=>{
     const {actor,headers}=await createSession();
     const source=await createPublishedSource(actor.id,'SHARED');

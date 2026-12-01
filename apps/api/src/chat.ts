@@ -4,6 +4,7 @@ import {query,transaction} from './db.js';
 import {requireActor} from './auth.js';
 import {requireCurrentActor} from './security.js';
 import {respond} from './agent.js';
+import {persistPreparedPreview,readAvailablePreviews,turnPreviewId,type PreparedPreview} from './pending-preview.js';
 import {hasKnowledgeSecrets,hasUnsafeStoredCitation,projectKnowledgeContent,containsAccessSecret} from './credential-policy.js';
 import {safeErrorType} from './safe-errors.js';
 import {withConversationTurnLock} from './conversation-lock.js';
@@ -111,20 +112,10 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
      ) f ON true
      WHERE m.conversation_id=$1 AND m.auth_revision=$2
      ORDER BY m.created_at DESC,m.id DESC LIMIT 100`,[id,a.auth_revision,a.id]);
-   const pending=await query(`SELECT p.id,p.title,p.content,p.document_id AS "documentId",
-       base.content AS "beforeContent",s.name AS "spaceName"
-     FROM pending_actions p JOIN spaces s ON s.id=p.space_id
-     LEFT JOIN documents target ON target.id=p.document_id
-     LEFT JOIN document_versions base ON base.id=p.base_version_id
-     LEFT JOIN space_grants g ON g.space_id=s.id AND g.user_id=$2
-     WHERE p.conversation_id=$1 AND p.user_id=$2
-       AND p.result_version_id IS NULL AND p.expires_at>now()
-       AND (p.document_id IS NULL OR target.archived_at IS NULL)
-       AND (s.visibility='SHARED' OR COALESCE(g.can_read,false)) AND COALESCE(g.can_edit,false)
-     ORDER BY p.expires_at DESC LIMIT 10`,[id,a.id]);
+   const pending=await readAvailablePreviews(a,id);
    const protectedMessages=await protectStoredHistory(a.id,messages.rows);
    return {id,messages:protectedMessages.reverse().map(({context_source_version_ids,...row})=>({...row,feedback_comment:typeof row.feedback_comment==='string'&&hasKnowledgeSecrets(row.feedback_comment)?null:row.feedback_comment})),
-    pendingActions:pending.rows.filter(p=>!hasKnowledgeSecrets(p.title)&&!hasKnowledgeSecrets(p.content)).map(p=>({...p,beforeContent:typeof p.beforeContent==='string'&&hasKnowledgeSecrets(p.beforeContent)?credentialHistoryPlaceholder:p.beforeContent}))};
+    pendingActions:pending};
  });
  app.delete('/conversations/:id',async(req,reply)=>{
    const actor=await requireActor(req);
@@ -179,7 +170,7 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
        await requireCurrentActor(c,a);
        const owned=await c.query('SELECT id FROM conversations WHERE id=$1 AND user_id=$2 FOR SHARE',[id,a.id]);
        if(!owned.rowCount)throw Object.assign(new Error('Conversa não encontrada'),{statusCode:404});
-       const existing=await c.query(`SELECT u.content AS question,u.auth_revision AS question_revision,
+       const existing=await c.query(`SELECT u.id AS user_message_id,u.content AS question,u.auth_revision AS question_revision,
          m.id,m.content,m.sources,m.context_source_version_ids,m.auth_revision AS answer_revision,
          (${inaccessibleContext} OR EXISTS (
            SELECT 1 FROM jsonb_array_elements(m.sources) AS source(value)
@@ -196,9 +187,15 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
          FROM messages u LEFT JOIN messages m ON m.reply_to_message_id=u.id AND m.role='assistant'
          WHERE u.conversation_id=$1 AND u.idempotency_key=$2 AND u.role='user'`,
          [id,idempotencyKey,a.id]);
-       return existing.rows[0]??null;
+       const row=existing.rows[0];
+       if(!row)return null;
+       const pendingActions=row.id&&row.question_revision===a.auth_revision&&row.answer_revision===a.auth_revision&&
+          row.question===userMessage&&!row.inaccessible?await readAvailablePreviews(a,id,c,turnPreviewId(row.user_message_id)):[];
+       return {...row,pendingActions};
      });
      if(cached){
+       if(cached.question_revision===a.auth_revision&&cached.question===userMessage&&!cached.id)
+         return reply.code(409).send({error:'O turno anterior não foi concluído. Consulte o histórico antes de iniciar uma nova mensagem.',code:'TURN_INCOMPLETE',previewRecovery:'conversation_history'});
        if(cached.question_revision!==a.auth_revision||cached.answer_revision!==a.auth_revision||
           cached.question!==userMessage||!cached.id||cached.inaccessible)
          return reply.code(409).send({error:'Esta chave não pode ser reutilizada. Consulte o histórico ou inicie uma nova mensagem.'});
@@ -206,7 +203,7 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
        if(protectedReply.content!==cached.content)return reply.code(409).send({error:'Resposta anterior indisponível. Inicie uma nova mensagem.'});
        await recordTurnTelemetry({requestId:req.id,conversationId:id,userId:a.id,
          latencyMs:Date.now()-(req as any).telemetryStart,httpStatus:200,idempotentHit:true});
-       return {id:cached.id,answer:protectedReply.content,sources:protectedReply.sources,pendingActions:[],idempotent:true};
+       return {id:cached.id,answer:protectedReply.content,sources:protectedReply.sources,pendingActions:cached.pendingActions,idempotent:true,previewRecovery:cached.pendingActions.length?'recovered':'unavailable_or_unlinked'};
      }
    }
    // Retain a bounded older window for derived memory. Never reuse inaccessible
@@ -278,11 +275,12 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
        [id,userMessage,a.auth_revision,investigationId,idempotencyKey??null]);
      return inserted.rows[0].id as string;
    });
+   const stagedPreviews=new Map<string,PreparedPreview>();
    try {
      const output=immediateAnswer ? {answer:immediateAnswer,sources:[],pendingActions:[],
        metrics:{...budget.metrics(routingFailure?.stopReason??'clarified'),readAttempts:0,readsWithNewEvidence:0,evidenceCount:0,emptyReads:0,duplicateReads:0,readTimeouts:0,unavailableReads:0,inaccessibleReads:0,stalledSteps:0,clarificationRequests:routingFailure?0:1,conflicts:0,blockedWriteRetries:0,semanticTurnStatus:interpreted.status,...('reason' in interpreted&&interpreted.reason?{semanticFailureReason:interpreted.reason}:{})}
      } :
-       await runAgent(a,id,userMessage,history,undefined,undefined,{investigation:investigation??undefined,semantic,semanticTurnStatus:interpreted.status,budget,executeInterpretedLookup:interpreted.status==='accepted',continuesActiveSubject:!!investigation&&activeId===investigation.id,
+       await runAgent(a,id,userMessage,history,undefined,undefined,{previewTurn:{userMessageId,stage:preview=>{if(preview.id!==turnPreviewId(userMessageId)||stagedPreviews.size)throw new Error('Prévia inválida');stagedPreviews.set(preview.id,preview);}},investigation:investigation??undefined,semantic,semanticTurnStatus:interpreted.status,budget,executeInterpretedLookup:interpreted.status==='accepted',continuesActiveSubject:!!investigation&&activeId===investigation.id,
          ...(semantic?.route==='uncertain'?{subjectCandidates:subjects.map(s=>s.topic).slice(0,12)}:{})});
      if(hasKnowledgeSecrets(output.answer)||hasUnsafeStoredCitation(output.sources)||output.pendingActions.some(p=>[p.title,p.content,p.beforeContent??''].some(hasKnowledgeSecrets)))
        throw Object.assign(new Error('Resposta bloqueada pela política de credenciais'),{statusCode:409});
@@ -334,6 +332,12 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
          const material=live.rows[0];
          if(hasKnowledgeSecrets(material.title)||projectKnowledgeContent(material.content)===null||containsAccessSecret(output.answer,material.content)||containsAccessSecret(JSON.stringify(source),material.content))
            throw Object.assign(new Error('Fonte indisponível pela política de credenciais'),{statusCode:409});
+       }
+       // A validated preview is committed atomically with its assistant reply.
+       // A staged proposal omitted by safety/verification is never persisted.
+       for(const action of output.pendingActions){
+         const staged=stagedPreviews.get(action.id);
+         if(staged)await persistPreparedPreview(c,a,id,staged);
        }
        const result=await c.query(`INSERT INTO messages(conversation_id,role,content,sources,auth_revision,investigation_id,context_source_version_ids,reply_to_message_id)
          VALUES($1,'assistant',$2,$3,$4,$5,$6::uuid[],$7) RETURNING id`,
