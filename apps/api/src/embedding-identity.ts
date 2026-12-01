@@ -1,6 +1,7 @@
 import {pathToFileURL} from 'node:url';
 import {query} from './db.js';
 import {EMBEDDING_DIMENSIONS,configuredEmbeddingModel} from './llm.js';
+import {ingestionManifest,ingestionSettings,type IngestionManifest} from './ingestion-strategy.js';
 
 export type EmbeddingDimensionCoverage={dimensions:number|null;chunks:number};
 export type EmbeddingIdentityReport={
@@ -9,6 +10,8 @@ export type EmbeddingIdentityReport={
  requestedDimensions:number;
  schemaDimensions:number|null;
  modelRecorded:false;
+ strategyRecorded:false;
+ configuredIngestion:IngestionManifest;
  chunks:{total:number;embedded:number;missing:number};
  dimensions:EmbeddingDimensionCoverage[];
  status:'consistent'|'missing_vectors'|'dimension_mismatch'|'empty';
@@ -27,7 +30,8 @@ export function evaluateEmbeddingIdentity(input:{
   input.dimensions.some(row=>row.dimensions!==null&&row.dimensions!==input.requestedDimensions);
  const status=mismatch?'dimension_mismatch':total===0?'empty':embedded<total?'missing_vectors':'consistent';
  return {schemaVersion:1,model:input.model,requestedDimensions:input.requestedDimensions,
-  schemaDimensions:input.schemaDimensions,modelRecorded:false,
+  schemaDimensions:input.schemaDimensions,modelRecorded:false,strategyRecorded:false,
+  configuredIngestion:ingestionManifest(ingestionSettings(input.model,input.requestedDimensions)),
   chunks:{total,embedded,missing:total-embedded},dimensions:input.dimensions,status};
 }
 

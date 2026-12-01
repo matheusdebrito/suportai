@@ -94,3 +94,8 @@ Decisões documentais desta sessão: roadmap oficial mantém detalhes SA delegad
 - `docker compose config --quiet` aprovado para `deploy/compose.production.yml` (arquivos sintéticos) e `docker-compose.yml`.
 - `npm audit --omit=dev --audit-level=high`: código 0 (sem alta/crítica). Permanecem 2 vulnerabilidades moderadas pré-existentes em `react-router`, sem atualização de dependência autorizada nesta entrega.
 - Não executados localmente: build das imagens Docker, smoke Compose completo, sandbox real do parser PDF, backup/restore e testes Linux de socket/Bash; esses gates permanecem no CI. Nenhuma avaliação paga, merge, deploy, migration nova ou alteração de `main`.
+
+## Missão complementar SA01.3-C / SA01.4-C — ingestão contextualizada
+
+- Baseline da missão: acdb226f32a79812277c77a0295579653066c92c, [CI 46557787683](https://github.com/matheusdebrito/suportai/actions/runs/46557787683): 497 testes, 491 aprovados, 6 opt-in skip, E2E 3/3; auditoria de dependências aprovada. Clone local indisponível por DNS. Não executar migration nova nem ativar/reindexar estratégia candidata até identidade persistida e avaliação real autorizada.
+- Em andamento: extração da função baseline intacta para chunking.ts; estratégia contextual-v2 com seções ATX, hierarquia, code fences, tabelas e embedding separado da evidência; manifesto de configuração SHA-256; worker prepara exclusivamente structural-v1. Avaliação comparativa e recuperação contextual candidata ainda pendentes. Identidade persistida continua bloqueada (SA01.4).
