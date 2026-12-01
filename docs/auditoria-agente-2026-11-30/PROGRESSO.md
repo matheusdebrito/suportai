@@ -82,3 +82,15 @@ Decisões documentais desta sessão: roadmap oficial mantém detalhes SA delegad
 - O pool diversificado foi reescrito para aplicar funções de janela somente aos 45 primeiros candidatos ordenados, não a todos os chunks autorizados. Em corpus sintético de 2.000 chunks/200 documentos: pool anterior p50 29 ms; pool diversificado p50 43 ms, p95 51 ms, com recall de documentos 1/3→3/3 no teste dedicado. `EXPLAIN ANALYZE` do caminho diversificado no mesmo corpus: ~24 ms de execução, 1,6 ms de planejamento.
 - Concorrência sintética: 20 buscas paralelas sobre 2.000 chunks concluídas em 313 ms no total, p95 308 ms, cada uma retornando 5 documentos distintos. O teste de concorrência de conversa/lock existente continua válido.
 - Limitações: benchmark local Windows, sem 10k/100k chunks, sem login, rate limiting ou saturação de pool; não é SLA. Cancelamento cooperativo do provedor (A23) continua não implementado; o `Promise.race` não aborta a operação subjacente. Custo financeiro real e três rodadas pagas seguem bloqueados.
+
+## Validação cumulativa final — código 797e22e
+
+- Ambiente: Windows/PowerShell, Node 24.21.0, npm 12.2.2, Docker 29.7.2, Compose 5.5.1, PostgreSQL 17/pgvector em container descartável isolado (porta local própria). `ALLOW_EXTERNAL_AI_DATA_PROCESSING=false` e `RUN_REAL_EPISODES=0` em todas as execuções determinísticas.
+- Migrações aplicadas duas vezes no banco descartável; a segunda execução registrou as 11 migrações como `unchanged`.
+- `npm run typecheck` e `npm run build` aprovados.
+- `npm test`: 497 testes, 481 aprovados, 10 falhas exclusivamente de ambiente Windows (7 de socket Unix do parser PDF e 3 de caminho Bash em `ops-scripts`) e 6 opt-in ignorados. Nenhuma falha funcional; o CI Linux é o gate dessas etapas.
+- `npm run rag:evaluate` e `-- --grounding` em dry-run aprovados, sem chamadas externas. `rag:index-identity` respondeu schema 1536, modelo padrão e cobertura vazia no banco recém-migrado.
+- E2E: 3/3 aprovados em banco separado, administrador sintético e Chromium local, incluindo fluxo editorial, PDF e navegação responsiva.
+- `docker compose config --quiet` aprovado para `deploy/compose.production.yml` (arquivos sintéticos) e `docker-compose.yml`.
+- `npm audit --omit=dev --audit-level=high`: código 0 (sem alta/crítica). Permanecem 2 vulnerabilidades moderadas pré-existentes em `react-router`, sem atualização de dependência autorizada nesta entrega.
+- Não executados localmente: build das imagens Docker, smoke Compose completo, sandbox real do parser PDF, backup/restore e testes Linux de socket/Bash; esses gates permanecem no CI. Nenhuma avaliação paga, merge, deploy, migration nova ou alteração de `main`.
