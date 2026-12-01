@@ -1,6 +1,6 @@
 # Roadmap complementar do Harness — SuportAI
 
-**Data:** 30/11/2026. **Base:** PR #84, SHA `66a318dbae9791aeaa7b33084b574976a82dacb6`. **Status:** proposta de evolução, nenhuma tarefa executada nesta auditoria. Este documento complementa, não substitui, `docs/roadmap-harness.md`, que já inclui H-T001…H-T020, fase 6 e reestruturação do PR #84. Reconciliar com ele antes de editar o repositório; preservar decisões e evidências anteriores. IDs Axx remetem a `AUDITORIA-AGENTE.md`. IDs SAxx são novos para rastreabilidade e não devem apagar IDs históricos.
+**Data:** 30/11/2026. **Base:** PR #84, SHA `66a318dbae9791aeaa7b33084b574976a82dacb6`. **Status:** detalhamento delegado das tarefas SA do [roadmap oficial](../roadmap-harness.md); a fila e dependências operacionais estão nele, e o estado corrente está em [PROGRESSO.md](PROGRESSO.md). Metas de release são propostas a ratificar, não resultados obtidos. A auditoria original não executou tarefas. Preservar decisões e evidências anteriores. IDs Axx remetem a `AUDITORIA-AGENTE.md`. IDs SAxx são novos para rastreabilidade e não devem apagar IDs históricos.
 
 ## 1. Diretriz de execução
 
@@ -18,14 +18,14 @@ O objetivo é chegar a um agente confiável e generalizável em que novos conhec
 
 ## 2. Macrofases
 
-| Fase | Objetivo | Dependências | Status |
-|---|---|---|---|
-| 0 | Evidência atual e caracterização | Nenhuma; modelo real requer autorização | Pendente |
-| 1 | Resultados de recuperação confiáveis | F0, testes de corpus | Pendente |
-| 2 | Intenção, resposta e validação semântica | F0, diagnóstico F1 quando aplicável | Pendente |
-| 3 | Integridade de turno, escrita e memória | F0; pode paralelizar com F1/F2 | Pendente |
-| 4 | Simplificação, capacidade e observabilidade | Contratos estáveis F1–F3 | Pendente |
-| 5 | Holdout, homologação e release | F1–F4 conforme escopo aprovado | Pendente |
+| Fase | Objetivo | Dependências de fase (detalhes operacionais no roadmap oficial) |
+|---|---|---|
+| 0 | Evidência atual e caracterização | Nenhuma; modelo real requer autorização |
+| 1 | Resultados de recuperação confiáveis | F0, testes de corpus |
+| 2 | Intenção, resposta e validação semântica | F0, diagnóstico F1 quando aplicável |
+| 3 | Integridade de turno, escrita e memória | F0; pode paralelizar com F1/F2 |
+| 4 | Simplificação, capacidade e observabilidade | Contratos estáveis F1–F3 |
+| 5 | Holdout, homologação e release | F1–F4 conforme escopo aprovado |
 
 ### Fase 0 — baseline e reprodução
 
@@ -102,6 +102,6 @@ Dependências: F1–F3 nos fluxos afetados. Aceitação: mesma baseline sem regr
 - Real opt-in: usar runner existente, parâmetros versionados e orçamento aprovado; observar todos os estágios, não só texto final. Não rodar contra corpus corporativo real neste processo de desenvolvimento.
 - Humano: rotular aplicabilidade, campos, condições, intenção, profundidade, perguntas úteis, cobertura e segurança. Divergência entre juiz LLM e humano registrada e resolvida antes de calibrar.
 
-## 4. Próximo passo concreto
+## 4. Recomendação original da auditoria (histórico; consultar fila vigente para retomada)
 
 Executar **Fase 0** antes de alterar código: inspecionar o runner e seu ambiente descartável; repetir avaliação real do SHA atual somente após opt-in; confrontar com `b7ace04` nos checks compartilhados; incluir o holdout novo já criado no PR #84. Em paralelo autorizado, caracterizar A03/A05 com mocks apenas do provedor. Se avaliação mostrar A02/A04 como causa dominante, seguir F1; se a recuperação estiver correta e o erro for de escopo/profundidade/implicação, atacar a parte correspondente da F2. Nenhuma etapa foi marcada como concluída nesta auditoria.

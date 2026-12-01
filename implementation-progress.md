@@ -1,8 +1,8 @@
 # PR 84 — implementation progress
 
-Source of truth: melhorias.md. No merge authorized. Code first, execution of tests last.
+> **ARQUIVO HISTÓRICO — não usar como fila, autorização ou estado atual.** O [roadmap oficial](docs/roadmap-harness.md) e o [PROGRESSO.md](docs/auditoria-agente-2026-11-30/PROGRESSO.md) substituem a orientação antiga de usar melhorias.md e executar testes somente no final. A validação agora acompanha cada incremento. Preservamos os checkpoints abaixo como evidências datadas, não como comandos vigentes. Merge/deploy sempre dependem de autorização.
 
-## Missão de validação final — checkpoint atual
+## Missão anterior de validação final — checkpoint histórico
 
 - **Etapa atual:** 4 de 6 — corrigir somente as causas demonstradas pelos baselines e validar primeiro no piloto.
 - **Etapa 1:** concluída em 27/11/2026 no HEAD `7818cc2ad93c06e957a4f99315518ac759c687d4`, com resultado reprovado e causa-raiz reproduzida.

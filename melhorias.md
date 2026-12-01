@@ -1,5 +1,7 @@
 # Melhorias propostas para o agente SuportAI
 
+> **ARQUIVO HISTÓRICO.** As análises e critérios abaixo são evidências e propostas de missões anteriores; não constituem fila atual nem autorização de execução. Siga o [roadmap oficial](docs/roadmap-harness.md), seu [estado persistente](docs/auditoria-agente-2026-11-30/PROGRESSO.md) e o [AGENTS.md](AGENTS.md). Critérios aprovados continuam aplicáveis; divergências não resolvidas devem ser registradas.
+
 ## Objetivo
 
 Este documento consolida a análise da janela de contexto, do prompt de sistema, do RAG e do harness de avaliação. O foco é melhorar a continuidade conversacional e a naturalidade das respostas sem reduzir os controles de autorização, evidência e segurança já existentes.

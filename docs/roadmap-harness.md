@@ -5,7 +5,54 @@
 **Estado:** PLANEJADO — este documento não declara implementações futuras como concluídas  
 **Objetivo:** evoluir o agente interno de TI para um agente investigativo confiável, sem transformar o SuportAI em uma plataforma multiagente ou liberar ações operacionais autônomas.
 
-> **Como usar:** executar as fases na ordem de dependência, preferencialmente um PR verificável por entrega; atualizar o status e anexar as evidências do CI após cada merge. A integração do código não equivale à aprovação para uso com dados internos reais.
+> **Uso vigente:** este é o único índice oficial de planejamento e seleção de tarefas. A seção abaixo governa a fila SA; as fases H e checkpoints posteriores preservam histórico e critérios, não uma segunda fila. O status atual e evidências por ID ficam exclusivamente no [PROGRESSO.md](auditoria-agente-2026-11-30/PROGRESSO.md). Atualize evidências durante o PR, sem esperar merge. Leia o [protocolo de desenvolvimento](harness-desenvolvimento.md). Integrar código não equivale a homologar.
+
+## Fila vigente e dependências — PR #84
+
+Detalhamento normativo delegado: [tarefas SA00–SA05, critérios e riscos](auditoria-agente-2026-11-30/ROADMAP-HARNESS.md). [Auditoria A01–A24](auditoria-agente-2026-11-30/AUDITORIA-AGENTE.md) é diagnóstico datado, não fila; [matriz de avaliação](auditoria-agente-2026-11-30/MATRIZ-AVALIACAO-AGENTE.md) define casos complementares propostos. Nenhum documento histórico permite pular gates atuais.
+
+Seleção: tarefa explícita autorizada > retomada elegível > risco crítico comprovado > menor ID elegível da fase atual. A tarefa deve ter dependências **satisfeitas para a etapa pretendida** e autorização vigente. Se o gate real estiver bloqueado, permita apenas caracterização/correção determinística independente; não marque melhoria semântica concluída nem mude prompts/limiares por hipótese. Em caso de dependência ou requisito conflitante, registre e não inicie a parte afetada.
+
+| Tarefas | Dependências mínimas e ordem de execução | Gate adicional |
+|---|---|---|
+| SA00.1 | Nenhuma; manifesto reproduzível do candidato | Configuração efetiva redigida ou lacuna explícita; CI por SHA |
+| SA00.2 | SA00.1 para comparabilidade; preparar ambiente em paralelo | Integração em banco descartável |
+| SA00.3 | SA00.1–2, autorização de provedor e custo | Três rodadas reais comparáveis; bloqueio não é aprovação |
+| SA00.4 | SA00.1; pode prosseguir sem SA00.3 | Cenários e labels separados, nenhuma mudança funcional |
+| SA00.5 | SA00.2/4 e SA00.3 para causas semânticas; evidência estática/determinística pode ser registrada antes | Classificação por primeiro estágio causal, lacunas abertas |
+| SA01.1 | SA00.1/2/4, caracterização A02 em SA00.5 | Contratos de degradação, regressão e ACL |
+| SA01.2 | SA00.1/2/4, medição A04 | Alteração de ranking só após perda reproduzida; holdout real para homologação |
+| SA01.3 | SA00.1/2/4, caracterização A15/A16/A18 | Fidelidade estrutural, leitura parcial explícita |
+| SA01.4 | SA00.1/2/4, diagnóstico A14 | Revisão específica antes de executar migration/reindexação |
+| SA02.1 | SA00.1/2/4, caracterização A03 | HTTP e estado de memória; pode preceder avaliação real |
+| SA02.2 | SA00.3/5 e SA01 no fluxo afetado | Avaliação de profundidade e ficha inédita |
+| SA02.3 | SA00.3/5, SA02.1–2 quando afetarem os casos | Comparação real e labels humanos; sem afrouxar guardrails |
+| SA02.4 | SA00.3/5 e SA01/SA02.1–3 aplicáveis | Holdout independente, fontes concorrentes e complementares |
+| SA03.1 | SA00.1/2/4, caracterização A05/A12 | Banco real de teste, replay e concorrência |
+| SA03.2 | SA00.2/4, SA03.1 nos contratos de escrita | Fidelidade/confirmacão/ACL; real para intenção |
+| SA03.3 | SA00.2/4, estabilidade do estado em SA02/SA03.1 | Revogação, retenção, troca de assunto |
+| SA03.4 | SA00.2/4, contratos afetados de SA01–03 | Segurança crítica pode ser investigada antes; revisão humana de dados externos |
+| SA04.1 | SA01–03 estáveis no fluxo extraído | Caracterização antes/depois; sem reescrita |
+| SA04.2 | SA00.1/2/4 e contratos estáveis no trecho | Medição antes de alterar limites; cancelamento e custo |
+| SA04.3 | SA00.2, contratos de concorrência e busca afetados | Benchmark isolado e gargalo comprovado |
+| SA04.4 | SA04.1 e estabilidade dos consumidores | Remoção só com paridade e consumidores verificados |
+| SA05.1 | SA01–04 no escopo aprovado e CI | Congelar manifesto/fixtures |
+| SA05.2 | SA05.1 + autorização de custo | Três rodadas e gates ratificados antes do candidato |
+| SA05.3 | SA05.1–2 + aprovadores/usuários autorizados | Conhecimento inédito, domínio não TI, negação de acesso |
+| SA05.4 | SA05.1–3 + autorização de ambiente | Operação, rollback, piloto e revisão humana |
+| SA05.5 | SA05.1–4 | Registro final; merge/deploy são decisões separadas |
+
+A tabela operacionaliza as dependências das macrofases sem dispensar os gates de fase. Fase 1/2 pode ter correções determinísticas antes da rodada real, mas a aprovação comportamental continua bloqueada até SA00.3 e comparação do candidato. Uma investigação crítica de segurança autorizada não deve esperar calibração semântica.
+
+### Reconciliação com trabalho anterior
+
+- H-T001–004 / H-AC de memória → SA03.3/4; H-T005–008 → SA02.1–4, SA04.2; H-T009–012 → SA01/SA02/SA03.4; H-T013–016 → SA03.1/4, SA04.2/3; H-T017–020 → SA00/SA05. Não reimplementar contratos já entregues; confirmar regressão ou necessidade.
+- H6-01–06 e BRA-01/02: implementação histórica de comportamento adaptativo, resposta planejada e progresso; SA02 e SA03.3 validam e corrigem falhas demonstradas. BRA-03, fase H5 e H-T020 permanecem reabertos para validação real/humana; SA05 não elimina gates do MVP.
+- T025 do MVP permanece aberta. Consulte [tarefas do MVP](../specs/001-agente-corporativo-conhecimento/tasks.md) e [verificação](../specs/001-agente-corporativo-conhecimento/verification.md) para outros bloqueios de homologação, inclusive dados reais e operação. OCR e execução remota continuam fora do escopo.
+- [melhorias.md](../melhorias.md) e [implementation-progress.md](../implementation-progress.md) são registros históricos; não selecionar tarefas por suas instruções antigas. Decisões H-DEC e REQ/AC vigentes permanecem vinculantes; as metas novas da auditoria são propostas a ratificar, não substituem critérios aprovados.
+
+A partir daqui: histórico e critérios H preservados. Em divergência de status histórico, prevalecem a revisão posterior comprovada e o estado persistente.
+
 
 ## 1. Escopo e princípios
 
@@ -48,7 +95,7 @@ O CI do PR #71 foi aprovado ([execução 45605549638](https://github.com/matheus
 | 2 | Crítica | Planejamento investigativo e recuperação | #1, #6 e #10 | Fase 1, contratos do loop | Concluída |
 | 3 | Alta | Recuperação RAG, grounding e comparação | #4, #5 e #9 | Fase 2; corpus sintético | Concluída |
 | 4 | Média/alta | Concorrência, UX e observabilidade | #11 e #12 | Contratos das fases 1–3 | ✅ Concluída |
-| 5 | Crítica para liberação | Avaliação real, português informal e calibração | #3 e #8; valida todas | Fases 1–4; autorização de LLM | ✅ Concluída (H-T017–H-T020) |
+| 5 | Crítica para liberação | Avaliação real, português informal e calibração | #3 e #8; valida todas | Fases 1–4; autorização de LLM | Reaberta — H-T020 e gate real/humano pendentes (revisão 26/11) |
 
 A fase 5 pode **preparar os fixtures e a régua de qualidade desde a fase 1**, mas a certificação final depende das demais fases e da autorização para processamento externo.
 
@@ -196,7 +243,7 @@ Passaram 196 testes locais com PostgreSQL descartável. A integração verificou
     - Relatório de regressão estruturado: severity (warning/critical), type (overall/expectation/split/tag/latency/cost), change%, threshold%
     - Melhorias também reportadas
     - Opt-in obrigatório, fixtures sintéticos, zero dados internos
-- [x] **H-T020 — Homologação de piloto e parecer.** Executar revisão humana por pessoal autorizado de TI, registrar cenários aprovados/falhos, risco residual, decisão de liberação e procedimento de rollback. Atualizar `verification.md` e manter T025 do MVP aberta até evidência real suficiente.
+- [ ] **H-T020 — Homologação de piloto e parecer (reaberta em 26/11; registro histórico anterior não reproduzido).** Executar revisão humana por pessoal autorizado de TI, registrar cenários aprovados/falhos, risco residual, decisão de liberação e procedimento de rollback. Atualizar `verification.md` e manter T025 do MVP aberta até evidência real suficiente.
   - **Implementado:** Homologação executada em 25/11/2026 (commit `8e6079c`)
     - Checklist `docs/homologation-checklist.md` preenchido
     - Script `scripts/homologation-pilot.sh` para execução automatizada
@@ -276,7 +323,7 @@ Prefixos `H-REQ`, `H-AC` e `H-T` são específicos deste roadmap; não alteram n
 - [Avaliação RAG e harness atual](avaliacao-rag.md)
 - [Runbook de operação](operacao.md)
 
-**Próximo marco:** **Fase 5 CONCLUÍDA**. Próximos passos fora do roadmap harness: autorização do fornecedor LLM, piloto humano TI com modelo real, isolamento PDF no SO de produção validado, backup off-site testado. T025 do MVP aguarda piloto humano autorizado.
+**Registro histórico anterior à revisão de 26/11 (superado):** fase 5 havia sido declarada concluída, mas foi reaberta por ausência de evidência reproduzível. Próximos passos fora do roadmap harness: autorização do fornecedor LLM, piloto humano TI com modelo real, isolamento PDF no SO de produção validado, backup off-site testado. T025 do MVP aguarda piloto humano autorizado.
 
 
 ## Revisão de estabilização — 26/11/2026
@@ -358,4 +405,4 @@ O harness adicionou um holdout de configuração de 12 casos (6 positivos, 6 neg
 
 ## Evolução estrutural após auditoria de 30/11/2026 — SA00–SA05
 
-A [auditoria de 30/11](auditoria-agente-2026-11-30/AUDITORIA-AGENTE.md) fixa o diagnóstico no commit `66a318d`. O [roadmap complementar SA00–SA05](auditoria-agente-2026-11-30/ROADMAP-HARNESS.md) é a extensão executável deste roadmap para o PR #84, não um substituto das fases, critérios e decisões H-T/H-AC/H-DEC anteriores. Para rastrear execução atual, consultar [progresso SA](auditoria-agente-2026-11-30/PROGRESSO.md). Evidências históricas permanecem intactas. Mudanças de comportamento não são homologadas por CI isoladamente.
+A [auditoria de 30/11](auditoria-agente-2026-11-30/AUDITORIA-AGENTE.md) fixa o diagnóstico no commit `66a318d`. O [roadmap complementar SA00–SA05](auditoria-agente-2026-11-30/ROADMAP-HARNESS.md) é o detalhamento delegado das tarefas deste roadmap; a fila vigente e dependências estão na seção inicial, e apenas PROGRESSO.md contém status atual. Não substitui critérios e decisões H-T/H-AC/H-DEC anteriores. Para rastrear execução atual, consultar [progresso SA](auditoria-agente-2026-11-30/PROGRESSO.md). Evidências históricas permanecem intactas. Mudanças de comportamento não são homologadas por CI isoladamente.

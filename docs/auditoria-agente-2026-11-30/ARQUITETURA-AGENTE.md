@@ -1,7 +1,7 @@
 # Arquitetura do agente SuportAI — atual e recomendada
 
 **Referência:** auditoria de 30/11/2026, PR #84, `66a318dbae9791aeaa7b33084b574976a82dacb6`.  
-**Status:** proposta técnica, não implementação. Complementa `docs/roadmap-harness.md` e a especificação existente. IDs Axx remetem a `AUDITORIA-AGENTE.md`.
+**Status:** seção 2 é mapa da implementação observada no SHA de referência; demais seções descrevem invariantes/recomendações e contratos propostos, não funcionalidades entregues. A árvore de código do HEAD documental `108787c` foi comparada com a do SHA auditado, sem alterações em arquivos de código. Revalidar os módulos afetados a cada tarefa. Consulte o [roadmap oficial](../roadmap-harness.md) e a [especificação](../../specs/001-agente-corporativo-conhecimento/spec.md). IDs Axx remetem a `AUDITORIA-AGENTE.md`.
 
 ## 1. Objetivo e invariantes
 

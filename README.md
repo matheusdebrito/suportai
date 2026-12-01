@@ -68,6 +68,8 @@ Há testes de integração com PostgreSQL, testes de ponta a ponta com Chromium 
 
 ## Documentação
 
+Para agentes de desenvolvimento: comece pelo [AGENTS.md](AGENTS.md), consulte o [estado de desenvolvimento](docs/auditoria-agente-2026-11-30/PROGRESSO.md), selecione a tarefa no [roadmap oficial](docs/roadmap-harness.md) e siga o [protocolo de desenvolvimento e validação](docs/harness-desenvolvimento.md). Use a [arquitetura observada e proposta](docs/auditoria-agente-2026-11-30/ARQUITETURA-AGENTE.md) por área. Relatórios históricos não são instruções vigentes.
+
 - [Especificação funcional](specs/001-agente-corporativo-conhecimento/spec.md)
 - [Plano técnico](specs/001-agente-corporativo-conhecimento/plan.md)
 - [Tarefas de validação](specs/001-agente-corporativo-conhecimento/tasks.md)

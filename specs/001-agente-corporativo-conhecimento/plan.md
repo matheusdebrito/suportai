@@ -3,7 +3,9 @@
 **ID:** `001-agente-corporativo-conhecimento`  
 **Versão do plano:** `0.1`  
 **Data:** `20/11/2026`  
-**Estado:** `PROPOSTO — aguardando validacao tecnica; nenhuma implementacao iniciada`  
+**Estado histórico em 20/11/2026:** `PROPOSTO — aguardando validacao tecnica; nenhuma implementacao iniciada`.
+
+Este plano registra o desenho original, não o estado atual. Consulte a [arquitetura observada e proposta](../../docs/auditoria-agente-2026-11-30/ARQUITETURA-AGENTE.md), o [roadmap oficial](../../docs/roadmap-harness.md) e o código do HEAD. Requisitos/decisões aprovados continuam na especificação. O arquivo `clarifications.md` mencionado abaixo não está disponível na árvore do PR auditada; não presumir conteúdo além das decisões incorporadas a spec.md.  
 **Base:** especificação funcional `spec.md`, versão `0.7`, e `clarifications.md`.
 
 > Objetivo: implementar um agente de IA simples para uso interno, inicialmente pela equipe de Tecnologia da Informação, com artigos e PDFs aprovados, memória conversacional e gestão de conhecimento por painel e chat. A prioridade é **segurança e confiabilidade**, não burocracia ou arquitetura distribuída.
