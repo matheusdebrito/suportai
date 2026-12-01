@@ -1,7 +1,7 @@
 import {client} from './llm.js';
 import {query,transaction} from './db.js';
 import {spacePermission,requireCurrentActor,type Actor} from './security.js';
-import {searchKnowledge,type Source} from './retrieval.js';
+import {searchKnowledge,type Source,type SearchDiagnostic} from './retrieval.js';
 import {hasSecrets,hasInfrastructureSecrets,hasKnowledgeSecrets,safeKnowledgeSource,requestsPasswordValue,containsAccessSecret} from './credential-policy.js';
 import type OpenAI from 'openai';
 import {buildConversationMemory,memoryMessage} from './conversation-memory.js';
@@ -63,7 +63,16 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  const historicalSources:Source[]=[];
  const pendingActions:AgentOutput['pendingActions']=[];
  history=history.map(m=>hasKnowledgeSecrets(m.content)?{...m,content:'Mensagem anterior indisponível por revisão de credenciais.'}:m);
- const secureSearch:typeof searchKnowledge=async (...args)=> (await knowledgeSearch(...args)).flatMap(item=>{const safe=safeKnowledgeSource(item);return safe?[safe]:[];});
+ const retrievalDiagnostics:SearchDiagnostic[]=[];
+ const secureSearch=async (who:Actor,text:string,limit:number):Promise<Source[]>=>{
+   let diagnostic:SearchDiagnostic|undefined;
+   const found=(await knowledgeSearch(who,text,limit,event=>{diagnostic=event;retrievalDiagnostics.push(event);})).flatMap(item=>{const safe=safeKnowledgeSource(item);return safe?[safe]:[];});
+   // A degraded miss is not evidence that the knowledge is absent. Reuse
+   // the existing read-failure/budget path, without discarding usable hits.
+   if((diagnostic as SearchDiagnostic|undefined)?.mode==='lexical_degraded'&&!found.length)
+     throw new Error('Degraded knowledge search');
+   return found;
+ };
  let selection:KnowledgeSelection|undefined;
  let knowledgeSelectionAttempts=0,knowledgeSelections=0,knowledgeSelectionRejections=0,knowledgeSelectionInvalidations=0;
  let selectionRequired=0,conflictRecoveries=0,clarificationChecks=0;
@@ -138,6 +147,11 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    return result;
  };
  const done=(result:AgentOutput,reason:AgentStopReason):AgentOutput=>{
+   if(!result.sources.length&&!result.pendingActions.length&&retrievalDiagnostics.some(x=>x.mode==='lexical_degraded'&&x.status==='ok')&&
+      ['no_evidence','unsafe_answer','search_unavailable'].includes(reason)){
+     result={...result,answer:'A busca por conhecimento está parcialmente indisponível. Não consegui confirmar uma orientação com as fontes acessíveis nesta tentativa. Tente novamente.',sources:[]};
+     reason='search_unavailable';
+   }
    const safeSources=result.sources.map(s=>safeKnowledgeSource(s));
    if(hasKnowledgeSecrets(result.answer)||result.sources.some(s=>containsAccessSecret(result.answer,s.content))||safeSources.some(s=>s===null)||result.pendingActions.some(p=>[p.title,p.content,p.beforeContent??''].some(hasKnowledgeSecrets))){
      completeProcedureVerified=false;
@@ -145,7 +159,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      reason='unsafe_answer';
    }else result={...result,sources:safeSources.filter((s):s is Source=>s!==null)};
    return ({
-   ...result,metrics:{...budget.metrics(reason),...plan.metrics(),verifierChecks,verifierRejections,verifierRepairs,sourceAlignedReviews,entailmentChecks,entailmentRejections,plannedResponses,plannedResponseRejections,plannedResponseAccepted,interpretedLookups,memoryProposalsDiscarded,completeProcedureVerified,recoverySearches,literalFallbacks,adaptiveRewrites,nonclaimsRemoved,unsupportedUnits,supportPreference:preference,
+   ...result,metrics:{...budget.metrics(reason),...plan.metrics(),...(retrievalDiagnostics.length?{retrievalDiagnostics:[...retrievalDiagnostics]}:{}),verifierChecks,verifierRejections,verifierRepairs,sourceAlignedReviews,entailmentChecks,entailmentRejections,plannedResponses,plannedResponseRejections,plannedResponseAccepted,interpretedLookups,memoryProposalsDiscarded,completeProcedureVerified,recoverySearches,literalFallbacks,adaptiveRewrites,nonclaimsRemoved,unsupportedUnits,supportPreference:preference,
      ...(options.semanticTurnStatus?{semanticTurnStatus:options.semanticTurnStatus}:{}),...(semantic?{semanticRoute:semantic.route,semanticIntent:semantic.intent,semanticObservations:semantic.observations.length,semanticResponseGoal:responseGoalOf(semantic),...(semantic.subjectRelation?{semanticSubjectRelation:semantic.subjectRelation}:{})}:{}),
      selectionRequired,conflictRecoveries,clarificationChecks,
      knowledgeSelectionAttempts,knowledgeSelections,knowledgeSelectionRejections,knowledgeSelectionInvalidations,

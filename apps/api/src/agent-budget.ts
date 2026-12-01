@@ -28,6 +28,7 @@ export type AgentMetrics={
  knowledgeSelectionAttempts?:number;knowledgeSelections?:number;knowledgeSelectionRejections?:number;knowledgeSelectionInvalidations?:number;
  selectedKnowledgeVersions?:number;knowledgeSufficiency?:'sufficient'|'partial';
  semanticTurnStatus?:'accepted'|'disabled'|'invalid'|'unavailable'|'budget';
+ retrievalDiagnostics?:import('./retrieval.js').SearchDiagnostic[];
  semanticSubjectRelation?:import('./semantic-turn.js').SubjectRelation;
   semanticRoute?:'new'|'existing'|'standalone'|'uncertain';semanticIntent?:'knowledge'|'social'|'write'|'clarify';
  unresolvedScope?:boolean;semanticObservations?:number;semanticResponseGoal?:import('./semantic-turn.js').ResponseGoal;selectionRequired?:number;conflictRecoveries?:number;clarificationChecks?:number;

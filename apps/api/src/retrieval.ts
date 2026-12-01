@@ -1,5 +1,5 @@
 import { query } from './db.js';
-import { embedText } from './llm.js';
+import { embedTextOutcome,type EmbeddingOutcome } from './llm.js';
 import {hasKnowledgeSecrets,projectKnowledgeContent,safeKnowledgeSource} from './credential-policy.js';
 import type { Actor } from './security.js';
 export type Source={documentId:string;versionId:string;versionNumber:number;title:string;ordinal:number;content:string;score:number;historical?:true;completeDocument?:boolean;excerpts?:string[]};
@@ -126,11 +126,31 @@ export function expandCandidateContext(ranked:Source[],adjacent:Source[],cap:num
  }
  return result;
 }
-export async function searchKnowledge(actor:Actor,text:string,limit=5):Promise<Source[]>{
+export type SearchDiagnostic={
+ mode:'hybrid'|'lexical_disabled'|'lexical_degraded';
+ status:'ok'|'unavailable';
+ resultCount:number;
+ embeddingFailure?:'provider_error'|'invalid_response';
+};
+export type SearchDiagnosticObserver=(diagnostic:SearchDiagnostic)=>void;
+
+/** Keep the public Source[] API compatible. The observer distinguishes a
+ * successful empty search from degraded lexical retrieval and DB failure.
+ * Existing ACL, ranking, candidate limits and neighbor expansion are unchanged. */
+export async function searchKnowledge(actor:Actor,text:string,limit=5,
+ observe?:SearchDiagnosticObserver,embed:(text:string)=>Promise<EmbeddingOutcome>=embedTextOutcome):Promise<Source[]>{
  if(hasKnowledgeSecrets(text)||!text.trim())return [];
- let vector:string|null=null;
- try{const embedding=await embedText(text.trim().slice(0,500));vector=embedding?JSON.stringify(embedding):null;}
- catch{ /* Textual fallback. */ }
+ const embedding=await embed(text.trim().slice(0,500));
+ const vector=embedding.status==='available'?JSON.stringify(embedding.vector):null;
+ const mode=embedding.status==='available'?'hybrid':embedding.status==='disabled'?'lexical_disabled':'lexical_degraded';
+ const diagnostic={mode,...(embedding.status==='failed'?{embeddingFailure:embedding.reason}:{})} as Omit<SearchDiagnostic,'status'|'resultCount'>;
+ let result:Source[];
+ try{result=await searchKnowledgeByVector(actor,text,limit,vector);}
+ catch(error){observe?.({...diagnostic,status:'unavailable',resultCount:0});throw error;}
+ observe?.({...diagnostic,status:'ok',resultCount:result.length});
+ return result;
+}
+async function searchKnowledgeByVector(actor:Actor,text:string,limit:number,vector:string|null):Promise<Source[]>{
  const candidates=await retrieveKnowledgeCandidates(actor,text,limit,vector);
  const cap=Math.min(Math.max(1,limit),8);
  const ranked=rerankKnowledgeCandidates(text.trim().slice(0,500),candidates,cap);

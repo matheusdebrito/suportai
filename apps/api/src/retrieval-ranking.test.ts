@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {pool,query,transaction} from './db.js';
-import {retrieveKnowledgeCandidates,rerankKnowledgeCandidates,searchKnowledge,type Source} from './retrieval.js';
+import {retrieveKnowledgeCandidates,rerankKnowledgeCandidates,searchKnowledge,type Source,type SearchDiagnostic} from './retrieval.js';
 import type {Actor} from './security.js';
 
 const vector=(first:number,second:number)=>JSON.stringify([first,second,...Array<number>(1534).fill(0)]);
@@ -33,8 +33,24 @@ if(!process.env.TEST_DATABASE_URL){
    assert.ok(results.some(source=>source.documentId===seed.visible));
    assert.ok(results.every(source=>source.documentId!==seed.hidden));
    assert.deepEqual(await retrieveKnowledgeCandidates(actor,'Vagalumecrom'+randomUUID().replace(/-/g,''),5,null),[]);
-   // This fixture characterizes lexical-only storage and retrieval; it does
-   // not distinguish disabled embeddings from a failed provider yet.
+   // The actual authorized SQL path also runs with a simulated provider
+   // failure, rather than merely seeding a NULL embedding.
+   const diagnostics:SearchDiagnostic[]=[];
+   const observe=(event:SearchDiagnostic)=>diagnostics.push(event);
+   const failure=async()=>({status:'failed' as const,reason:'provider_error' as const});
+   const degraded=await searchKnowledge(actor,term,5,observe,failure);
+   assert.ok(degraded.some(source=>source.documentId===seed.visible));
+   assert.ok(degraded.every(source=>source.documentId!==seed.hidden));
+   assert.deepEqual(diagnostics.at(-1),{mode:'lexical_degraded',status:'ok',resultCount:degraded.length,embeddingFailure:'provider_error'});
+   const absent='Vagalumecrom'+randomUUID().replace(/-/g,'');
+   assert.deepEqual(await searchKnowledge(actor,absent,5,observe,failure),[]);
+   assert.deepEqual(diagnostics.at(-1),{mode:'lexical_degraded',status:'ok',resultCount:0,embeddingFailure:'provider_error'});
+   assert.deepEqual(await searchKnowledge(actor,absent,5,observe,async()=>({status:'disabled'})),[]);
+   assert.deepEqual(diagnostics.at(-1),{mode:'lexical_disabled',status:'ok',resultCount:0});
+   const hybrid=await searchKnowledge(actor,term,5,observe,async()=>({status:'available',vector:JSON.parse(vector(1,0))}));
+   assert.ok(hybrid.some(source=>source.documentId===seed.visible));
+   assert.ok(hybrid.every(source=>source.documentId!==seed.hidden));
+   assert.deepEqual(diagnostics.at(-1),{mode:'hybrid',status:'ok',resultCount:hybrid.length});
   }finally{
    await query('DELETE FROM documents WHERE id=ANY($1::uuid[])',[[seed.visible,seed.hidden]]);
    await query('DELETE FROM users WHERE id=$1',[actor.id]);

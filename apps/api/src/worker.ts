@@ -2,7 +2,7 @@ import './env.js';
 import {extractPdfText} from './pdf-extract.js';
 import {pool,query} from './db.js';
 import {chunks,hasKnowledgeSecrets} from './knowledge.js';
-import {embedText} from './llm.js';
+import {collectIndexEmbeddings} from './index-embeddings.js';
 import {safeErrorType,safeWorkerFailure} from './safe-errors.js';
 import {claimJob,renewLease,storeClaimedResult,failClaimedJob,expireStaleJobs} from './worker-jobs.js';
 import {INVESTIGATION_CLEANUP_BATCH_SIZE,purgeExpiredInvestigations} from './investigation-state.js';
@@ -28,14 +28,12 @@ async function processNext():Promise<boolean>{
    if(text.length>450000)throw new Error('Documento muito extenso; divida-o em arquivos menores');
    const parts=chunks(text);
    if(parts.length>500)throw new Error('Quantidade de trechos excede o limite; processamento interrompido');
-   const vectors:(number[]|null)[]=[];
-   for(const part of parts){
-     // Keep lease alive across potentially slow embedding calls.
-     if(!await renewLease(job))return true;
-     try{vectors.push(await embedText(part));}
-     catch{vectors.push(null);}
-   }
-   await storeClaimedResult(job,text,parts,vectors);
+   const index=await collectIndexEmbeddings(parts,()=>renewLease(job));
+   if(!index)return true;
+   const stored=await storeClaimedResult(job,text,parts,index.vectors);
+   // Report only committed coverage, never document content, version IDs or
+   // external error strings. READY is compatible with a lexical-only index.
+   if(stored)console.info('Index embedding coverage',JSON.stringify(index.summary));
  }catch(e){
    await failClaimedJob(job,safeWorkerFailure(e));
  }
