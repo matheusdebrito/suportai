@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import type OpenAI from 'openai';
 import {chatModelParameters,completionFailure,configuredChatModel} from './llm.js';
 import {reviewDraftIntent} from './agent-intent.js';
+import {AgentBudget} from './agent-budget.js';
+import {reviewDialogueReply} from './dialogue-review.js';
+import {reviewEntailment} from './grounding-entailment.js';
 
 test('SA-model: GPT-6 uses reasoning disabled and max_completion_tokens',()=>{
  assert.deepEqual(chatModelParameters('gpt-6-luna',150,0),{
@@ -40,6 +43,51 @@ test('SA-model: an empty or interrupted completion is not a valid review',()=>{
  assert.equal(completionFailure({finish_reason:'stop',message:{content:'   '}}),'empty_response');
  assert.equal(completionFailure(undefined),'empty_response');
  assert.equal(completionFailure({finish_reason:'stop',message:{content:'{}'}}),null);
+});
+
+test('SA-model: dialogue review uses the configured structured-output contract',async()=>{
+ const original=process.env.OPENAI_CHAT_MODEL;
+ const requests:Record<string,unknown>[]=[];
+ const provider={chat:{completions:{create:async(request:Record<string,unknown>)=>{
+  requests.push(request);
+  return {choices:[{message:{content:'{"accepted":true}'},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:2}};
+ }}}} as unknown as OpenAI;
+ try{
+  process.env.OPENAI_CHAT_MODEL='gpt-6-luna';
+  assert.equal(await reviewDialogueReply(provider,new AgentBudget(),'question',
+   'Qual é o endereço do painel?','contexto sintético',[]),true);
+  assert.equal(requests[0].model,'gpt-6-luna');
+  assert.equal(requests[0].reasoning_effort,'none');
+  assert.equal(requests[0].max_completion_tokens,150);
+  assert.equal('max_tokens' in requests[0],false);
+  assert.equal((requests[0].response_format as {type?:string}).type,'json_schema');
+ }finally{
+  if(original===undefined)delete process.env.OPENAI_CHAT_MODEL;
+  else process.env.OPENAI_CHAT_MODEL=original;
+ }
+});
+
+test('SA-model: entailment review uses the configured structured-output contract',async()=>{
+ const original=process.env.OPENAI_CHAT_MODEL;
+ const requests:Record<string,unknown>[]=[];
+ const provider={chat:{completions:{create:async(request:Record<string,unknown>)=>{
+  requests.push(request);
+  return {choices:[{message:{content:'{"u1":"entailed"}'},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:2}};
+ }}}} as unknown as OpenAI;
+ try{
+  process.env.OPENAI_CHAT_MODEL='gpt-6-luna';
+  const result=await reviewEntailment(provider,new AgentBudget(),[
+   {unit:1,statement:'O endereço é 192.0.2.53.',quotes:['Endereço: 192.0.2.53']}
+  ]);
+  assert.equal(result.status,'supported');
+  assert.equal(requests[0].model,'gpt-6-luna');
+  assert.equal(requests[0].reasoning_effort,'none');
+  assert.equal(requests[0].max_completion_tokens,500);
+  assert.equal('max_tokens' in requests[0],false);
+ }finally{
+  if(original===undefined)delete process.env.OPENAI_CHAT_MODEL;
+  else process.env.OPENAI_CHAT_MODEL=original;
+ }
 });
 
 test('SA-model: the editorial intent call uses the configured model contract',async()=>{
