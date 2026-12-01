@@ -9,6 +9,12 @@ export type Candidate=Source&{semantic:number};
 export const DEFAULT_CANDIDATE_SEMANTIC_MINIMUM=0.45;
 export const DEFAULT_RERANK_POLICY={semanticMinimum:0.56,diversityPenalty:0.18,lexicalMinimum:0};
 export type RerankPolicy=typeof DEFAULT_RERANK_POLICY;
+// A long or repetitive document can fill the bounded candidate pool with
+// neighboring chunks. Two chunks per document keep the document represented
+// while leaving room for competing and complementary documents; when fewer
+// distinct documents exist, the backfill in rerankKnowledgeCandidates still
+// returns the requested number of excerpts.
+export const DEFAULT_MAX_CHUNKS_PER_DOCUMENT=2;
 
 // PostgreSQL's plainto_tsquery requires every query word to be present. This
 // smaller, sanitized OR query is a lexical fallback for natural questions when
@@ -41,7 +47,8 @@ function words(value:string):string[]{
 }
 
 /** Rerank only the authorized, bounded candidate pool. Retain strong semantic-only hits. */
-export function rerankKnowledgeCandidates(text:string,candidates:Candidate[],limit:number,policy:RerankPolicy=DEFAULT_RERANK_POLICY):Source[]{
+export function rerankKnowledgeCandidates(text:string,candidates:Candidate[],limit:number,
+ policy:RerankPolicy=DEFAULT_RERANK_POLICY,maxChunksPerDocument=DEFAULT_MAX_CHUNKS_PER_DOCUMENT):Source[]{
  const terms=[...new Set(words(text).filter(word=>!STOP_WORDS.has(word)&&!genericTerms.has(word)))].slice(0,12);
  const selected:Source[]=[];
  const counts=new Map<string,number>();
@@ -57,10 +64,22 @@ export function rerankKnowledgeCandidates(text:string,candidates:Candidate[],lim
    const score=coverage+Math.log1p(Math.max(0,source.score))*0.12+Math.max(0,semantic)*0.35;
    return [{source,score}];
  });
+ const deferred:Candidate[]=[];
  while(ranked.length&&selected.length<limit){
    ranked.sort((a,b)=>(b.score-(counts.get(b.source.documentId)??0)*policy.diversityPenalty)-
      (a.score-(counts.get(a.source.documentId)??0)*policy.diversityPenalty));
    const {source}=ranked.shift()!;
+   if(selected.some(picked=>picked.versionId===source.versionId&&picked.content===source.content))continue;
+   // Reserve slots for other documents. Additional chunks of a document that
+   // already holds its share fill the remainder only when no other document
+   // competes for the slot, preserving long-procedure coverage.
+   if((counts.get(source.documentId)??0)>=maxChunksPerDocument){deferred.push(source);continue;}
+   const {semantic:_,...publicSource}=source;
+   selected.push(publicSource);
+   counts.set(source.documentId,(counts.get(source.documentId)??0)+1);
+ }
+ while(deferred.length&&selected.length<limit){
+   const source=deferred.shift()!;
    if(selected.some(picked=>picked.versionId===source.versionId&&picked.content===source.content))continue;
    const {semantic:_,...publicSource}=source;
    selected.push(publicSource);
@@ -69,7 +88,8 @@ export function rerankKnowledgeCandidates(text:string,candidates:Candidate[],lim
  return selected;
 }
 
-export async function retrieveKnowledgeCandidates(actor:Actor,text:string,limit:number,vector:string|null,semanticCandidateMinimum=DEFAULT_CANDIDATE_SEMANTIC_MINIMUM):Promise<Candidate[]>{
+export async function retrieveKnowledgeCandidates(actor:Actor,text:string,limit:number,vector:string|null,
+ semanticCandidateMinimum=DEFAULT_CANDIDATE_SEMANTIC_MINIMUM,diversifyDocuments=true):Promise<Candidate[]>{
   if(!Number.isFinite(semanticCandidateMinimum)||semanticCandidateMinimum<0||semanticCandidateMinimum>1)throw new Error('Invalid candidate semantic minimum');
   // Check the complete input before truncation. Model-generated search
   // queries are untrusted and must never forward credentials to embeddings.
@@ -77,6 +97,11 @@ export async function retrieveKnowledgeCandidates(actor:Actor,text:string,limit:
   const safe=text.trim().slice(0,500);
   if(!safe) return [];
   const relaxed=relaxedLexicalQuery(safe);
+  // The primary window keeps the previous bounded cost. The secondary window
+  // only adds the best chunk of documents that would otherwise be crowded out
+  // by a long or repetitive document; access filters are evaluated before it.
+  const candidatePool=Math.min(Math.max(1,limit*3),16);
+  const documentWindow=Math.min(Math.max(candidatePool*3,limit*6),64);
   const r=await query(`WITH allowed AS (
    SELECT c.version_id,c.ordinal,c.content,c.embedding,c.search_vector,
      to_tsvector('simple',d.title) AS title_vector,d.id AS document_id,d.title,v.version_number
@@ -88,7 +113,7 @@ export async function retrieveKnowledgeCandidates(actor:Actor,text:string,limit:
    WHERE v.status='PUBLISHED' AND v.index_status='READY' AND d.archived_at IS NULL
    AND (s.visibility='SHARED' OR COALESCE(g.can_read,false))
    ),
-   ranked AS (SELECT document_id,version_id,version_number,ordinal,content,title,
+   scored AS (SELECT document_id,version_id,version_number,ordinal,content,title,
    ts_rank_cd(search_vector,plainto_tsquery('simple',$2)) AS lexical,
    CASE WHEN $5::text='' THEN 0::real
      ELSE ts_rank_cd(search_vector,to_tsquery('simple',$5)) END AS relaxed,
@@ -97,12 +122,21 @@ export async function retrieveKnowledgeCandidates(actor:Actor,text:string,limit:
      ELSE ts_rank_cd(title_vector,to_tsquery('simple',$5)) END AS title_relaxed,
    CASE WHEN $3::vector IS NULL OR embedding IS NULL THEN 0::float
      ELSE 1-(embedding <=> $3::vector) END AS semantic
-   FROM allowed)
-   SELECT *, (SELECT full_v.content FROM document_versions full_v WHERE full_v.id=ranked.version_id) AS document_content,
-     (lexical*4+relaxed+title_lexical*6+title_relaxed*2+
-     GREATEST(semantic,0)) AS score FROM ranked
-   WHERE lexical>0 OR relaxed>0 OR title_lexical>0 OR title_relaxed>0 OR semantic>$8
-   ORDER BY score DESC, document_id, ordinal LIMIT $4`,[actor.id,safe,vector,Math.min(Math.max(1,limit*3),16),relaxed,actor.auth_revision,actor.role,semanticCandidateMinimum]);
+   FROM allowed),
+   prioritized AS (
+   SELECT scored.*,
+     (lexical*4+relaxed+title_lexical*6+title_relaxed*2+GREATEST(semantic,0)) AS score
+   FROM scored
+   WHERE lexical>0 OR relaxed>0 OR title_lexical>0 OR title_relaxed>0 OR semantic>$8),
+   positioned AS (
+   SELECT prioritized.*,
+     row_number() OVER (ORDER BY score DESC,document_id,ordinal) AS overall_position,
+     row_number() OVER (PARTITION BY document_id ORDER BY score DESC,ordinal) AS document_position
+   FROM prioritized)
+   SELECT *, (SELECT full_v.content FROM document_versions full_v WHERE full_v.id=positioned.version_id) AS document_content
+   FROM positioned
+   WHERE overall_position<=$4 OR ($9 AND document_position=1 AND overall_position<=$10)
+   ORDER BY score DESC, document_id, ordinal`,[actor.id,safe,vector,candidatePool,relaxed,actor.auth_revision,actor.role,semanticCandidateMinimum,diversifyDocuments,documentWindow]);
   return r.rows.flatMap(x=>{
    // Inspect the authorized full version, not only the matching chunk.
    const documentContent=projectKnowledgeContent(x.document_content);
