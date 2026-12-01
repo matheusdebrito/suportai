@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {pool,query,transaction} from './db.js';
-import {DEFAULT_RERANK_POLICY,retrieveKnowledgeCandidates,rerankKnowledgeCandidates,searchKnowledge,type Source} from './retrieval.js';
+import {DEFAULT_RERANK_POLICY,retrieveKnowledgeCandidates,rerankKnowledgeCandidates,searchKnowledge,searchKnowledgeByVector,type Source} from './retrieval.js';
 import type {Actor} from './security.js';
 
 if(!process.env.TEST_DATABASE_URL){
@@ -79,6 +79,43 @@ if(!process.env.TEST_DATABASE_URL){
    assert.equal(singleRanked.every(source=>source.documentId===seed.single),true);
   }finally{
    await query('DELETE FROM documents WHERE id=ANY($1::uuid[])',[[seed.long,seed.competing,seed.complementary,seed.restrictedDoc,seed.irrelevant,seed.single]]);
+   await query('DELETE FROM users WHERE id=$1',[actor.id]);
+  }
+ });
+ test('SA01.3-C: candidate SQL expands two authorized anchors with spare capacity, not restricted or stale sources',async()=>{
+  const actor:Actor={id:randomUUID(),role:'USER',auth_revision:0,must_change_password:false};
+  const token='rel'+randomUUID().replace(/-/g,'').slice(0,16);
+  const seed=await transaction(async client=>{
+   await client.query("INSERT INTO users(id,email,password_hash) VALUES($1,$2,'fixture')",[actor.id,`${actor.id}@example.test`]);
+   const spaces=await client.query<{id:string;visibility:string}>("SELECT id,visibility FROM spaces WHERE visibility IN ('SHARED','RESTRICTED')");
+   const shared=spaces.rows.find(space=>space.visibility==='SHARED')!.id;
+   const restricted=spaces.rows.find(space=>space.visibility==='RESTRICTED')!.id;
+   const first=await insertDocument(client,actor.id,shared,'Manual de bancada',['Conferir a etiqueta antes de iniciar.',token+' leitura principal.','Registrar o resultado final.']);
+   const second=await insertDocument(client,actor.id,shared,'Manual administrativo',['Obter revisão da chefia.',token+' autorização complementar.','Arquivar o comprovante.']);
+   const hidden=await insertDocument(client,actor.id,restricted,'Manual restrito',[token+' documento reservado.','Metadado restrito.']);
+   return {first,second,hidden};
+  });
+  try{
+   const base=await retrieveKnowledgeCandidates(actor,token,5,null);
+   assert.equal(base.length,2);
+   const old=await searchKnowledgeByVector(actor,token,5,null,'legacy');
+   const candidate=await searchKnowledgeByVector(actor,token,5,null,'bounded-related-v2');
+   assert.equal(old.length,2,'legacy only expands procedural/multiline top anchors');
+   assert.equal(candidate.length,5);
+   assert.ok(base.every(source=>candidate.some(c=>c.versionId===source.versionId&&c.ordinal===source.ordinal)));
+   assert.ok(candidate.some(c=>c.documentId===seed.first&&c.ordinal!==1));
+   assert.ok(candidate.some(c=>c.documentId===seed.second&&c.ordinal!==1));
+   assert.ok(candidate.every(c=>c.documentId!==seed.hidden));
+   const bounded=await searchKnowledgeByVector(actor,token,2,null,'bounded-related-v2');
+   assert.equal(bounded.length,2);assert.ok(bounded.every(c=>c.ordinal===1));
+   await query('UPDATE users SET auth_revision=auth_revision+1 WHERE id=$1',[actor.id]);
+   assert.deepEqual(await searchKnowledgeByVector(actor,token,5,null,'bounded-related-v2'),[]);
+   // Even with a fresh revision, archived and restricted versions stay out.
+   await query('UPDATE documents SET archived_at=now() WHERE id=$1',[seed.second]);
+   const remaining=await searchKnowledgeByVector({...actor,auth_revision:1},token,5,null,'bounded-related-v2');
+   assert.ok(remaining.length>0&&remaining.every(c=>c.documentId===seed.first));
+  }finally{
+   await query('DELETE FROM documents WHERE id=ANY($1::uuid[])',[[seed.first,seed.second,seed.hidden]]);
    await query('DELETE FROM users WHERE id=$1',[actor.id]);
   }
  });
