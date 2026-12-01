@@ -22,6 +22,7 @@ export type TokenAccounting={
  estimatedPromptTokens:number;estimatedCompletionTokens:number;
 };
 export type AgentMetrics={
+ promptContract?:{version:string;sha256:string};
  steps:number;searches:number;repeatedSearches:number;searchFailures:number;
  toolCalls:number;promptTokens:number;completionTokens:number;
  tokenAccounting:TokenAccounting;

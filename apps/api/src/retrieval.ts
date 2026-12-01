@@ -88,21 +88,21 @@ export function rerankKnowledgeCandidates(text:string,candidates:Candidate[],lim
  return selected;
 }
 
-export async function retrieveKnowledgeCandidates(actor:Actor,text:string,limit:number,vector:string|null,
- semanticCandidateMinimum=DEFAULT_CANDIDATE_SEMANTIC_MINIMUM,diversifyDocuments=true):Promise<Candidate[]>{
+function knowledgeCandidateStatement(actor:Actor,text:string,limit:number,vector:string|null,
+ semanticCandidateMinimum=DEFAULT_CANDIDATE_SEMANTIC_MINIMUM,diversifyDocuments=true){
   if(!Number.isFinite(semanticCandidateMinimum)||semanticCandidateMinimum<0||semanticCandidateMinimum>1)throw new Error('Invalid candidate semantic minimum');
   // Check the complete input before truncation. Model-generated search
   // queries are untrusted and must never forward credentials to embeddings.
-  if(hasKnowledgeSecrets(text))return [];
+  if(hasKnowledgeSecrets(text))return null;
   const safe=text.trim().slice(0,500);
-  if(!safe) return [];
+  if(!safe) return null;
   const relaxed=relaxedLexicalQuery(safe);
   // The primary window keeps the previous bounded cost. The secondary window
   // only adds the best chunk of documents that would otherwise be crowded out
   // by a long or repetitive document; access filters are evaluated before it.
   const candidatePool=Math.min(Math.max(1,limit*3),16);
   const documentWindow=Math.min(Math.max(candidatePool*3,limit*6),64);
-  const r=await query(`WITH allowed AS (
+  return {sql:`WITH allowed AS (
    SELECT c.version_id,c.ordinal,c.content,c.embedding,c.search_vector,
      to_tsvector('simple',d.title) AS title_vector,d.id AS document_id,d.title,v.version_number
    FROM knowledge_chunks c JOIN document_versions v ON v.id=c.version_id
@@ -140,7 +140,32 @@ export async function retrieveKnowledgeCandidates(actor:Actor,text:string,limit:
    SELECT *, (SELECT full_v.content FROM document_versions full_v WHERE full_v.id=positioned.version_id) AS document_content
    FROM positioned
    WHERE overall_position<=$4 OR ($9 AND document_position=1)
-   ORDER BY score DESC, document_id, ordinal`,[actor.id,safe,vector,candidatePool,relaxed,actor.auth_revision,actor.role,semanticCandidateMinimum,diversifyDocuments,documentWindow]);
+   ORDER BY score DESC, document_id, ordinal`,values:[actor.id,safe,vector,candidatePool,relaxed,actor.auth_revision,actor.role,semanticCandidateMinimum,diversifyDocuments,documentWindow]};
+}
+
+/** Sanitized diagnostic for isolated synthetic benchmarks; not exposed as an
+ * API or agent tool. Returns only plan-node/index names and numeric timings. */
+export async function explainKnowledgeCandidates(actor:Actor,text:string,limit:number,vector:string|null){
+ const statement=knowledgeCandidateStatement(actor,text,limit,vector);
+ if(!statement)throw new Error('Invalid diagnostic query');
+ const result=await query('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) '+statement.sql,statement.values);
+ const entry=result.rows[0]?.['QUERY PLAN']?.[0];
+ if(!entry?.Plan)throw new Error('Missing PostgreSQL plan');
+ const nodes:string[]=[],indexes:string[]=[];
+ function visit(node:Record<string,unknown>){
+  if(typeof node['Node Type']==='string')nodes.push(node['Node Type']);
+  if(typeof node['Index Name']==='string')indexes.push(node['Index Name']);
+  if(Array.isArray(node.Plans))for(const child of node.Plans)visit(child);
+ }
+ visit(entry.Plan);
+ return {nodes:[...new Set(nodes)],indexes:[...new Set(indexes)].sort(),
+  planningMs:Number(entry['Planning Time']),executionMs:Number(entry['Execution Time'])};
+}
+export async function retrieveKnowledgeCandidates(actor:Actor,text:string,limit:number,vector:string|null,
+ semanticCandidateMinimum=DEFAULT_CANDIDATE_SEMANTIC_MINIMUM,diversifyDocuments=true):Promise<Candidate[]>{
+ const statement=knowledgeCandidateStatement(actor,text,limit,vector,semanticCandidateMinimum,diversifyDocuments);
+ if(!statement)return [];
+ const r=await query(statement.sql,statement.values);
   return r.rows.flatMap(x=>{
    // Inspect the authorized full version, not only the matching chunk.
    const documentContent=projectKnowledgeContent(x.document_content);
@@ -163,6 +188,58 @@ export function expandCandidateContext(ranked:Source[],adjacent:Source[],cap:num
   if(result.length===cap)break;
  }
  return result;
+}
+/** Candidate: never replace ranked evidence, spend only unoccupied slots.
+ * The input must already be authorized by SQL. Restrict additions to the
+ * selected document/version anchors; this is not an authorization function. */
+export function appendRelatedContext(ranked:Source[],related:Source[],cap:number):Source[]{
+ const limit=Math.max(0,Math.min(8,Math.floor(cap)));
+ const result=ranked.slice(0,limit);
+ for(const source of related){
+  if(result.length>=limit)break;
+  if(!ranked.some(anchor=>anchor.documentId===source.documentId&&anchor.versionId===source.versionId))continue;
+  if(result.some(item=>item.versionId===source.versionId&&(item.ordinal===source.ordinal||item.content===source.content)))continue;
+  const safe=safeKnowledgeSource(source);
+  if(safe)result.push(safe);
+ }
+ // Maintain the reading order within a source without removing/reordering
+ // the slots assigned to independent document versions.
+ for(const version of new Set(result.map(source=>source.versionId))){
+  const positions=result.flatMap((source,index)=>source.versionId===version?[index]:[]);
+  const ordered=positions.map(index=>result[index]).sort((a,b)=>a.ordinal-b.ordinal);
+  positions.forEach((index,i)=>{result[index]=ordered[i];});
+ }
+ return result;
+}
+export type ContextExpansionPolicy='legacy'|'bounded-related-v2';
+export const ACTIVE_CONTEXT_EXPANSION:ContextExpansionPolicy='legacy';
+
+async function readRelatedNeighbors(actor:Actor,ranked:Source[]):Promise<Source[]>{
+ // Max two distinct ranked versions, one anchor each, two adjacent chunks
+ // per anchor. No unbounded section/document read. Metadata-based expansion
+ // is gated on persisted section identity (see SA01.4-C).
+ const anchors=ranked.filter((source,index)=>ranked.findIndex(other=>other.versionId===source.versionId)===index).slice(0,2);
+ if(!anchors.length)return [];
+ const neighbors=await query(`WITH anchors AS (
+   SELECT version_id,ordinal,priority FROM unnest($4::uuid[],$5::integer[])
+   WITH ORDINALITY AS a(version_id,ordinal,priority))
+ SELECT d.id AS document_id,v.id AS version_id,v.version_number,d.title,c.ordinal,c.content,v.content AS document_content
+ FROM anchors a JOIN knowledge_chunks c ON c.version_id=a.version_id AND c.ordinal IN (a.ordinal-1,a.ordinal+1)
+ JOIN document_versions v ON v.id=c.version_id
+ JOIN documents d ON d.current_version_id=v.id AND d.id=v.document_id
+ JOIN spaces s ON s.id=d.space_id
+ JOIN users u ON u.id=$1 AND u.active AND NOT u.must_change_password AND u.auth_revision=$2 AND u.role=$3
+ LEFT JOIN space_grants g ON g.space_id=s.id AND g.user_id=$1
+ WHERE v.status='PUBLISHED' AND v.index_status='READY'
+ AND d.archived_at IS NULL AND (s.visibility='SHARED' OR COALESCE(g.can_read,false))
+ ORDER BY a.priority,c.ordinal LIMIT 4`,
+ [actor.id,actor.auth_revision,actor.role,anchors.map(source=>source.versionId),anchors.map(source=>source.ordinal)]);
+ return safeRetrievedSources(neighbors.rows.flatMap(x=>{
+  const documentContent=projectKnowledgeContent(x.document_content);
+  return documentContent!==null&&documentContent===x.document_content?[{
+   documentId:x.document_id,versionId:x.version_id,versionNumber:Number(x.version_number),title:x.title,ordinal:Number(x.ordinal),content:x.content,score:0
+  }]:[];
+ }),4);
 }
 export type SearchDiagnostic={
  mode:'hybrid'|'lexical_disabled'|'lexical_degraded';
@@ -188,11 +265,17 @@ export async function searchKnowledge(actor:Actor,text:string,limit=5,
  observe?.({...diagnostic,status:'ok',resultCount:result.length});
  return result;
 }
-async function searchKnowledgeByVector(actor:Actor,text:string,limit:number,vector:string|null):Promise<Source[]>{
+/** Internal evaluation entry point: no provider calls, same authorized candidate SQL. */
+export async function searchKnowledgeByVector(actor:Actor,text:string,limit:number,vector:string|null,
+ contextPolicy:ContextExpansionPolicy=ACTIVE_CONTEXT_EXPANSION):Promise<Source[]>{
  const candidates=await retrieveKnowledgeCandidates(actor,text,limit,vector);
  const cap=Math.min(Math.max(1,limit),8);
  const ranked=rerankKnowledgeCandidates(text.trim().slice(0,500),candidates,cap);
  if(!ranked.length||cap<2)return ranked;
+ if(contextPolicy==='bounded-related-v2'){
+  if(ranked.length>=cap)return ranked;
+  return appendRelatedContext(ranked,await readRelatedNeighbors(actor,ranked),cap);
+ }
  // Preserve distinct candidates; only unused slots expand the top version.
  const anchor=ranked[0];
  if(new Set(ranked.map(s=>s.versionId)).size>=cap)return ranked;

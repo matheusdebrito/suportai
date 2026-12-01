@@ -24,6 +24,8 @@ Seleção: tarefa explícita autorizada > retomada elegível > risco crítico co
 | SA01.2 | SA00.1/2/4, medição A04 | Alteração de ranking só após perda reproduzida; holdout real para homologação |
 | SA01.3 | SA00.1/2/4, caracterização A15/A16/A18 | Fidelidade estrutural, leitura parcial explícita |
 | SA01.4 | SA00.1/2/4, diagnóstico A14 | Revisão específica antes de executar migration/reindexação |
+| SA01.3-C | SA01.2/3 caracterizadas; missão complementar autorizada | Candidata contextual, hierarquia, ablações e expansão limitada; sem ativação antes de avaliação real e SA01.4-C |
+| SA01.4-C | SA01.4 e SA01.3-C | Manifesto reproduzível e proposta de identidade persistida; migration/reindexação/ativação sob autorizações separadas |
 | SA02.1 | SA00.1/2/4, caracterização A03 | HTTP e estado de memória; pode preceder avaliação real |
 | SA02.2 | SA00.3/5 e SA01 no fluxo afetado | Avaliação de profundidade e ficha inédita |
 | SA02.3 | SA00.3/5, SA02.1–2 quando afetarem os casos | Comparação real e labels humanos; sem afrouxar guardrails |

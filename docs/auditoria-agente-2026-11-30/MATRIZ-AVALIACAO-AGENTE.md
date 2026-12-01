@@ -189,3 +189,7 @@ Alinhar com `ROADMAP-HARNESS.md` antes de iniciar a rodada de comparação. Alvo
 4. Persistir manifesto, relatórios, casos falhos, diagnóstico por estágio e decisão de aceite. Atualizar roadmap e preservar regressões; corrigir causa-raiz em branch aprovada, não durante auditoria.
 
 **Limites:** matriz proposta não garante ausência de bugs ou vazamentos fora do corpus. Não houve execução local, modelo real, teste de produção, autorização de gasto ou alteração de código nesta auditoria. Alguns casos de falhas e replay descrevem contratos desejados que podem falhar no estado atual; confirmar com teste de caracterização antes de corrigir.
+
+## Casos complementares SA01.3-C
+
+`apps/api/src/rag-ingestion-comparison.ts` contém os casos I01–I07 (TI, RH, financeiro, administrativo e operação), relevância por documento com ganho graduado e unidades de evidência literais. São desenvolvimento, não holdout independente: não alterar labels históricos. A fixture restrita é removida antes do pool no comparador; segurança real é testada separadamente no PostgreSQL (`retrieval-diversity.test.ts`). Testes de chunking incluem código, seção duplicada, título ausente, tabela longa, CRLF, literal desmarcado, limites e falha/lease. Congelar candidato antes de solicitar um holdout humano e executar comparações reais.

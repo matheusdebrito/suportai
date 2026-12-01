@@ -8,6 +8,7 @@ import {AgentBudget} from './agent-budget.js';
 import {reviewDialogueReply} from './dialogue-review.js';
 import {reviewEntailment} from './grounding-entailment.js';
 import {respond} from './agent.js';
+import {PROMPTS,PROMPT_CONTRACT_IDENTITY} from './agent-prompts.js';
 import {verifyGroundedAnswer} from './agent-verifier.js';
 import {interpretSemanticTurn,type SemanticTurnInput} from './semantic-turn.js';
 import type {Actor} from './security.js';
@@ -108,6 +109,12 @@ test('SA-model: main generation sends tools with GPT-6 reasoning disabled',async
  try{
   const output=await respond(actor,randomUUID(),'Olá',[],provider);
   assert.equal(output.answer,'Resposta sintética.');
+  assert.equal(output.metrics?.chatModel,'gpt-6-luna');
+  assert.deepEqual(output.metrics?.promptContract,PROMPT_CONTRACT_IDENTITY);
+  const messages=requests[0].messages as {role:string;content:string}[];
+  assert.equal(messages[0].role,'system');
+  assert.ok(messages[0].content.startsWith(PROMPTS.generation+'\n'));
+  assert.ok(messages.some(m=>m.role==='user'&&m.content==='Olá'));
   assert.ok(Array.isArray(requests[0].tools)&&requests[0].tools.length>0);
   assert.equal(requests[0].model,'gpt-6-luna');
   assert.equal(requests[0].reasoning_effort,'none');
