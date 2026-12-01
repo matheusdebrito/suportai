@@ -25,7 +25,7 @@ export type AgentMetrics={
  steps:number;searches:number;repeatedSearches:number;searchFailures:number;
  toolCalls:number;promptTokens:number;completionTokens:number;
  tokenAccounting:TokenAccounting;
- durationMs:number;stopReason:AgentStopReason;
+ durationMs:number;stopReason:AgentStopReason;chatModel?:string;
  verifierChecks?:number;verifierRejections?:number;verifierRepairs?:number;sourceAlignedReviews?:number;entailmentChecks?:number;entailmentRejections?:number;plannedResponses?:number;plannedResponseRejections?:number;plannedResponseAccepted?:number;interpretedLookups?:number;memoryProposalsDiscarded?:number;completeProcedureVerified?:boolean;recoverySearches?:number;literalFallbacks?:number;lastVerifierFailure?:GroundingFailure;
  entailmentDiagnostics?:{attempt:number;units:import('./grounding-entailment.js').EntailmentDiagnostic[]}[];
   unitReviewDiagnostics?:{attempt:number;units:import('./response-plan.js').UnitReviewDiagnostic[]}[];

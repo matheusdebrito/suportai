@@ -1,4 +1,5 @@
 import type OpenAI from 'openai';
+import {chatModelParameters,configuredChatModel} from './llm.js';
 import type {AgentBudget,AgentStopReason} from './agent-budget.js';
 import {isDeadlineError} from './agent-deadline.js';
 import type {HistoryMessage} from './conversation-memory.js';
@@ -207,8 +208,8 @@ export async function interpretSemanticTurn(provider:OpenAI|null,input:SemanticT
   const payload=candidate?JSON.stringify({...JSON.parse(data),repairHint:{kind:'unique_named_resume',investigationId:candidate.id}}):data;
   const signal=AbortSignal.timeout(allocation.timeoutMs);
   try{
-   const response=await provider.chat.completions.create({model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',temperature:0,
-    max_tokens:Math.min(allocation.maxTokens,850),response_format:SEMANTIC_TURN_FORMAT,messages:[{role:'system',content:instructions},{role:'user',content:payload}]},
+   const response=await provider.chat.completions.create({
+    ...chatModelParameters(configuredChatModel(),Math.min(allocation.maxTokens,850),0),response_format:SEMANTIC_TURN_FORMAT,messages:[{role:'system',content:instructions},{role:'user',content:payload}]},
     {timeout:allocation.timeoutMs,maxRetries:0,signal});
    const choice=response.choices[0];
    budget.recordModelUsage(response.usage,instructions.length+payload.length,choice?.message?.content?.length??0);
