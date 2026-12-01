@@ -109,7 +109,7 @@ if(!process.env.TEST_DATABASE_URL){
       const rejected=await app.inject({method:'POST',url:`/conversations/${conversation}/messages`,headers:{...headers,'idempotency-key':incomplete},payload:{message}});
       assert.equal(rejected.statusCode,409);
       assert.equal((await query('SELECT id FROM pending_actions WHERE conversation_id=$1',[conversation])).rowCount,1);
-    }finally{await app.close();await query('DELETE FROM users WHERE id=$1',[actor.id]);}
+    }finally{await app.close();await query('DELETE FROM pending_actions WHERE user_id=$1',[actor.id]);await query('DELETE FROM users WHERE id=$1',[actor.id]);}
   });
 
   test('stored credential disclosure is blocked in history, replay and subsequent context',async()=>{
