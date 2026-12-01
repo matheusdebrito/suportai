@@ -59,6 +59,7 @@ services:
       DATABASE_URL_FILE: /run/secrets/database_url
       OPENAI_API_KEY_FILE: /run/secrets/ai_key
       ALLOW_EXTERNAL_AI_DATA_PROCESSING: ${ALLOW_EXTERNAL_AI_DATA_PROCESSING:-false}
+      OPENAI_CHAT_MODEL: ${OPENAI_CHAT_MODEL:-gpt-6-luna}
       APP_ORIGIN: ${APP_ORIGIN:?set APP_ORIGIN}
     secrets: [database_url,ai_key]
     networks: [frontend,database]

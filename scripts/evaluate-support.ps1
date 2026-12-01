@@ -11,7 +11,8 @@ param(
     [switch]$SkipInstall,
     [switch]$DatabaseSmoke,
     [switch]$ConversationOnly,
-    [string]$BaselineReport
+    [string]$BaselineReport,
+    [string]$ChatModel = ''
 )
 $ErrorActionPreference = 'Stop'
 # Native nonzero exit codes are handled explicitly, including on PowerShell 7.
@@ -35,7 +36,7 @@ $summary = [ordered]@{
     schemaVersion = 1
     mode = $(if ($DatabaseSmoke) { 'database_smoke' } elseif ($ConversationOnly) { 'conversations_only' } else { 'real' })
     commit = $null
-    chatModel = 'gpt-4.1-mini'
+    chatModel = $(if ($ChatModel) { $ChatModel } elseif ($env:OPENAI_CHAT_MODEL) { $env:OPENAI_CHAT_MODEL } else { 'gpt-6-luna' })
     embeddingModel = 'text-embedding-3-small'
     stages = [ordered]@{}
     coverage = $null

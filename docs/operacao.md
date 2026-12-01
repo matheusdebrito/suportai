@@ -77,6 +77,7 @@ Além de contagens, validar integridade referencial, usuários, versões publica
 - Em desenvolvimento, o leitor de PDFs usa processo filho com limites. **Em produção, só opera via serviço separado por socket Unix**, com parser sem rede no Compose seguro. O CI confirma esse isolamento somente no runner; o host real ainda exige verificação.
 - Detecção de segredos é heurística, não substitui classificação/revisão humana.
 - Modelo externo depende de autorização de processamento; configuração da chave sozinha não habilita o envio de dados.
+- `OPENAI_CHAT_MODEL` seleciona o modelo de chat (padrão `gpt-6-luna`). Para rollback, definir `gpt-4.1-mini` e reiniciar a API; `OPENAI_EMBED_MODEL` permanece `text-embedding-3-small`.
 - Logs não devem conter arquivos, senhas, tokens temporários ou conteúdo privado.
 
 ## Pré-verificação antes de implantar

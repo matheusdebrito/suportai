@@ -56,11 +56,11 @@ jobs:
             }
             return [pscustomobject]@{StatusCode=200}
           }
-          Confirm-EvalModelAccess -Key 'fixture-only' -Models @('gpt-4.1-mini','text-embedding-3-small')
+          Confirm-EvalModelAccess -Key 'fixture-only' -Models @('gpt-6-luna','text-embedding-3-small')
           if ($script:preflightUris.Count -ne 2) { throw 'Both configured models must be checked' }
           $script:preflightStatus = 401
           $blocked = $false
-          try { Confirm-EvalModelAccess -Key 'fixture-only' -Models @('gpt-4.1-mini') }
+          try { Confirm-EvalModelAccess -Key 'fixture-only' -Models @('gpt-6-luna') }
           catch { $blocked = $_.Exception.Message -match 'HTTP 401' -and $_.Exception.Message -notmatch 'fixture' }
           if (-not $blocked) { throw 'Invalid credentials must fail with a sanitized diagnostic' }
           Remove-Item Function:Invoke-WebRequest
