@@ -16,6 +16,16 @@ type AdminUser={id:string;email:string;role:string;active:boolean;department_ids
 type Doc={id:string;title:string;kind:string;space_name:string};
 type Message={id?:string;role:'user'|'assistant';content:string;sources?:{documentId:string;versionId:string;versionNumber?:number;title:string;historical?:boolean;excerpts?:string[]}[];feedback_rating?:'GOOD'|'BAD'|null;feedback_comment?:string|null};
 type Pending={id:string;title:string;content:string;spaceName?:string;documentId?:string;beforeContent?:string};
+type TurnRequest={conversationId:string;key:string;message:string};
+type TurnReply={id:string;answer:string;sources:Message['sources'];pendingActions:Pending[];idempotent?:boolean;previewRecovery?:'recovered'|'unavailable_or_unlinked'};
+type RequestError=Error&{status?:number;retryAfter?:string|null;code?:string};
+// getRandomValues also works on internal HTTP origins without randomUUID.
+function turnKey():string{
+ const bytes=crypto.getRandomValues(new Uint8Array(16));
+ bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
+ const hex=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+ return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+}
 type SimilarArticle={id:string;title:string;kind:'ARTICLE'|'PDF'};
 type DuplicatePrompt={source:'panel'|'pending';matches:SimilarArticle[];title:string;spaceId?:string;content?:string;pendingId?:string};
 type DuplicateResponseError=Error&{code?:string;matches?:SimilarArticle[]};
@@ -46,7 +56,7 @@ async function api<T=any>(path:string,init:RequestInit={}):Promise<T> {
  const response=await fetch(path,{...init,credentials:'include',headers});
  const result=await response.json().catch(()=>({error:'Resposta inválida do servidor'}));
  if(!response.ok) throw Object.assign(new Error(result.error||'Falha na operação'),
-   {code:typeof result.code==='string'?result.code:undefined,
+   {status:response.status,retryAfter:response.headers.get('Retry-After'),code:typeof result.code==='string'?result.code:undefined,
     matches:Array.isArray(result.matches)?result.matches:undefined});
  return result;
 }
@@ -73,6 +83,7 @@ function App(){
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState('');
  const [pending,setPending]=useState<Pending[]>([]);
+ const [unconfirmedTurn,setUnconfirmedTurn]=useState<TurnRequest|null>(null);
  const [review,setReview]=useState<Review[]>([]);
  const [archived,setArchived]=useState<ArchivedDoc[]>([]);
  const [title,setTitle]=useState('');
@@ -99,7 +110,7 @@ function App(){
  const [temporary,setTemporary]=useState('');
  useEffect(()=>{if(!sidebarOpen)return;const close=(event:KeyboardEvent)=>{if(event.key==='Escape')setSidebarOpen(false);};window.addEventListener('keydown',close);return()=>window.removeEventListener('keydown',close);},[sidebarOpen]);
  useEffect(()=>{api<User>('/auth/me').then(setUser).catch(()=>{}).finally(()=>setLoading(false));},[]);
- useEffect(()=>{if(!user||user.mustChangePassword)return;void refresh().catch(failed);void refreshConversations().catch(failed);},[user]);
+ useEffect(()=>{setUnconfirmedTurn(null);if(!user||user.mustChangePassword)return;void refresh().catch(failed);void refreshConversations().catch(failed);},[user]);
  async function refresh(){
   const [s,d,mine]=await Promise.all([api<{spaces:Space[]}>('/spaces'),api<{documents:Doc[]}>('/knowledge/documents'),api<{drafts:Draft[]}>('/knowledge/mine')]);
   setSpaces(s.spaces);setDocs(d.documents);setDrafts(mine.drafts);setSpaceId(prev=>prev||s.spaces.find(x=>x.can_edit)?.id||'');
@@ -179,6 +190,7 @@ function App(){
   try{
    const result=await api<{messages:Message[];pendingActions:Pending[]}>(`/conversations/${id}`);
    setConversationId(id);setMessages(result.messages);setPending(result.pendingActions);setFeedbackEditor(null);
+   if(id!==conversationId)setUnconfirmedTurn(null);
    setInput('');setTab('chat');
   }catch(e){failed(e);}finally{setConversationLoading(false);}
  }
@@ -189,14 +201,14 @@ function App(){
    try{
      await api('/conversations/'+id,{method:'DELETE',body:JSON.stringify({confirm:true})});
      if(conversationId===id){
-       setConversationId(null);setMessages([]);setPending([]);setFeedbackEditor(null);
+       setConversationId(null);setMessages([]);setPending([]);setFeedbackEditor(null);setUnconfirmedTurn(null);
      }
      await refreshConversations();
    }catch(e){failed(e);}
  }
  function newConversation(){
   if(busy||conversationLoading)return;
-  setConversationId(null);setMessages([]);setPending([]);setFeedbackEditor(null);setInput('');setError('');setTab('chat');
+  setConversationId(null);setMessages([]);setPending([]);setFeedbackEditor(null);setUnconfirmedTurn(null);setInput('');setError('');setTab('chat');
  }
  async function viewDraft(versionId:string){
   setError('');
@@ -238,17 +250,53 @@ function App(){
  async function login(e:React.FormEvent){e.preventDefault();setError('');try{const r=await api<{user:User}>('/auth/login',{method:'POST',body:JSON.stringify({email,password})});setPassword('');setUser(r.user);}catch(e){failed(e);}}
  async function changePassword(e:React.FormEvent){e.preventDefault();setError('');try{await api('/auth/change-password',{method:'POST',body:JSON.stringify({resetToken,newPassword})});const u=await api<User>('/auth/me');setUser(u);setResetToken('');setNewPassword('');setShowReset(false);}catch(e){failed(e);}}
  async function logout(){try{await api('/auth/logout',{method:'POST'});window.location.reload();}catch(error){failed(error);}}
+ async function reconcileConversation(id:string){
+   const result=await api<{messages:Message[];pendingActions:Pending[]}>(`/conversations/${id}`);
+   if(!Array.isArray(result.messages)||!Array.isArray(result.pendingActions))throw Error('Histórico indisponível');
+   setMessages(result.messages);setPending(result.pendingActions);
+ }
+ async function deliverTurn(turn:TurnRequest,recovering=false){
+   try{
+     const answer=await api<TurnReply>(`/conversations/${turn.conversationId}/messages`,{method:'POST',
+       headers:{'Idempotency-Key':turn.key},body:JSON.stringify({message:turn.message})});
+     if(typeof answer.id!=='string'||typeof answer.answer!=='string'||!Array.isArray(answer.pendingActions))throw Error('Resposta inválida do servidor');
+     if(recovering||answer.idempotent){
+       // Never append a replay or merge unrelated previews. Re-read the
+       // authoritative history after a possibly committed earlier request.
+       await reconcileConversation(turn.conversationId);
+     }else{
+       setMessages(m=>[...m,{id:answer.id,role:'assistant',content:answer.answer,sources:answer.sources}]);
+       setPending(m=>[...new Map([...m,...answer.pendingActions].map(p=>[p.id,p])).values()]);
+     }
+     setUnconfirmedTurn(null);
+   }catch(error){
+     const e=error as RequestError;
+     const retryable=e.status===undefined||e.status>=500||(e.status===409&&!!e.retryAfter);
+     setUnconfirmedTurn(retryable?turn:null);
+     // The POST may have committed even though delivery failed. Consult the
+     // same conversation and do not silently send a new operation/key.
+     try{await reconcileConversation(turn.conversationId);}
+     catch{setPending([]);}
+     if(retryable)setError('Não foi possível confirmar o envio. Recupere o envio com a mesma chave ou consulte o histórico antes de iniciar outra mensagem.');
+     else failed(error);
+   }
+   try{await refreshConversations();}catch(error){if(!recovering)failed(error);}
+ }
  async function send(e:React.FormEvent){
-  e.preventDefault();if(!input.trim()||busy||conversationLoading)return;setBusy(true);setError('');
-  const text=input;setInput('');setMessages(m=>[...m,{role:'user',content:text}]);
+  e.preventDefault();if(!input.trim()||busy||conversationLoading||unconfirmedTurn)return;setBusy(true);setError('');
+  const text=input;setInput('');
   try{
    let id=conversationId;
    if(!id){const created=await api<{id:string}>('/conversations',{method:'POST'});id=created.id;setConversationId(id);}
-   const answer=await api<{id:string;answer:string;sources:Message['sources'];pendingActions:Pending[]}>(`/conversations/${id}/messages`,{method:'POST',body:JSON.stringify({message:text})});
-   setMessages(m=>[...m,{id:answer.id,role:'assistant',content:answer.answer,sources:answer.sources}]);
-   setPending(m=>[...m,...answer.pendingActions]);
-   await refreshConversations();
-  }catch(e){failed(e);}finally{setBusy(false);}
+   const turn={conversationId:id,key:turnKey(),message:text};
+   setMessages(m=>[...m,{role:'user',content:text}]);
+   await deliverTurn(turn);
+  }catch(e){setInput(text);failed(e);}finally{setBusy(false);}
+ }
+ async function recoverTurn(){
+   if(!unconfirmedTurn||busy||conversationLoading||unconfirmedTurn.conversationId!==conversationId)return;
+   setBusy(true);setError('');
+   try{await deliverTurn(unconfirmedTurn,true);}finally{setBusy(false);}
  }
  async function rateMessage(messageId:string,rating:'GOOD'|'BAD',comment?:string){
    if(feedbackSaving)return;
@@ -389,11 +437,12 @@ function App(){
  </div>}
  </div>)}
   {busy&&<p className="hint"><LoaderCircle className="spin" size={16}/> Consultando conhecimento...</p>}
+  {unconfirmedTurn?.conversationId===conversationId&&<div className="pending"><p>O envio anterior ainda precisa ser confirmado. Recuperar não cria uma nova solicitação.</p><button type="button" disabled={busy||conversationLoading} onClick={()=>void recoverTurn()}><RotateCcw size={16}/> Recuperar envio</button></div>}
   {pending.map(p=><div className="pending" key={p.id}><strong>Prévia: {p.title}</strong><small>Destino: {p.spaceName||'Espaço autorizado'}</small>{p.documentId?<><p>Atualização de artigo existente — a versão publicada permanecerá intacta até a aprovação.</p><details className="diff-preview"><summary>Ver diferenças entre o artigo publicado e a proposta</summary>{(()=>{
   const changes=textDiff(p.beforeContent||'',p.content);
   return changes.unchanged?<p className="hint">O conteúdo proposto não apresenta diferenças.</p>:<div className="diff-columns"><div><strong>Anterior</strong><pre className="diff-removed">{changes.removed||'Nenhum trecho removido'}</pre></div><div><strong>Proposto</strong><pre className="diff-added">{changes.added||'Nenhum trecho adicionado'}</pre></div></div>;
  })()}</details><button className="secondary" type="button" onClick={()=>void openDoc(p.documentId!)}>Abrir artigo publicado</button></>:<p>{p.content.slice(0,900)}</p>}<button onClick={()=>confirmPending(p.id)}><Check size={16}/> {p.documentId?'Confirmar proposta de atualização':'Confirmar criação de rascunho'}</button></div>)}
-  </div><form className="composer" onSubmit={send}><textarea placeholder="Digite sua pergunta..." value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();void send(e as unknown as React.FormEvent);}}}/><button disabled={busy||conversationLoading||!input.trim()} aria-label="Enviar mensagem"><Send size={19}/></button></form></section></div>}
+  </div><form className="composer" onSubmit={send}><textarea placeholder="Digite sua pergunta..." value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();void send(e as unknown as React.FormEvent);}}}/><button disabled={busy||conversationLoading||!!unconfirmedTurn||!input.trim()} aria-label="Enviar mensagem"><Send size={19}/></button></form></section></div>}
  {tab==='knowledge'&&<div className="columns"><section className="panel"><h2>Artigos e documentos publicados</h2>{docs.length===0?<p className="hint">Nenhum documento publicado ainda.</p>:docs.map(d=><button className="item" key={d.id} onClick={()=>openDoc(d.id)}><BookOpen size={17}/><span>{d.title}<small>{d.space_name} · {d.kind}</small></span></button>)}
  {selectedDoc&&<article className="document"><h3>{selectedDoc.title}</h3><small>Versão {selectedDoc.version.version_number}</small><div className="formatted">{selectedDoc.version.content}</div>{selectedDoc.kind==='ARTICLE'&&selectedDoc.isCurrent!==false&&spaces.some(s=>s.id===selectedDoc.space_id&&s.can_edit)&&<button className="secondary" onClick={startEditing}>Criar revisão deste artigo</button>}{selectedDoc.kind==='PDF'&&selectedDoc.isCurrent!==false&&spaces.some(s=>s.id===selectedDoc.space_id&&s.can_edit)&&<button className="secondary" onClick={startPdfRevision}>Enviar nova versão deste PDF</button>}{(user.role==='APPROVER'||user.role==='ADMIN')&&selectedDoc.isCurrent!==false&&spaces.some(s=>s.id===selectedDoc.space_id&&s.can_approve)&&<button className="danger" onClick={()=>void archiveDoc(selectedDoc.id)}>Arquivar documento</button>}</article>}
   <div className="drafts-header"><h2>Meus rascunhos</h2><button className="secondary" onClick={()=>void refresh().catch(failed)}><RotateCcw size={14}/> Atualizar</button></div>

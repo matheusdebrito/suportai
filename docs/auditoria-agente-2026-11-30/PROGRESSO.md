@@ -31,7 +31,7 @@ Status abaixo reflete apenas evidência disponível. Critérios, componentes e r
 | SA02.2 | A18 | Pendente | Avaliar ficha simultânea e objetivo |
 | SA02.3 | A19/A20 | Pendente | Categorizar rejeições, medir reparo/abstenção |
 | SA02.4 | A01/A19 | Pendente | Avaliar consultas e fontes concorrentes/complementares |
-| SA03.1 | A05/A12 | Implementada, aguardando validação | Staging e commit atômico, vínculo determinístico exato dos novos turnos e replay autorizado; integração/CI pendentes |
+| SA03.1 | A05/A12 | Implementada, aguardando validação | Staging/commit atômico e replay exato; teste de integração passou em 9d7fad (CI global falhou em fixture SA02, corrigida em 2845346); UI com chave estável e recuperação, CI cumulativo pendente |
 | SA03.2 | A21 | Pendente | Prévia/diff e alvo fiel |
 | SA03.3 | A11 | Pendente | Continuidade, expiração e proveniência |
 | SA03.4 | A06/A07/A09 | Pendente | Segurança, revisão externa e grants runtime |
