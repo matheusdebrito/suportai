@@ -134,4 +134,10 @@ test('SA01.3-C: headings with no body travel with descendant evidence instead of
  assert.ok(rows.chunks[0].content.includes('# Lista\n## Prazos\n| Campo | Prazo |'));
  assert.ok(rows.chunks[0].content.includes('| Item 0 | 18 dias |'));
  assert.ok(rows.chunks.every(chunk=>chunk.content.length<=100));
+ const shortTable='# Lista\n## Prazos\n| Campo | Prazo |\n| --- | --- |\n| A | 18 dias |\n| B | 20 dias |\n| C | 22 dias |\n';
+ const shortRows=prepareIngestion('Manual',shortTable,{...settings,size:90,overlap:10});
+ for(const row of ['| A | 18 dias |','| B | 20 dias |','| C | 22 dias |']){
+  const owner=shortRows.chunks.find(chunk=>chunk.content.includes(row));
+  assert.ok(owner);assert.ok(owner.content.includes('| Campo | Prazo |\n| --- | --- |'));
+ }
 });

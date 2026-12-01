@@ -125,7 +125,7 @@ function splitSection(text:string,size:number,overlap:number):string[]{
    const header=line+lines[i+1];let end=i+2;
    while(end<lines.length&&lines[end].trim()&&lines[end].includes('|')&&!headingOf(lines[end])&&!fenceOf(lines[end]))end++;
    const table=lines.slice(i,end).join('');
-   if(table.length<=size){pack(table);}
+   if(table.length<=size&&(buffer.length+table.length<=size||!headingOnly(buffer))){pack(table);}
    else if(header.length+2<=size){
     // Retain the section heading with the first real table row when possible.
     // Subsequent chunks repeat only the real table header.
@@ -160,7 +160,7 @@ function splitSection(text:string,size:number,overlap:number):string[]{
  flush();return result;
 }
 const normalizeLabel=(text:string)=>text.trim().replace(/\s+/g,' ').toLocaleLowerCase('pt-BR');
-function boundedLabel(text:string,max:number){return text.trim().replace(/\s+/g,' ').slice(0,max);}
+function boundedLabel(text:string,max:number){return text.trim().replace(/\s+/g,' ').slice(0,max).replace(/[\uD800-\uDBFF]$/,'');}
 
 /** Only the embedding input is enriched. The evidence content is unchanged.
  * Prefix labels are bounded independently of the content budget. */
