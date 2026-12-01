@@ -1,11 +1,16 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
 import type OpenAI from 'openai';
 import {chatModelParameters,completionFailure,configuredChatModel} from './llm.js';
 import {reviewDraftIntent} from './agent-intent.js';
 import {AgentBudget} from './agent-budget.js';
 import {reviewDialogueReply} from './dialogue-review.js';
 import {reviewEntailment} from './grounding-entailment.js';
+import {respond} from './agent.js';
+import {verifyGroundedAnswer} from './agent-verifier.js';
+import {interpretSemanticTurn,type SemanticTurnInput} from './semantic-turn.js';
+import type {Actor} from './security.js';
 
 test('SA-model: GPT-6 uses reasoning disabled and max_completion_tokens',()=>{
  assert.deepEqual(chatModelParameters('gpt-6-luna',150,0),{
@@ -84,6 +89,85 @@ test('SA-model: entailment review uses the configured structured-output contract
   assert.equal(requests[0].reasoning_effort,'none');
   assert.equal(requests[0].max_completion_tokens,500);
   assert.equal('max_tokens' in requests[0],false);
+ }finally{
+  if(original===undefined)delete process.env.OPENAI_CHAT_MODEL;
+  else process.env.OPENAI_CHAT_MODEL=original;
+ }
+});
+
+test('SA-model: main generation sends tools with GPT-6 reasoning disabled',async()=>{
+ const original=process.env.OPENAI_CHAT_MODEL;
+ process.env.OPENAI_CHAT_MODEL='gpt-6-luna';
+ const requests:Record<string,unknown>[]=[];
+ const provider={chat:{completions:{create:async(request:Record<string,unknown>)=>{
+  requests.push(request);
+  return {choices:[{message:{role:'assistant',content:'Resposta sintética.'},finish_reason:'stop'}],
+   usage:{prompt_tokens:10,completion_tokens:2}};
+ }}}} as unknown as OpenAI;
+ const actor:Actor={id:randomUUID(),role:'USER',auth_revision:0,must_change_password:false};
+ try{
+  const output=await respond(actor,randomUUID(),'Olá',[],provider);
+  assert.equal(output.answer,'Resposta sintética.');
+  assert.ok(Array.isArray(requests[0].tools)&&requests[0].tools.length>0);
+  assert.equal(requests[0].model,'gpt-6-luna');
+  assert.equal(requests[0].reasoning_effort,'none');
+  assert.equal(requests[0].max_completion_tokens,1800);
+  assert.equal('max_tokens' in requests[0],false);
+ }finally{
+  if(original===undefined)delete process.env.OPENAI_CHAT_MODEL;
+  else process.env.OPENAI_CHAT_MODEL=original;
+ }
+});
+
+test('SA-model: grounded verifier uses GPT-6 structured-output contract',async()=>{
+ const original=process.env.OPENAI_CHAT_MODEL;
+ process.env.OPENAI_CHAT_MODEL='gpt-6-luna';
+ const requests:Record<string,unknown>[]=[];
+ const provider={chat:{completions:{create:async(request:Record<string,unknown>)=>{
+  requests.push(request);
+  return {choices:[{message:{content:JSON.stringify({verdict:'supported',claims:[
+   {unit:1,kind:'current',refs:[{evidence:1,quote:'Endereço: 192.0.2.53'}]}
+  ]})},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:2}};
+ }}}} as unknown as OpenAI;
+ const source={documentId:randomUUID(),versionId:randomUUID(),versionNumber:1,ordinal:0,
+  title:'Acesso sintético',content:'Endereço: 192.0.2.53',score:1};
+ try{
+  const result=await verifyGroundedAnswer(provider,'Qual é o endereço?','O endereço é 192.0.2.53.',[source],1000,500);
+  assert.equal(result.verdict,'supported');
+  assert.equal(requests[0].model,'gpt-6-luna');
+  assert.equal(requests[0].reasoning_effort,'none');
+  assert.equal(requests[0].max_completion_tokens,500);
+  assert.equal('max_tokens' in requests[0],false);
+  assert.equal((requests[0].response_format as {type?:string}).type,'json_schema');
+ }finally{
+  if(original===undefined)delete process.env.OPENAI_CHAT_MODEL;
+  else process.env.OPENAI_CHAT_MODEL=original;
+ }
+});
+
+test('SA-model: semantic turn uses GPT-6 structured-output contract',async()=>{
+ const original=process.env.OPENAI_CHAT_MODEL;
+ process.env.OPENAI_CHAT_MODEL='gpt-6-luna';
+ const subjectId=randomUUID();
+ const input:SemanticTurnInput={message:'Quero emitir acesso temporário na rede Verde.',
+  subjects:[{id:subjectId,topic:'Visitantes'}],activeId:subjectId,history:[]};
+ const requests:Record<string,unknown>[]=[];
+ const provider={chat:{completions:{create:async(request:Record<string,unknown>)=>{
+  requests.push(request);
+  return {choices:[{message:{content:JSON.stringify({
+   route:'existing',investigationId:subjectId,topic:null,intent:'knowledge',query:'emitir acesso temporário rede Verde',
+   equipment:null,environment:null,observations:[],responseGoal:'continue',
+   currentObjective:'emitir acesso temporário rede Verde',subjectRelation:'same_operation',relationQuote:null
+  })},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:2}};
+ }}}} as unknown as OpenAI;
+ try{
+  const result=await interpretSemanticTurn(provider,input,new AgentBudget());
+  assert.equal(result.status,'accepted');
+  assert.equal(requests[0].model,'gpt-6-luna');
+  assert.equal(requests[0].reasoning_effort,'none');
+  assert.equal(requests[0].max_completion_tokens,850);
+  assert.equal('max_tokens' in requests[0],false);
+  assert.equal((requests[0].response_format as {type?:string}).type,'json_schema');
  }finally{
   if(original===undefined)delete process.env.OPENAI_CHAT_MODEL;
   else process.env.OPENAI_CHAT_MODEL=original;

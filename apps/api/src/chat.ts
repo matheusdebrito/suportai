@@ -11,7 +11,8 @@ import {withConversationTurnLock} from './conversation-lock.js';
 import {listInvestigationSubjects,readInvestigationState,saveInvestigationState,visibleInvestigationVersions} from './investigation-state.js';
 import {routeInvestigation,selectActiveInvestigation,updateInvestigationFromMessage} from './investigation-dialogue.js';
 import {progressSourceVersions,validInvestigationProgress} from './investigation-progress.js';
-import {recordTurnTelemetry} from './telemetry.js';
+import {logTurnTelemetry,recordTurnTelemetry} from './telemetry.js';
+import {configuredChatModel} from './llm.js';
 import {client} from './llm.js';
 import {AgentBudget} from './agent-budget.js';
 import {interpretSemanticTurn,applySemanticMemory,semanticFailureReply,type TurnInterpreter,type SemanticTurnResult} from './semantic-turn.js';
@@ -352,14 +353,21 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
 
      // Record telemetry for successful turn
      const latencyMs=Date.now()-(req as any).telemetryStart;
+     const chatModel=output.metrics?.chatModel??configuredChatModel();
      await recordTurnTelemetry({
        requestId:req.id,
        conversationId:id,
        userId:a.id,
        latencyMs,
        httpStatus:200,
+       chatModel,
        agentMetrics:output.metrics,
        idempotentHit:false
+     });
+     logTurnTelemetry(req,{
+       requestId:req.id,conversationId:id,userId:a.id,timestamp:new Date().toISOString(),
+       latencyMs,httpStatus:200,chatModel,agentMetrics:output.metrics,
+       stopReason:output.metrics?.stopReason
      });
 
      return {id:saved,answer:output.answer,sources,pendingActions:output.pendingActions};

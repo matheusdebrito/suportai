@@ -43,6 +43,7 @@ Avaliações reais continuam exigindo autorização de provedor e custo.
 
 - PR empilhado [#85](https://github.com/matheusdebrito/suportai/pull/85), base `natural-support-responses`, porque essa linha contém os 8 call sites do plano; `main` ainda não contém `semantic-turn`, `dialogue-review` e `grounding-entailment`.
 - CI [#46561176172](https://github.com/matheusdebrito/suportai/actions/runs/46561176172): `validate` aprovado em Linux, incluindo migrações, testes, build, Compose, imagens, sandbox PDF, restore e E2E.
-- Validação local Windows: 504 testes, 488 aprovados, 10 falhas exclusivamente de ambiente (sockets Unix/Bash), 6 opt-in ignorados; `typecheck`, `build`, RAG dry-run e E2E 3/3 aprovados.
+- Validação local Windows: 508 testes, 492 aprovados, 10 falhas exclusivamente de ambiente (sockets Unix/Bash), 6 opt-in ignorados; `typecheck`, `build`, RAG dry-run e E2E 3/3 aprovados.
+- `logTurnTelemetry` registra `chatModel` no log estruturado do turno; `AgentMetrics.chatModel` permanece disponível para avaliações.
 - `docker compose config` confirmou `OPENAI_CHAT_MODEL=gpt-6-luna` no serviço `api`.
 - Gate pendente: smoke real, três rodadas comparáveis e homologação humana exigem autorização explícita de custo/provedor. Nenhuma chamada paga foi executada.
