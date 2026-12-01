@@ -20,6 +20,56 @@ test('chunks do not drop final bytes',()=>{
  assert.equal(parts.at(-1)?.endsWith('a'),true);
 });
 
+test('SA01.3: chunks preserve checkbox state, fields, literals and conditions',()=>{
+ const lines=[
+  '# Checklist de ativação',
+  '- [ ] Ativar sincronização externa',
+  '- [x] Manter modo local',
+  'Gateway: 192.0.2.40',
+  'Porta: 8443',
+  'URL: https://example.test/painel?modo=local',
+  'Pré-requisito: não ativar o modo remoto antes de validar o gateway.',
+  'Exceção: a opção acima permanece desmarcada em ambiente isolado.'
+ ];
+ const filler=Array.from({length:12},(_,index)=>`Observação ${index}: registre a leitura antes de continuar.`);
+ const parts=chunks([...lines,...filler,...lines].join('\n'),260,40);
+ assert.ok(parts.length>2);
+ for(const line of lines.slice(1))assert.ok(parts.some(part=>part.includes(line)),line);
+ assert.ok(parts.some(part=>part.includes('- [ ] Ativar sincronização externa')));
+ assert.ok(parts.some(part=>part.includes('- [x] Manter modo local')));
+ assert.equal(parts.some(part=>part.includes('- [x] Ativar sincronização externa')),false);
+ for(const part of parts){
+  for(const line of part.split('\n')){
+   if(line.trim().startsWith('- ['))assert.match(line,/^- \[[ x]\] /);
+  }
+ }
+});
+
+test('SA01.3: Markdown table chunks repeat the header and never start mid-row',()=>{
+ const header='| Campo | Valor | Observação |';
+ const separator='| --- | --- | --- |';
+ const rows=Array.from({length:40},(_,index)=>`| campo_${index} | 192.0.2.${index+1} | condição ${index} |`);
+ const parts=chunks([header,separator,...rows].join('\n'),320,60);
+ assert.ok(parts.length>2);
+ for(const part of parts){
+  assert.ok(part.startsWith(header+'\n'+separator+'\n'),'every table chunk keeps the columns');
+  for(const line of part.split('\n').filter(Boolean).slice(2))assert.match(line,/^\| campo_\d+ \| 192\.0\.2\.\d+ \| condição \d+ \|$/);
+ }
+ const body=parts.map(part=>part.split('\n').slice(2).join('\n')).join('\n');
+ assert.deepEqual(body.split('\n').filter(Boolean),rows);
+});
+
+test('SA01.3: CRLF input is normalized without losing heading context on continuation chunks',()=>{
+ const lines=['# Procedimento extenso','- [ ] Não ativar o modo remoto','Siga as etapas abaixo.','x'.repeat(900)];
+ const parts=chunks(lines.join('\r\n'),180,30);
+ assert.ok(parts.length>2);
+ for(const part of parts){
+  assert.equal(part.includes('\r'),false);
+  assert.ok(part.startsWith('# Procedimento extenso\n'),'continuation chunks keep the section heading');
+ }
+ assert.ok(parts.some(part=>part.includes('- [ ] Não ativar o modo remoto')));
+});
+
 test('publication policy detects short/default passwords without forbidding password-reset instructions',()=>{
  for(const text of ['Senha: x','**Senha padrão:** fixture-short','Use a senha padrão fixture-short.',
   'As senhas documentadas são fixture-short ou fixture-other.','Password = "short"','A senha padrão é fixture-short.'])

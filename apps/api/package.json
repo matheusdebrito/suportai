@@ -16,6 +16,7 @@
     "rag:calibrate": "tsx src/rag-calibration.ts",
     "rag:corpus": "tsx src/rag-calibration-corpus-v2.ts",
     "rag:baseline": "tsx src/rag-corpus-baseline.ts",
+    "rag:index-identity": "tsx src/embedding-identity.ts",
     "episode:review": "tsx src/episode-review.ts",
     "episode:baseline": "tsx src/episode-baseline.ts",
     "episode:compare": "tsx src/episode-compare.ts"
