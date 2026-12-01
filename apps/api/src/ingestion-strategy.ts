@@ -64,7 +64,7 @@ function tableDivider(line:string){return /^\s*\|?[\s:|-]*-[\s:|-]*\|[\s:|-]*$/.
  * resort; table continuation repeats real headers, never invented content. */
 function splitSection(text:string,size:number,overlap:number):string[]{
  const lines=linesOf(text),result:string[]=[];let buffer='';
- const push=(part:string)=>{if(part.trim())result.push(part);};
+ const push=(part:string)=>{if(part.trim()){if(result.length>=500)throw new Error('Quantidade de trechos excede o limite');result.push(part);}};
  const flush=()=>{push(buffer);buffer='';};
  function splitLong(value:string,capacity:number):string[]{
   const pieces:string[]=[];let start=0;
@@ -74,9 +74,14 @@ function splitSection(text:string,size:number,overlap:number):string[]{
     const boundary=value.slice(start,end).lastIndexOf(' ')+1;
     if(boundary>=capacity*0.55)end=start+boundary;
    }
+   // Do not split a UTF-16 surrogate pair at the cut or overlap boundary.
+   if(end<value.length&&/[\uD800-\uDBFF]/.test(value[end-1])&&/[\uDC00-\uDFFF]/.test(value[end]))end--;
+   if(end<=start)throw new Error('Limite insuficiente para caractere Unicode');
+   if(pieces.length>=500)throw new Error('Quantidade de trechos excede o limite');
    pieces.push(value.slice(start,end));
    if(end===value.length)break;
    start=Math.max(start+1,end-Math.min(overlap,Math.floor(capacity/4)));
+   if(/[\uDC00-\uDFFF]/.test(value[start])&&/[\uD800-\uDBFF]/.test(value[start-1]))start++;
   }
   return pieces;
  }
@@ -97,7 +102,7 @@ function splitSection(text:string,size:number,overlap:number):string[]{
    while(end<lines.length&&lines[end].trim()&&lines[end].includes('|')&&!headingOf(lines[end])&&!fenceOf(lines[end]))end++;
    const table=lines.slice(i,end).join('');
    if(table.length<=size){pack(table);}
-   else if(header.length<size){
+   else if(header.length+2<=size){
     flush();let part=header;
     const capacity=size-header.length;
     for(const row of lines.slice(i+2,end)){
@@ -155,12 +160,19 @@ export function prepareIngestion(title:string,text:string,settings:IngestionSett
     (strategy!==LEGACY_INGESTION&&strategy!==CONTEXTUAL_INGESTION))throw new Error('Invalid ingestion settings');
  if(hasKnowledgeSecrets(title)||hasKnowledgeSecrets(text))throw new Error('Possível credencial detectada; revisão necessária');
  if(!text.trim()||text.length>450000)throw new Error('Conteúdo fora dos limites de ingestão');
- const prepared:PreparedChunk[]=strategy===LEGACY_INGESTION?
-  chunks(text,size,overlap).map((content,ordinal)=>({ordinal,content,sectionOrdinal:null,sectionPath:[],embeddingInput:content})):
-  documentSections(text).flatMap(section=>splitSection(section.text,size,overlap).map(content=>({
-   ordinal:0,content,sectionOrdinal:section.ordinal,sectionPath:section.path,
-   embeddingInput:contextualEmbeddingInput(title,section.path,content)
-  }))).map((chunk,ordinal)=>({...chunk,ordinal}));
+ const prepared:PreparedChunk[]=[];
+ if(strategy===LEGACY_INGESTION){
+  for(const content of chunks(text,size,overlap))prepared.push({ordinal:prepared.length,content,sectionOrdinal:null,sectionPath:[],embeddingInput:content});
+ }else{
+  if(size<2)throw new Error('Invalid contextual chunk size');
+  for(const section of documentSections(text)){
+   for(const content of splitSection(section.text,size,overlap)){
+    if(prepared.length>=500)throw new Error('Quantidade de trechos excede o limite');
+    prepared.push({ordinal:prepared.length,content,sectionOrdinal:section.ordinal,sectionPath:section.path,
+     embeddingInput:contextualEmbeddingInput(title,section.path,content)});
+   }
+  }
+ }
  if(!prepared.length||prepared.length>500||prepared.some(chunk=>chunk.content.length>size))
   throw new Error('Quantidade ou tamanho de trechos excede o limite');
  // Check the complete source above and each enriched provider input below,

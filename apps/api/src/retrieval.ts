@@ -88,21 +88,21 @@ export function rerankKnowledgeCandidates(text:string,candidates:Candidate[],lim
  return selected;
 }
 
-export async function retrieveKnowledgeCandidates(actor:Actor,text:string,limit:number,vector:string|null,
- semanticCandidateMinimum=DEFAULT_CANDIDATE_SEMANTIC_MINIMUM,diversifyDocuments=true):Promise<Candidate[]>{
+function knowledgeCandidateStatement(actor:Actor,text:string,limit:number,vector:string|null,
+ semanticCandidateMinimum=DEFAULT_CANDIDATE_SEMANTIC_MINIMUM,diversifyDocuments=true){
   if(!Number.isFinite(semanticCandidateMinimum)||semanticCandidateMinimum<0||semanticCandidateMinimum>1)throw new Error('Invalid candidate semantic minimum');
   // Check the complete input before truncation. Model-generated search
   // queries are untrusted and must never forward credentials to embeddings.
-  if(hasKnowledgeSecrets(text))return [];
+  if(hasKnowledgeSecrets(text))return null;
   const safe=text.trim().slice(0,500);
-  if(!safe) return [];
+  if(!safe) return null;
   const relaxed=relaxedLexicalQuery(safe);
   // The primary window keeps the previous bounded cost. The secondary window
   // only adds the best chunk of documents that would otherwise be crowded out
   // by a long or repetitive document; access filters are evaluated before it.
   const candidatePool=Math.min(Math.max(1,limit*3),16);
   const documentWindow=Math.min(Math.max(candidatePool*3,limit*6),64);
-  const r=await query(`WITH allowed AS (
+  return {sql:`WITH allowed AS (
    SELECT c.version_id,c.ordinal,c.content,c.embedding,c.search_vector,
      to_tsvector('simple',d.title) AS title_vector,d.id AS document_id,d.title,v.version_number
    FROM knowledge_chunks c JOIN document_versions v ON v.id=c.version_id
@@ -140,7 +140,32 @@ export async function retrieveKnowledgeCandidates(actor:Actor,text:string,limit:
    SELECT *, (SELECT full_v.content FROM document_versions full_v WHERE full_v.id=positioned.version_id) AS document_content
    FROM positioned
    WHERE overall_position<=$4 OR ($9 AND document_position=1)
-   ORDER BY score DESC, document_id, ordinal`,[actor.id,safe,vector,candidatePool,relaxed,actor.auth_revision,actor.role,semanticCandidateMinimum,diversifyDocuments,documentWindow]);
+   ORDER BY score DESC, document_id, ordinal`,values:[actor.id,safe,vector,candidatePool,relaxed,actor.auth_revision,actor.role,semanticCandidateMinimum,diversifyDocuments,documentWindow]};
+}
+
+/** Sanitized diagnostic for isolated synthetic benchmarks; not exposed as an
+ * API or agent tool. Returns only plan-node/index names and numeric timings. */
+export async function explainKnowledgeCandidates(actor:Actor,text:string,limit:number,vector:string|null){
+ const statement=knowledgeCandidateStatement(actor,text,limit,vector);
+ if(!statement)throw new Error('Invalid diagnostic query');
+ const result=await query('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) '+statement.sql,statement.values);
+ const entry=result.rows[0]?.['QUERY PLAN']?.[0];
+ if(!entry?.Plan)throw new Error('Missing PostgreSQL plan');
+ const nodes:string[]=[],indexes:string[]=[];
+ function visit(node:Record<string,unknown>){
+  if(typeof node['Node Type']==='string')nodes.push(node['Node Type']);
+  if(typeof node['Index Name']==='string')indexes.push(node['Index Name']);
+  if(Array.isArray(node.Plans))for(const child of node.Plans)visit(child);
+ }
+ visit(entry.Plan);
+ return {nodes:[...new Set(nodes)],indexes:[...new Set(indexes)].sort(),
+  planningMs:Number(entry['Planning Time']),executionMs:Number(entry['Execution Time'])};
+}
+export async function retrieveKnowledgeCandidates(actor:Actor,text:string,limit:number,vector:string|null,
+ semanticCandidateMinimum=DEFAULT_CANDIDATE_SEMANTIC_MINIMUM,diversifyDocuments=true):Promise<Candidate[]>{
+ const statement=knowledgeCandidateStatement(actor,text,limit,vector,semanticCandidateMinimum,diversifyDocuments);
+ if(!statement)return [];
+ const r=await query(statement.sql,statement.values);
   return r.rows.flatMap(x=>{
    // Inspect the authorized full version, not only the matching chunk.
    const documentContent=projectKnowledgeContent(x.document_content);
@@ -173,7 +198,7 @@ export function appendRelatedContext(ranked:Source[],related:Source[],cap:number
  for(const source of related){
   if(result.length>=limit)break;
   if(!ranked.some(anchor=>anchor.documentId===source.documentId&&anchor.versionId===source.versionId))continue;
-  if(result.some(item=>item.versionId===source.versionId&&item.ordinal===source.ordinal))continue;
+  if(result.some(item=>item.versionId===source.versionId&&(item.ordinal===source.ordinal||item.content===source.content)))continue;
   const safe=safeKnowledgeSource(source);
   if(safe)result.push(safe);
  }

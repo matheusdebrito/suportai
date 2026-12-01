@@ -1,4 +1,6 @@
 import {pathToFileURL} from 'node:url';
+import {createHash} from 'node:crypto';
+import {hasKnowledgeSecrets} from './credential-policy.js';
 import {CONTEXTUAL_INGESTION,LEGACY_INGESTION,prepareIngestion,ingestionSettings,contextualEmbeddingInput,type ContextMode,type PreparedChunk,type IngestionStrategy} from './ingestion-strategy.js';
 import {rerankKnowledgeCandidates,appendRelatedContext,DEFAULT_CANDIDATE_SEMANTIC_MINIMUM,type Candidate,type Source} from './retrieval.js';
 import {client,configuredEmbeddingModel,EMBEDDING_DIMENSIONS,embedTextOutcome,validEmbedding,type EmbeddingOutcome} from './llm.js';
@@ -122,6 +124,7 @@ export async function compareIngestion(options:ComparisonOptions){
  const planned=buildPlan(options.model,options.dimensions);
  const inputs=[...new Set([...planned.flatMap(p=>p.rows.map(row=>row.input)),...ingestionCases.map(c=>c.query)])];
  const inputChars=inputs.reduce((sum,input)=>sum+input.length,0);
+ if(inputs.some(hasKnowledgeSecrets))throw new Error('Unsafe comparison fixture; no calls made');
  const vectors=new Map<string,number[]>();
  if(options.real){
   const budget=options.real;
@@ -154,7 +157,7 @@ export async function compareIngestion(options:ComparisonOptions){
   });
   const lengths=rows.map(row=>row.source.content.length);
   const chars=rows.reduce((sum,row)=>sum+row.input.length,0);
-  return {policy,manifest,documents:new Set(rows.map(row=>row.source.documentId)).size,chunks:rows.length,
+  return {policy,baseIngestionManifest:manifest,experimentIdentity:createHash('sha256').update(JSON.stringify({configurationHash:manifest.configurationHash,context:policy.context,expandSections:policy.expandSections})).digest('hex'),documents:new Set(rows.map(row=>row.source.documentId)).size,chunks:rows.length,
    contentChars:lengths.reduce((sum,n)=>sum+n,0),contentCharRatio:lengths.reduce((sum,n)=>sum+n,0)/allowedChars,
    minChunkChars:Math.min(...lengths),maxChunkChars:Math.max(...lengths),
    meanChunkChars:lengths.reduce((sum,n)=>sum+n,0)/lengths.length,

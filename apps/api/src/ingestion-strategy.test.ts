@@ -107,3 +107,15 @@ test('SA01.4-C: configuration identity is deterministic and changes with each in
  }
  assert.equal(candidate.configurationHash.length,64);
 });
+
+
+test('SA01.3-C: bounded segmentation preserves supplementary Unicode and rejects excessive output',()=>{
+ const input='🌿'.repeat(100)+' fim';
+ const prepared=prepareIngestion('Manual',input,{...settings,size:65,overlap:9});
+ assert.equal(prepared.chunks.at(-1)?.content.endsWith(' fim'),true);
+ for(const chunk of prepared.chunks){
+  assert.doesNotMatch(chunk.content,/[\uD800-\uDBFF]$/);
+  assert.doesNotMatch(chunk.content,/^[\uDC00-\uDFFF]/);
+ }
+ assert.throws(()=>prepareIngestion('Manual','x'.repeat(10000),{...settings,size:10,overlap:0}),/limite/);
+});

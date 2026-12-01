@@ -7,7 +7,8 @@ test('SA01.3-C: development comparison freezes labels, ablates context and measu
  const result=await compareIngestion(config);
  assert.equal(result.mode,'synthetic-word-cosine');assert.equal(result.applied,false);
  assert.equal(result.holdout,false);assert.equal(result.sqlEquivalent,false);assert.equal(result.logicalCallsExecuted,0);
- assert.equal(result.reports.length,ingestionPolicies.length);assert.equal(result.caseCount,ingestionCases.length);
+ assert.equal(result.reports.length,ingestionPolicies.length);
+ assert.equal(new Set(result.reports.map(r=>r.experimentIdentity)).size,result.reports.length);assert.equal(result.caseCount,ingestionCases.length);
  const byId=(id:string)=>result.reports.find(r=>r.policy.id===id)!;
  const baseline=byId('A-baseline'),structure=byId('B-structure'),full=byId('B-context');
  assert.equal(structure.chunks,full.chunks);
