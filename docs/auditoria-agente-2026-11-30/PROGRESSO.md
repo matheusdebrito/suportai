@@ -23,7 +23,7 @@ Status abaixo reflete apenas evidência disponível. Critérios, componentes e r
 | SA00.3 | A01 | Bloqueada | Três rodadas reais comparáveis; autorização de custo e ambiente |
 | SA00.4 | A01–A24 | Concluída | 25 labels separados, 10 testes novos aprovados no CI 46549246558 (e8b69e3); holdout humano reservado |
 | SA00.5 | A01–A24 | Em andamento | Primeiras causas A02/A03/A05/A04/A18 em CARACTERIZACAO-SA00.md; real pendente |
-| SA01.1 | A02/A24 | Implementada, aguardando validação | Contratos de embedding/ingestão/busca, diagnóstico do agente e regressões; CI candidato pendente |
+| SA01.1 | A02/A24 | Validada deterministicamente | CI 46552396819 aprovado em bcf8248; aguarda validação cumulativa do HEAD |
 | SA01.2 | A04 | Pendente | Medir diversidade/recall autorizado |
 | SA01.3 | A15/A16/A18 | Pendente | Caracterizar informação estruturada e truncamento |
 | SA01.4 | A14 | Pendente | Verificar identidade/dimensão/reindexação |
@@ -47,6 +47,6 @@ Status abaixo reflete apenas evidência disponível. Critérios, componentes e r
 
 ## Handoff
 
-CI 46549246558 em e8b69e3 aprovado: 481 testes, 475 pass, 6 opt-in skip, E2E 3/3, todos os 10 novos testes SA00 aprovados; auditoria 46549246591 aprovada. SA00.4 entrega labels, holdout reservado e caracterização, sem declarar SA00.5/SA00.3 concluídas. Consultar [CARACTERIZACAO-SA00.md](CARACTERIZACAO-SA00.md). SA01.1, SA02.1 e SA03.1 enviadas. Confirmar CI do candidato; corrigir regressões. A12 já resolvido pela migration 009 (unicidade por conversa); novas prévias usam ID determinístico versionado e transação de resposta. Legado continua acessível exclusivamente pelo histórico autorizado, sem associação inferida. Não executar migration nova. Não marcar melhoria comportamental como concluída sem rodadas reais.
+CI 46549246558 em e8b69e3 aprovado: 481 testes, 475 pass, 6 opt-in skip, E2E 3/3, todos os 10 novos testes SA00 aprovados; auditoria 46549246591 aprovada. SA00.4 entrega labels, holdout reservado e caracterização, sem declarar SA00.5/SA00.3 concluídas. Consultar [CARACTERIZACAO-SA00.md](CARACTERIZACAO-SA00.md). SA01.1 validada no CI 46552396819 (bcf8248). CI SA02.1 46552519045 falhou em um teste histórico porque o provedor fake esgotou as respostas na tentativa de reparo; o teste de resposta inválida agora oferece duas respostas inválidas (mesma asserção), e o novo teste de falha no reparo exige unavailable. Confirmar CI cumulativo de SA02.1/SA03.1; corrigir regressões. A12 já resolvido pela migration 009 (unicidade por conversa); novas prévias usam ID determinístico versionado e transação de resposta. Legado continua acessível exclusivamente pelo histórico autorizado, sem associação inferida. Não executar migration nova. Não marcar melhoria comportamental como concluída sem rodadas reais.
 
 Decisões documentais desta sessão: roadmap oficial mantém detalhes SA delegados (sem fila concorrente), PROGRESSO é estado único; histórico preservado com aviso; H-T020 explicitamente reaberta conforme revisão de 26/11; procedimento de testes incrementais prevalece sobre instrução histórica de testar no final. Limite de duas tentativas sem evidência nova é convenção de desenvolvimento; não altera orçamento do produto.

@@ -110,7 +110,10 @@ test('semantic interpreter uses strict structured outputs and charges the shared
  assert.equal(budget.completionTokens,30);
  assert.deepEqual(calls[0].response_format,SEMANTIC_TURN_FORMAT);
  assert.equal((await interpretSemanticTurn(null,input,new AgentBudget())).status,'disabled');
- assert.equal((await interpretSemanticTurn(scripted([assistant('{}')]),input,new AgentBudget())).status,'invalid');
+ // Both attempts must be structurally invalid to test the invalid outcome;
+ // exhaustion of the scripted provider would be a separate provider failure.
+ const invalid=await interpretSemanticTurn(scripted([assistant('{}'),assistant('{}')]),input,new AgentBudget());
+ assert.equal(invalid.status,'invalid');
  const exhausted=new AgentBudget({...DEFAULT_AGENT_LIMITS,maxSteps:0});
  assert.equal((await interpretSemanticTurn(scripted([]),input,exhausted)).status,'budget');
 });
