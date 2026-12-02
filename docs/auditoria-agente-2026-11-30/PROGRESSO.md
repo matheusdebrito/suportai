@@ -201,3 +201,18 @@ Relatório `test-results/support-eval-20261202-000444-59ace8e-ad0c10d3`, 7 turno
 - Procedimento curto: o gerador passou a propor cobertura `sufficient` com a única ação documentada (efeito desejado), mas a revisão independente voltou `schema_invalid` sem cobertura registrada — mesma causa do item anterior.
 - Diagnóstico: `parseCoverageReview`/`parsePlannedCoverageReview` passam a devolver categoria sanitizada de falha (`coverageParseFailure`) no trace, sem conteúdo de documento, para orientar a próxima rodada sem chamadas adicionais.
 - Financeiro: rodada 2 custou US$ 0,009894; acumulado US$ 0,048959; reservas pendentes US$ 0,0000032; saldo US$ 0,751041; nenhuma reserva em voo ao final.
+
+## Rodadas direcionadas 3 a 8 — cobertura e progresso
+
+Custo somado das rodadas 3–8: US$ 0,052441; todas com `complete: true` nos três relatórios, modelo `gpt-6-luna` e 12/12 no desafio de implicação de configuração.
+
+| Rodada | SHA | Resultado | Causa e correção |
+|---|---|---|---|
+| 3 | `8b57f70` | Telefone 5/5 exceto progresso do turno 2; curto em `documented_omission` | Orientação sobre fonte curta ainda influenciava o modo guiado; restringida e depois revertida. Contrato de cobertura passou a recusar lacuna sobre trecho já presente na proposta. |
+| 4 | `5c83ef7` | Telefone 1–2 e 5 com abstenção; gerador entregou o roteiro inteiro no modo guiado | Reversão da orientação de fonte curta e reforço de que a unidade não contém ressalva sobre a fonte. |
+| 5 | `5284f4d` | **Procedimento curto aprovado** (quatro asserções limpas, `completeProcedureVerified: true`); telefone 1–2 sem progresso | Gerador passou a declarar cobertura integral sem ressalva embutida. |
+| 6 | `d0a21db` | Regra rígida de progresso esgotou o reparo e gerou abstenção | Regra rígida substituída por preenchimento determinístico de `progress.next` quando a pergunta final é de resultado, usando o classificador já existente. |
+| 7 | `d8512d7` | Procedimento curto aprovado; telefone 1–2 com `partial_status_mismatch` | Veredito `accepted_partial` com status de cobertura do próprio modo era rejeitado duas vezes. Normalização tolerante, restrita ao modo, com prova de leitura/citação integral preservada para `procedure_complete`. |
+| 8 | `d3ee413` | Validação final da normalização e do preenchimento de progresso | — |
+
+Correções implementadas no período: `resolveResponsePlanDetailed` preenche `progress.next` em modo guiado quando a pergunta final é de resultado e o gerador omitiu o vínculo; `parseCoverageReview` mantém o contrato estrito e o runtime opta explicitamente por tolerar `accepted_partial` com status coerente ao modo; `documentedContentFullyPresent` refuta omissão já presente na proposta; testes determinísticos cobrem cada regra (`response-plan.test.ts`, `response-planning-integration.test.ts`, `agent-coverage-proof.test.ts`).
