@@ -387,3 +387,17 @@ test('LUNA-12: two actions in one sentence still require positive independent co
  const invalid=await verifyPlannedGrounding(provider(bad,[],true),'Tudo',full,snap,validatePlannedGrounding(full,snap,'Tudo'),1000,1000,()=>{},'Tudo',true);
  assert.deepEqual(invalid,{verdict:'uncertain',reason:'schema_invalid'});
 });
+test('a guided plan with a result question must bind the pending progress step',()=>{
+ const snap=new TurnEvidenceIndex().snapshot([source('A','Abra o painel.')]);
+ const id=snap.catalog[0].spans[0].id;
+ const raw={...proposal('Abra o painel.',[id]),units:[
+  {kind:'instruction',text:'Abra o painel.',refs:[id]},
+  {kind:'question',text:'Conseguiu abrir o painel?',refs:[]}],progress:null};
+ assert.equal(resolveResponsePlanDetailed(raw,snap).ok,true);
+ const guided=resolveResponsePlanDetailed(raw,snap,{guided:true});
+ assert.deepEqual(guided,{ok:false,reason:'invalid_question',unit:2});
+ const bound=resolveResponsePlanDetailed({...raw,progress:{previousResult:null,next:{instructionUnits:[1],questionUnit:2}}},snap,{guided:true});
+ assert.equal(bound.ok,true);
+ const instructionsOnly={...proposal('Abra o painel.',[id]),units:[{kind:'instruction',text:'Abra o painel.',refs:[id]}],progress:null};
+ assert.equal(resolveResponsePlanDetailed(instructionsOnly,snap,{guided:true}).ok,true);
+});

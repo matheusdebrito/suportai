@@ -437,7 +437,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
        let raw:unknown;
        try{raw=JSON.parse(proposedAnswer.function.arguments);}catch{failure='invalid_json';}
        let reviewSnapshot=snapshot;
-       let resolution:PlanResolution=resolveResponsePlanDetailed(raw,reviewSnapshot);
+       let resolution:PlanResolution=resolveResponsePlanDetailed(raw,reviewSnapshot,{guided:preference==='guided'});
        let proposed=resolution.ok?resolution.value:null;
        if(!resolution.ok){failure=raw===undefined?'invalid_json':resolution.reason;failedUnit=resolution.unit;referenceIssue=resolution.referenceIssue;}
        if(proposed){
