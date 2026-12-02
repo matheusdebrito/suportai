@@ -1,12 +1,13 @@
 import {chatModelParameters,configuredChatModel} from './llm.js';
 import {PROMPTS} from './agent-prompts.js';
+import {hasKnowledgeSecrets} from './credential-policy.js';
 import type OpenAI from 'openai';
 import type {AgentBudget} from './agent-budget.js';
 
 /** Material units already accepted by the scope/citation reviewer, but not
  * textually identical to their references. Never use conversation memory as
  * evidence for this second, narrower decision. */
-export type EntailmentUnit={unit:number;statement:string;quotes:readonly string[];sourceContext?:{title:string;versionNumber:number;historical:boolean}[]};
+export type EntailmentUnit={unit:number;statement:string;quotes:readonly string[];sourceContext?:readonly {title:string;versionNumber:number;historical:boolean;documentId?:string;versionId?:string}[]};
 // Compact, closed per-unit verdict: one value, no free-form reasoning or quoted secrets.
 export const entailmentIssues=['unsupported','uncertain','value_mismatch','invented_condition','state_mismatch','undocumented_action','unsupported_scope','insufficient_reference','invented_order'] as const;
 export type EntailmentIssue=typeof entailmentIssues[number];
@@ -23,7 +24,8 @@ export function sameDocumentedStatement(statement:string,quote:string):boolean{
 function validUnits(units:readonly EntailmentUnit[]):boolean{
  return units.length>0&&units.length<=20&&new Set(units.map(u=>u.unit)).size===units.length&&
   units.every(u=>Number.isInteger(u.unit)&&u.unit>=1&&u.unit<=20&&u.statement.trim().length>0&&u.statement.length<=3500&&
-   u.quotes.length>=1&&u.quotes.length<=3&&u.quotes.every(q=>typeof q==='string'&&q.trim().length>=4&&q.length<=240));
+   u.quotes.length>=1&&u.quotes.length<=3&&u.quotes.every(q=>typeof q==='string'&&q.trim().length>=4&&q.length<=240)&&
+   (u.sourceContext===undefined||(Array.isArray(u.sourceContext)&&u.sourceContext.length===u.quotes.length&&u.sourceContext.every(c=>c&&typeof c.title==='string'&&c.title.trim().length>0&&c.title.length<=500&&!hasKnowledgeSecrets(c.title)&&Number.isInteger(c.versionNumber)&&c.versionNumber>=1&&typeof c.historical==='boolean'))));
 }
 export function entailmentFormat(units:readonly EntailmentUnit[]){
  if(!validUnits(units))throw new Error('Invalid entailment units');

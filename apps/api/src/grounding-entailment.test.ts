@@ -45,3 +45,17 @@ test('categorical diagnostics preserve server unit identity and reject invented 
  assert.equal(parseEntailment({u2:'entailed',u4:'arbitrary explanation'},units),null);
  assert.equal(parseEntailment({u2:'entailed',u5:'state_mismatch'},units),null);
 });
+
+
+test('LUNA-13: source context is paired with its own quotation and malformed associations fail closed',async()=>{
+ const calls:any[]=[],budget=new AgentBudget();
+ const contexts=[{title:'Terminal fictício',versionNumber:2,historical:false},{title:'Rotina anterior',versionNumber:1,historical:true}];
+ const unit={unit:1,statement:'Confira o indicador do terminal.',quotes:['Confira o indicador.','Consulte a indicação anterior.'],sourceContext:contexts};
+ assert.equal((await reviewEntailment(provider('{"u1":"entailed"}',calls),budget,[unit])).status,'supported');
+ assert.deepEqual(JSON.parse(calls[0].messages[1].content)[0].sourceContext,contexts);
+ for(const sourceContext of [[contexts[0]],[...contexts,{...contexts[0]}],[{...contexts[0],title:'Senha padrão: valor-fixture'},contexts[1]]]){
+  const result=await reviewEntailment(provider('{"u1":"entailed"}',calls),budget,[{...unit,sourceContext}]);
+  assert.equal(result.status,'unavailable');assert.equal(result.attempted,false);
+ }
+ assert.equal(calls.length,1);
+});

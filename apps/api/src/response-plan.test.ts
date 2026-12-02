@@ -324,3 +324,15 @@ test('LUNA-07: mixed catalog constrains access-only references to server-rendere
  assert.ok(!facts.properties.refs.items.enum.includes(addressId));
  assert.deepEqual(address.properties.text.enum,['']);
 });
+
+
+test('LUNA-13: planned audit pairs each citation with the validated source identity',()=>{
+ const a=source('Terminal de testes','Confira a indicação.');
+ const b=source('Proteção de testes','Mantenha a proteção fechada.');
+ const snap=new TurnEvidenceIndex().snapshot([a,b]);
+ const resolved=resolveResponsePlan(proposal('Verifique a indicação e mantenha a proteção fechada.',snap.catalog.map(e=>e.spans[0].id)),snap)!;
+ const local=validatePlannedGrounding(resolved,snap,'Como inspeciono?');
+ assert.equal(local.result.verdict,'supported');
+ assert.deepEqual(local.entailmentUnits[0].quotes,[a.content,b.content]);
+ assert.deepEqual(local.entailmentUnits[0].sourceContext,[a,b].map(s=>({title:s.title,versionNumber:s.versionNumber,historical:false,documentId:s.documentId,versionId:s.versionId})));
+});

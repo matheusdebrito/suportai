@@ -183,7 +183,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  // the full independent review.
  const rejectedEntailmentUnits=new Set<string>();
  const entailmentUnitKey=(unit:import('./grounding-entailment.js').EntailmentUnit)=>
-   JSON.stringify([unit.statement.trim(),[...new Set(unit.quotes.map(q=>q.trim()))].sort()]);
+   JSON.stringify([unit.statement.trim(),[...new Set(unit.quotes.map((q,i)=>JSON.stringify([q.trim(),unit.sourceContext?.[i]??null])))].sort()]);
  const olderMemory=buildConversationMemory(history);
  const tryFallback=(reason:GroundingFailure|AgentStopReason):AgentOutput|null=>{
    const all=[...sources,...historicalSources];

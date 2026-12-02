@@ -103,7 +103,8 @@ function reviewClaims(question:string,answer:string,units:{text:string;end:numbe
   // A valid reference and matching numbers do not prove the full claim.
   // Hand nonliteral statements to a separate, bounded entailment review.
   if(entailmentUnits&&!references.some(ref=>sameDocumentedStatement(unit.text,ref.quote)))
-   entailmentUnits.push({unit:index+1,statement:unit.text,quotes:references.map(ref=>ref.quote)});
+   entailmentUnits.push({unit:index+1,statement:unit.text,quotes:references.map(ref=>ref.quote),
+    sourceContext:references.map(({source})=>({title:source.title,versionNumber:source.versionNumber,historical:source.historical===true,documentId:source.documentId,versionId:source.versionId}))});
   const labels=new Set<number>();
   for(const ref of references){
    let citation=cited.get(ref.id);
@@ -303,12 +304,6 @@ export function validatePlannedGrounding(resolved:ResolvedResponsePlan,snapshot:
  const result=reviewClaims(question,resolved.answer,resolved.units,snapshot.passages,claims,selection,entailmentUnits,diagnostic=>{literalDiagnostic=diagnostic;});
  if(result.verdict!=='supported')return {result,entailmentUnits:[],...(literalDiagnostic?{literalDiagnostic}:{})};
  if(result.unsupportedUnits||result.clarification)return fail('model_rejected');
- for(const unit of entailmentUnits){
-  unit.sourceContext=claims[unit.unit-1].refs.map(ref=>{
-   const source=snapshot.passages[ref.evidence-1].source;
-   return {title:source.title,versionNumber:source.versionNumber,historical:source.historical===true};
-  });
- }
  // Applicability and sufficiency are semantic decisions. Full-document
  // provenance is checked only when the independent review approves a complete procedure.
  return {result,entailmentUnits};
