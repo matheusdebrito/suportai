@@ -298,7 +298,7 @@ try {
         # Refuse to start a paid stage when the remaining balance cannot cover a
         # conservative reserve for the whole mode. Per-call reservations still
         # apply to every physical request during the run.
-        $minReserve = if ($TargetEpisodes) { 20000000 } elseif ($ConversationOnly) { 60000000 } else { 80000000 }
+        $minReserve = if ($TargetEpisodes) { 20000000 } elseif ($ConversationOnly) { 60000000 } else { 60000000 }
         if ($env:EVAL_MIN_RESERVE_NANO_USD -match '^[0-9]+$') { $minReserve = [int64]$env:EVAL_MIN_RESERVE_NANO_USD }
         $statusAtStartPath = Join-Path $reportDir 'ledger-status-start.json'
         $budget = Invoke-EvalBudget @('--assert-reserve', "$minReserve", '--status-file', $statusAtStartPath) 'budget-preflight.log'
