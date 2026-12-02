@@ -282,3 +282,21 @@ Execução `test-results/support-eval-20261202-012641-7be66d9-b2e1ab74`, mesmo p
 Tentativa adicional `69d57a9` (pergunta de fechamento com uma única verificação) mediu piora no episódio isolado da impressora (5 falhas) e foi revertida em `c42a9e2`, mantendo o candidato funcionalmente idêntico ao SHA medido (`git diff 7be66d9 HEAD -- apps scripts` mostra apenas o fixture de teste corrigido). CI verde em `c42a9e2`.
 
 Estado do gate: **bloqueado** pelas falhas da impressora. Acumulado final US$ 0,262644; saldo US$ 0,537356; 1.206 chamadas reconciliadas. Sem merge, sem deploy, sem novo ledger.
+
+## Prova literal do passo guiado e vínculo de progresso (SHAs aabf94e e f39bc30)
+
+Continuação da estabilização com duas correções determinísticas, ambas com regressões e CI verde:
+
+1. `aabf94e` — **prova literal**: uma resposta guiada composta apenas por sentenças documentadas, na ordem das citações, é literal; a fonte instrui aquelas palavras, então uma incerteza de aplicabilidade não a anula e a unidade não precisa do auditor de implicação (`literalComposition`, preservando ordem e caixa). Paráfrases continuam bloqueadas. O vínculo de progresso passou a cobrir qualquer pergunta final guiada (a pergunta concreta de pré-condição não era reconhecida pelo classificador anterior).
+2. `f39bc30` — **vínculo inutilizável é substituído**: se o gerador emite `progress.next` apontando para unidade inexistente, o servidor valida contra as unidades resolvidas e reconstrói o vínculo com as ações documentadas e a pergunta final, em vez de perder o fio guiado (`invalid_progress_relation` eliminado nas execuções seguintes).
+
+Medições:
+
+| Execução | Resultado |
+|---|---|
+| `support-eval-20261202-014504-aabf94e-88a3522b` | `ris-erp-switch-resume` **aprovado** (6 turnos, sem falhas); impressora ainda absteve com `model_uncertain` e `invalid_progress_relation` |
+| `support-eval-20261202-014943-f39bc30-9703b7ad` | impressora: vínculo corrigido, tentativa 1 **aceita pelo revisor** (aplicabilidade resolvida pela prova literal) mas auditoria rejeitou a unidade combinada como `invented_order` ("…e confira…; em seguida, feche a tampa"); tentativa 2 com sentenças literais foi marcada `uncertain` por unidade e a pergunta final era composta. `ris-erp-switch-resume:2` voltou a falhar em 4 marcadores suplementares. |
+
+Diagnóstico final: o bloqueio remanescente da impressora não é mais estrutura de plano nem vínculo de progresso; é (i) rejeição correta de uma unidade que combina sentenças com conectivo de ordem não documentado, (ii) incerteza por unidade do revisor sobre sentenças literais e (iii) pergunta final composta. Resolver isso exige decisão de produto: permitir que o servidor **reconstrua a unidade com as sentenças literais e a submeta a nova revisão independente** (custo adicional por turno, sem aprovação automática) ou aceitar a abstenção nesse cenário. Nenhuma das duas foi aplicada sem decisão.
+
+Financeiro: acumulado US$ 0,290425; saldo US$ 0,509575; 1.320 chamadas reconciliadas; 1 reserva não reconciliada de US$ 0,0000032. Sem merge e sem deploy.
