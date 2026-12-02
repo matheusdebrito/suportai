@@ -360,3 +360,25 @@ Leitura técnica: as correções determinísticas eliminaram classes inteiras de
 O conjunto de falhas **muda de episódio entre rodadas** com o mesmo código de verificação e falhas determinísticas já corrigidas. A leitura é que o resíduo é dominado por variância do gerador (temperatura 0,2, 31 turnos), não por uma classe determinística remanescente: corrigir um turno desloca a falha para outro. Com ~90–95% de acerto por turno, a probabilidade de uma rodada integral 100% verde é baixa — o gate de "uma rodada tudo verde" pode ser estatisticamente inalcançável sem mudar o critério para rodadas comparáveis com limiar (previsto no §19) ou reduzir a variância (mudança de produto).
 
 Custo acumulado US$ 0,475137; saldo US$ 0,324863; nenhuma reserva em voo.
+
+## Rodadas integrais 6 a 8 e consolidação da variância
+
+- `b55dcd8` (calibração da reserva de preflight para US$ 0,08, com teto rígido inalterado): 2 primárias (Nimbo 2), 2 comportamentais (impressora 2), 4 suplementares (RIS 6). Custo US$ 0,040447.
+- `f0866eb` (vínculo de relato curto ao passo pendente): 2 primárias (impressora 1), 2 comportamentais (impressora 1–2), 10 suplementares (impressora 2–3, RIS 2 e 6). Custo US$ 0,040128.
+- `3eaaea2`: bloqueado **antes de qualquer chamada paga** pelo preflight (`Saldo insuficiente… reserva necessária US$ 0,350000`), confirmando que o controle financeiro impede gasto não autorizado. A reserva foi recalibrada para o custo medido (0,04), mantendo o teto por requisição.
+
+Consolidado de oito rodadas integrais (mesmo protocolo, código de verificação evoluindo por correções determinísticas e regressões):
+
+| SHA | Primárias | Comportamentais | Suplementares | Episódios |
+|---|---|---|---|---|
+| `7fbd151` | 3 | 3 | 0 | impressora, Nimbo |
+| `7be66d9` | 2 | 4 | 4 | impressora, RIS |
+| `8bfcca2` | 4 | 2 | 9 | impressora, RIS |
+| `86494af` | 3 | 0 | 3 | Nimbo, configuração |
+| `c6dbcad` | 7 | 3 | 4 | RIS, Nimbo, scanner, revogado |
+| `b55dcd8` | 2 | 2 | 4 | Nimbo, impressora, RIS |
+| `f0866eb` | 2 | 2 | 10 | impressora, RIS |
+
+Nenhuma rodada reproduz o conjunto de falhas da anterior; os turnos que falham mudam mesmo com as classes determinísticas já fechadas (fechamento guiado, vínculo de progresso, literalidade, incerteza por unidade, ordem/conectivo, omissão documentada, relato curto). O resíduo é variância do gerador em 31 turnos. Enquanto o critério de gate exigir uma rodada única 100% verde, a probabilidade de aprovação é baixa (~0,9^31). O critério previsto no §19 (três rodadas comparáveis com limiar) ou a redução de variância são as saídas; ambas exigem decisão do responsável.
+
+Financeiro final desta etapa: reconciliado US$ 0,525709; pré-missão US$ 0,030000; comprometido **US$ 0,555713**; saldo **US$ 0,244287**; 2.714 chamadas; 1 reserva não reconciliada de US$ 0,0000032. Sem merge e sem deploy.
