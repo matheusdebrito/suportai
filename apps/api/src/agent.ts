@@ -59,7 +59,7 @@ export function plannedRecoveryInstruction(reason:GroundingFailure,issue?:Ground
  * when the rebuilt text is not literal). Nothing is approved by this step. */
 function literalUnitRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot,
  diagnostics:readonly {unit:number;issue:string}[]):{operation:string;coverage:ResponsePlan['coverage'];units:PlannedUnit[];progress:null}|null{
- const rebuildable=new Set(['invented_order','unsupported','unsupported_scope','insufficient_reference']);
+ const rebuildable=new Set(['invented_order','unsupported','unsupported_scope','insufficient_reference','uncertain']);
  const located=(ref:string)=>{
   const entry=snapshot.entries.get(ref);if(!entry)return null;
   const catalog=snapshot.catalog[entry.passage-1];
@@ -620,8 +620,12 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
              const rebuilt=literalGapCompletion(proposed!,reviewSnapshot,reviewDimensions.coverageReview.gaps??[]);
              if(rebuilt){literalRebuildAttempted=true;literalRebuild=rebuilt;rejectedPlanFingerprint=undefined;}
             }
-            if(failure==='entailment_rejected'&&!literalRebuildAttempted&&lastEntailmentDiagnostics.length){
-             const rebuilt=literalUnitRebuild(proposed!,reviewSnapshot,lastEntailmentDiagnostics);
+            const rejectionDiagnostics=[...lastEntailmentDiagnostics,...unitReviewRepair];
+            const globalLiteralRebuild=(failure==='model_rejected'||failure==='model_uncertain')&&!rejectionDiagnostics.length;
+            const rebuildInput=globalLiteralRebuild?proposed!.plan.units.map((unit,index)=>({unit:index+1,issue:'uncertain'}))
+             .filter((entry)=>proposed!.plan.units[entry.unit-1]?.kind!=='question'):rejectionDiagnostics;
+            if((failure==='entailment_rejected'||failure==='model_uncertain'||failure==='model_rejected')&&!literalRebuildAttempted&&rebuildInput.length){
+             const rebuilt=literalUnitRebuild(proposed!,reviewSnapshot,rebuildInput);
              if(rebuilt){literalRebuildAttempted=true;literalRebuild=rebuilt;rejectedPlanFingerprint=undefined;}
             }
          }

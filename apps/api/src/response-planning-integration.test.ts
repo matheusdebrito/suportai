@@ -562,6 +562,25 @@ test('a short negative reply is bound to the pending step even without a model r
  assert.equal(out.progress?.reports[0]?.outcome,'reported_failure');
  assert.equal(out.progress?.reports[0]?.quote,'não consegui');
 });
+test('a rejected paraphrase is rebuilt from its cited span in guided service',async()=>{
+ const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';
+ const doc=source('Impressora de etiquetas de laboratório',line,true);
+ const out=await respond(actor,randomUUID(),'Preciso configurar uma impressora de etiquetas de laboratório',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Configurar a impressora',coverage:'sufficient',units:[
+   {kind:'instruction',text:'A calibração documentada é para impressoras do laboratório de testes.',refs:[catalog(req)[0].spans[0].id]},
+   {kind:'question',text:'A impressora pertence ao laboratório de testes?',refs:[]}],progress:null}),
+  req=>assistant({coverageReview:{status:'not_assessed',gaps:[]},applicability:'applicable',scope:'matched',decision:'wrong_scope',
+   unitReviews:{u1:'relevant',u2:'relevant'}}),
+  req=>{
+   const data=JSON.parse(req.messages[1].content);
+   assert.equal(data.units[0].text,line);
+   return review(req);
+  }
+ ],callsOf()),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(10),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.match(out.answer,/Antes da calibração, confirme que a impressora pertence ao laboratório de testes\./);
+ assert.equal(out.progress?.pending?.question,'A impressora pertence ao laboratório de testes?');
+});
 test('a guided literal precondition is not blocked by applicability uncertainty',async()=>{
  const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';
  const doc=source('Impressora de etiquetas de laboratório',line,true);
