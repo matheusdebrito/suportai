@@ -616,6 +616,17 @@ test('a plan that ignores progress does not erase the pending guided step',async
  assert.equal(out.metrics?.stopReason,'answered');
  assert.equal(out.progress?.pending?.question,'A impressora pertence ao laboratório de testes?');
 });
+test('the generation temperature is fixed outside evaluation and bounded inside it',async()=>{
+ const {generationTemperature,AGENT_GENERATION_TEMPERATURE}=await import('./agent.js');
+ assert.equal(generationTemperature({}),AGENT_GENERATION_TEMPERATURE);
+ assert.equal(generationTemperature({EVAL_GENERATION_TEMPERATURE:''}),AGENT_GENERATION_TEMPERATURE);
+ assert.equal(generationTemperature({EVAL_GENERATION_TEMPERATURE:'0'}),0);
+ assert.equal(generationTemperature({EVAL_GENERATION_TEMPERATURE:'0.0'}),0);
+ assert.equal(generationTemperature({EVAL_GENERATION_TEMPERATURE:'2'}),AGENT_GENERATION_TEMPERATURE);
+ assert.equal(generationTemperature({EVAL_GENERATION_TEMPERATURE:'-1'}),AGENT_GENERATION_TEMPERATURE);
+ assert.equal(generationTemperature({EVAL_GENERATION_TEMPERATURE:'abc'}),AGENT_GENERATION_TEMPERATURE);
+ assert.equal(generationTemperature({EVAL_GENERATION_TEMPERATURE:'1'}),1);
+});
 test('a guided literal precondition is not blocked by applicability uncertainty',async()=>{
  const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';
  const doc=source('Impressora de etiquetas de laboratório',line,true);

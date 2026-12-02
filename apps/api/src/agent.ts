@@ -30,6 +30,16 @@ import {semanticContext,semanticDecisionData,semanticPreference,responseGoalOf,t
 import {reviewDialogueReply,neutralQuestionCandidate} from './dialogue-review.js';
 import {fullDocumentPassage,TurnEvidenceIndex,composeGroundedAnswerToolFor,resolveResponsePlanDetailed,type PlanResolution,type ReferenceIssue,type ResponsePlan,type EvidenceSnapshot,type ResolvedResponsePlan,type PlannedUnit} from './response-plan.js';
 export const AGENT_GENERATION_TEMPERATURE=0.2;
+/** Evaluation-only override. Production keeps the fixed temperature; a real
+ * evaluation may request 0 to reduce sampling variance. The value is bounded
+ * to the model contract and an invalid value falls back to the default. */
+export function generationTemperature(env:Record<string,string|undefined>=process.env):number{
+ const raw=env.EVAL_GENERATION_TEMPERATURE;
+ if(raw===undefined||raw==='')return AGENT_GENERATION_TEMPERATURE;
+ if(!/^(?:0(?:\.\d+)?|1(?:\.0+)?)$/.test(raw))return AGENT_GENERATION_TEMPERATURE;
+ const value=Number(raw);
+ return Number.isFinite(value)&&value>=0&&value<=1?value:AGENT_GENERATION_TEMPERATURE;
+}
 
 const tools:OpenAI.Chat.Completions.ChatCompletionTool[]=[
  {type:'function',function:{name:'search_knowledge',description:'Busca artigos e PDFs publicados e autorizados para responder perguntas internas.',parameters:{type:'object',properties:{query:{type:'string'}},required:['query'],additionalProperties:false}}},
@@ -484,7 +494,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      completion={choices:[{message:{role:'assistant',content:null,tool_calls:[{id:'literal-rebuild',type:'function',function:{name:'compose_grounded_answer',arguments:JSON.stringify(rebuilt)}}]},finish_reason:'tool_calls'}],usage:{prompt_tokens:0,completion_tokens:0}} as unknown as OpenAI.Chat.Completions.ChatCompletion;
    }else try {
      completion=await provider.chat.completions.create({
-       ...chatModelParameters(configuredChatModel(),turnBudget.maxTokens,AGENT_GENERATION_TEMPERATURE),
+       ...chatModelParameters(configuredChatModel(),turnBudget.maxTokens,generationTemperature()),
        messages:requestMessages,
        tools:availableTools,tool_choice:toolChoice,...(planningAvailable?{parallel_tool_calls:false}:{})
      },{...evalCall({timeout:turnBudget.timeoutMs,maxRetries:0,signal:AbortSignal.timeout(turnBudget.timeoutMs),evalOperation:'generation'})});

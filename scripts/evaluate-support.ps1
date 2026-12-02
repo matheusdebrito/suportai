@@ -14,7 +14,8 @@ param(
     [string]$BaselineReport,
     [string]$ChatModel = '',
     [string]$TargetEpisodes = '',
-    [ValidateRange(1,3)][int]$Rounds = 1
+    [ValidateRange(1,3)][int]$Rounds = 1,
+    [switch]$Deterministic
 )
 $ErrorActionPreference = 'Stop'
 # Native nonzero exit codes are handled explicitly, including on PowerShell 7.
@@ -56,6 +57,7 @@ $summary = [ordered]@{
     automatedChecksPassed = $false
     humanReview = 'pending'
     humanReviewDeferral = 'authorized_for_post_merge'
+    deterministicTemperature = [bool]$Deterministic
     financial = $null
     status = 'failed'
 }
@@ -284,6 +286,7 @@ try {
         EVAL_SPEND_MISSION_ID = 'suportai-estabilizacao-luna-2026-12'
         EVAL_CALL_SHA = $commit
         EVAL_CALL_SCENARIO = $summary.mode
+        EVAL_GENERATION_TEMPERATURE = $(if ($Deterministic) { '0' } else { '' })
     }
     foreach ($name in $settings.Keys) { Set-EvalEnv $name $settings[$name] }
     Require-Success (Invoke-Logged $npm @('run','db:migrate') 'migrate.log') 'migrate'
