@@ -122,6 +122,16 @@ export type ReferenceIssue='unknown_id'|'unavailable_id'|'duplicate_id'|'too_man
 export type PlanResolution={ok:true;value:ResolvedResponsePlan;memoryIssue?:'malformed_progress'}|{ok:false;reason:PlanFailure;unit?:number;referenceIssue?:ReferenceIssue};
 /** Guided plans must bind the pending result question to a progress step. */
 export type PlanResolutionOptions={guided?:boolean;progressRequired?:boolean};
+/** A progress binding is only usable when it points at the final question and
+ * at documented action units before it. An unusable binding is metadata, not
+ * content: the server replaces it instead of losing the guided thread. */
+function validNextStep(next:{instructionUnits:number[];questionUnit:number}|null|undefined,units:PlannedUnit[]):boolean{
+ if(!next)return false;
+ if(next.questionUnit!==units.length||units[next.questionUnit-1]?.kind!=='question')return false;
+ if(!Array.isArray(next.instructionUnits)||!next.instructionUnits.length)return false;
+ return next.instructionUnits.every(index=>Number.isInteger(index)&&index>=1&&index<next.questionUnit&&
+  ['current','instruction'].includes(units[index-1]?.kind??''));
+}
 /** Validate structure, not meaning. Quarantine optional memory metadata. */
 export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapshot,options:PlanResolutionOptions={}):PlanResolution{
  const fail=(reason:PlanFailure,unit?:number,referenceIssue?:ReferenceIssue):PlanResolution=>({ok:false,reason,...(unit===undefined?{}:{unit}),...(referenceIssue?{referenceIssue}:{})});
@@ -188,7 +198,7 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
  // server completes the metadata it omitted: the binding is still validated
  // structurally and judged by the independent reviewer.
  let progressValue=parsedProgress??null;
- if(options.guided&&questionUnit&&facts>0&&!progressValue?.next){
+ if(options.guided&&questionUnit&&facts>0&&!validNextStep(progressValue?.next,units)){
   const instructionUnits=unitKinds.map((kind,index)=>['current','instruction'].includes(kind)?index+1:0).filter(index=>index>0);
   if(instructionUnits.length)progressValue={previousResult:progressValue?.previousResult??null,next:{instructionUnits,questionUnit:questionUnit}};
  }
