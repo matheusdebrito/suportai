@@ -398,4 +398,9 @@ test('a guided result question receives the progress binding the generator omitt
  assert.deepEqual(guided.ok?guided.value.plan.progress:null,{previousResult:null,next:{instructionUnits:[1],questionUnit:2}});
  const plain=resolveResponsePlanDetailed(raw,snap);
  assert.equal(plain.ok?plain.value.plan.progress:null,null);
+ const withoutQuestion=resolveResponsePlanDetailed({...proposal('Abra o painel.',[id]),units:[
+  {kind:'instruction',text:'Abra o painel.',refs:[id]}],progress:null},snap,{guided:true,progressRequired:true});
+ assert.deepEqual(withoutQuestion,{ok:false,reason:'invalid_question',unit:1});
+ assert.equal(resolveResponsePlanDetailed({...proposal('Abra o painel.',[id]),units:[
+  {kind:'instruction',text:'Abra o painel.',refs:[id]}],progress:null},snap,{guided:true}).ok,true);
 });

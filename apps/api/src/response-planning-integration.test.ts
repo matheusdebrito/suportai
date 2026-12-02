@@ -320,7 +320,9 @@ test('unrepaired independent scope mismatch is reported for safe persistence',as
  const doc=source('Painel','Abra o painel.');
  const calls:any[]=[];
  const output=await respond(actor,randomUUID(),'O terminal não emite etiquetas.',[],scripted([
-  req=>plan(doc.content,[catalog(req)[0].spans[0].id]),
+  req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',units:[
+   {kind:'instruction',text:'Abra o painel.',refs:[catalog(req)[0].spans[0].id]},
+   {kind:'question',text:'Conseguiu abrir o painel?',refs:[]}],progress:null}),
   req=>review(req,'wrong_scope')
  ],calls),async()=>[doc],{semantic:decision({route:'existing',investigationId:randomUUID(),mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(3),verifyEvidence:true});
  assert.equal(output.metrics?.unresolvedScope,true);
@@ -438,6 +440,27 @@ test('LUNA-14: independent review rejects unjustified repetition despite a posit
  assert.equal(answer.metrics?.unitReviewDiagnostics?.[0]?.units[0]?.issue,'repeated_completed_step');
  assert.deepEqual(previous.reports,[]);
 });
+test('a guided plan without the closing question is repaired, never delivered',async()=>{
+ const doc=source('Telefone de laboratório','Configuração do telefone de laboratório.\n1. Consulte o IP no menu Status.\n2. Abra o IP no navegador.',true);
+ const calls:any[]=[];
+ const out=await respond(actor,randomUUID(),'Preciso configurar um telefone de laboratório',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Configurar o telefone de laboratório',coverage:'sufficient',units:[
+   {kind:'instruction',text:'Consulte o IP no menu Status e abra esse IP no navegador.',refs:[catalog(req)[0].spans[1].id,catalog(req)[0].spans[2].id]}],progress:null}),
+  req=>{
+   const repair=JSON.parse(req.messages.findLast((m:any)=>m.role==='tool').content);
+   assert.equal(repair.reason,'invalid_question');
+   assert.match(repair.note,/não entregue o roteiro completo/);
+   return tool('compose_grounded_answer',{operation:'Configurar o telefone de laboratório',coverage:'sufficient',units:[
+    {kind:'instruction',text:'Consulte o IP no menu Status e abra esse IP no navegador.',refs:[catalog(req)[0].spans[1].id,catalog(req)[0].spans[2].id]},
+    {kind:'question',text:'Conseguiu abrir a interface do telefone no navegador?',refs:[]}],progress:null});
+  },
+  req=>review(req),
+  ()=>assistant({u1:'entailed'})
+ ],calls),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.progress?.pending?.question,'Conseguiu abrir a interface do telefone no navegador?');
+ assert.match(out.answer,/Conseguiu abrir a interface do telefone no navegador\?/);
+});
 test('a guided turn is not blocked by a documented omission about future steps',async()=>{
  const doc=source('RIS','Pesquise o paciente fictício.\nAbra a engrenagem.\nSelecione Cadastro.',true);
  const calls:any[]=[];
@@ -473,7 +496,11 @@ test('a partial verdict that declares the mode coverage is not turned into an ar
  for(const [mode,status] of [['guided','turn_sufficient'],['complete','procedure_complete']] as const){
   const calls:any[]=[];
   const out=await respond(actor,randomUUID(),'Como inspeciono?',[],scripted([
-   req=>plan('Confira a luz de estado.',[catalog(req)[0].spans[0].id]),
+   req=>mode==='guided'
+    ?tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',units:[
+      {kind:'instruction',text:'Confira a luz de estado.',refs:[catalog(req)[0].spans[0].id]},
+      {kind:'question',text:'O que aparece na luz de estado agora?',refs:[]}],progress:null})
+    :plan('Confira a luz de estado.',[catalog(req)[0].spans[0].id]),
    req=>assistant({coverageReview:{status,gaps:[]},applicability:'applicable',scope:'matched',decision:'accepted_partial',
     unitReviews:Object.fromEntries(JSON.parse(req.messages[1].content).units.map((_:unknown,i:number)=>['u'+(i+1),'relevant']))}),
    ()=>assistant({u1:'entailed'})

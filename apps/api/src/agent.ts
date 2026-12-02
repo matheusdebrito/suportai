@@ -46,7 +46,7 @@ export function plannedRecoveryInstruction(reason:GroundingFailure,issue?:Ground
  if(reason==='mixed_terminal_calls')return 'Use apenas uma chamada terminal isolada; não misture composição com outras ferramentas.'+end;
  if(reason==='invalid_plan_shape'||reason==='invalid_plan_unit'||reason==='invalid_json'||reason==='schema_invalid'||reason==='plan_required')return 'Refaça a proposta no schema da ferramenta, com unidades de uma linha e campos obrigatórios; use progress null se não houver relato elegível.'+end;
  if(reason==='invalid_reference'||reason==='missing_reference'||reason==='fabricated_citation')return 'Use o catálogo atual: para cada ação ou afirmação com suas condições, uma unidade sem numeração e até três IDs de spans distintos. Para um roteiro, emita várias unidades; não trunque os IDs de uma afirmação nem omita restrições. Nunca use ID de documento, versão ou span antigo.'+end;
- if(reason==='invalid_question')return 'Formule uma pergunta final neutra, pertinente e separada. Se for pergunta de resultado, vincule progress.next à ação recomendada e ao índice da pergunta; se não houver ação acompanhável, use apenas esclarecimento indispensável. Não peça segredos.'+end;
+ if(reason==='invalid_question')return 'Em atendimento guiado, entregue a próxima ação documentada e uma única pergunta final sobre o resultado dela; não entregue o roteiro completo nem encerre sem pergunta. Formule uma pergunta final neutra, pertinente e separada. Se for pergunta de resultado, vincule progress.next à ação recomendada e ao índice da pergunta; se não houver ação acompanhável, use apenas esclarecimento indispensável. Não peça segredos.'+end;
  if(reason==='model_uncertain')return 'Identifique a dúvida material indicada em reviewDimensions e unitReviewRepair. Se faltar condição indispensável, pergunte o detalhe discriminante; se não faltar, corrija escopo e referências da unidade. Não repita proposta idêntica sem evidência nova.'+end;
  if(issue==='wrong_scope'||reason==='conflicting_evidence')return 'Reavalie objetivo, modo e aplicabilidade. Corrija especificamente as unidades indicadas em unitReviewRepair; não combine operações independentes. Se alternativas forem incompatíveis e faltar contexto, pergunte somente o detalhe discriminante; não repita procedimentos de alternativas.'+end;
  if(reason==='incomplete_procedure')return 'Examine reviewDimensions.coverageReview: corrija a omissão material indicada pelos spans atuais ou leia a passagem integral indicada; em knowledge_gap, não invente etapa. Nomeie a operação inteira solicitada que a fonte documenta, não apenas seu início. Abra a fonte vigente integral se necessário ou informe a lacuna real.'+end;
@@ -437,7 +437,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
        let raw:unknown;
        try{raw=JSON.parse(proposedAnswer.function.arguments);}catch{failure='invalid_json';}
        let reviewSnapshot=snapshot;
-       let resolution:PlanResolution=resolveResponsePlanDetailed(raw,reviewSnapshot,{guided:preference==='guided'});
+       let resolution:PlanResolution=resolveResponsePlanDetailed(raw,reviewSnapshot,{guided:preference==='guided',progressRequired:!!semantic&&responseGoalOf(semantic)==='guided'});
        let proposed=resolution.ok?resolution.value:null;
        if(!resolution.ok){failure=raw===undefined?'invalid_json':resolution.reason;failedUnit=resolution.unit;referenceIssue=resolution.referenceIssue;}
        if(proposed){

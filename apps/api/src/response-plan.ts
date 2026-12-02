@@ -121,7 +121,7 @@ export type PlanFailure='invalid_plan_shape'|'invalid_plan_unit'|'invalid_questi
 export type ReferenceIssue='unknown_id'|'unavailable_id'|'duplicate_id'|'too_many_refs'|'invalid_id_type'|'question_has_refs';
 export type PlanResolution={ok:true;value:ResolvedResponsePlan;memoryIssue?:'malformed_progress'}|{ok:false;reason:PlanFailure;unit?:number;referenceIssue?:ReferenceIssue};
 /** Guided plans must bind the pending result question to a progress step. */
-export type PlanResolutionOptions={guided?:boolean};
+export type PlanResolutionOptions={guided?:boolean;progressRequired?:boolean};
 /** Validate structure, not meaning. Quarantine optional memory metadata. */
 export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapshot,options:PlanResolutionOptions={}):PlanResolution{
  const fail=(reason:PlanFailure,unit?:number,referenceIssue?:ReferenceIssue):PlanResolution=>({ok:false,reason,...(unit===undefined?{}:{unit}),...(referenceIssue?{referenceIssue}:{})});
@@ -180,9 +180,13 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
  }
  if(!facts)return fail('no_supported_claim');
  // Guided service ends with the next action and one concrete question about
- // its result. When the generator emits that question without the progress
- // binding, the server completes the metadata it omitted: the binding is still
- // validated structurally and judged by the independent reviewer.
+ // its result. A guided answer without that question cannot persist the pending
+ // step, so the user has nothing to report and the investigation loses its
+ // thread. The plan is repaired instead of delivered.
+ if(options.progressRequired&&raw.coverage==='sufficient'&&!questionUnit)return fail('invalid_question',raw.units.length);
+ // When the generator emits the question without the progress binding, the
+ // server completes the metadata it omitted: the binding is still validated
+ // structurally and judged by the independent reviewer.
  let progressValue=parsedProgress??null;
  if(options.guided&&questionUnit&&facts>0&&!progressValue?.next&&safeProgressQuestion(questionText)){
   const instructionUnits=unitKinds.map((kind,index)=>['current','instruction'].includes(kind)?index+1:0).filter(index=>index>0);
