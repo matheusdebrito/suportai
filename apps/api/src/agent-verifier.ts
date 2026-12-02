@@ -18,7 +18,7 @@ export type GroundingResult={verdict:'supported';answer:string;sources:Source[];
  {verdict:'unsupported'|'uncertain'|'conflict';reason:GroundingFailure;issue?:GroundingReviewIssue};
 export type LiteralIssue='unsupported_ip'|'unsupported_url'|'unsupported_number'|'unsupported_configuration_field'|'access_note_action_or_value'|'unsafe_source';
 export type LiteralDiagnostic={unit:number;issue:LiteralIssue};
-export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;coverageParseFailure?:string;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
+export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;coverageParseFailure?:string;coverageLocallyComplete?:boolean;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
 const rejected=(reason:GroundingFailure,verdict:'unsupported'|'uncertain'|'conflict'='unsupported',issue?:GroundingReviewIssue):GroundingResult=>({verdict,reason,...(issue&&issue!=='none'?{issue}:{})});
 type Passage={source:Source;text:string};
 const segmenter=new Intl.Segmenter('pt-BR',{granularity:'sentence'});
@@ -309,6 +309,46 @@ export function validatePlannedGrounding(resolved:ResolvedResponsePlan,snapshot:
  // provenance is checked only when the independent review approves a complete procedure.
  return {result,entailmentUnits};
 }
+function normalizeCoverageText(value:string):string{
+ return value.normalize('NFKC').replace(/\s+/g,' ').trim().toLowerCase();
+}
+
+/**
+ * Local proof that no documented content was omitted: every sentence of every
+ * fully read and cited current document appears literally in the proposal.
+ * This is a sufficient condition only; it never approves vague paraphrases and
+ * never overrides applicability, scope, safety or entailment.
+ */
+export function documentedContentFullyPresent(resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot):boolean{
+ const proposal=normalizeCoverageText(resolved.plan.units.map(unit=>unit.text).join(' '));
+ if(!proposal)return false;
+ const versionIds=new Set<string>();
+ for(const unit of resolved.plan.units){
+  for(const ref of unit.refs){
+   const entry=snapshot.entries.get(ref);
+   if(!entry)continue;
+   const candidate=snapshot.passages[entry.passage-1];
+   const catalogEntry=snapshot.catalog[entry.passage-1];
+   if(!candidate||!catalogEntry)continue;
+   if(candidate.source.completeDocument&&candidate.source.ordinal===-1&&!candidate.source.historical&&
+      !catalogEntry.historical&&!catalogEntry.accessOnly)versionIds.add(candidate.source.versionId);
+  }
+ }
+ if(!versionIds.size)return false;
+ const checked=new Set<string>();
+ for(const passage of snapshot.passages){
+  const source=passage.source;
+  if(!versionIds.has(source.versionId)||checked.has(source.versionId))continue;
+  checked.add(source.versionId);
+  const fragments=source.content.split(/[\r\n.;:]+/)
+   .map(fragment=>normalizeCoverageText(fragment.replace(/^[-*\d)\s]+/,'')))
+   .filter(fragment=>fragment.length>=8);
+  if(!fragments.length)return false;
+  if(!fragments.every(fragment=>proposal.includes(fragment)))return false;
+ }
+ return checked.size>0;
+}
+
 export async function verifyPlannedGrounding(provider:OpenAI,question:string,resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot,
  local:ReturnType<typeof validatePlannedGrounding>,timeoutMs:number,maxTokens:number,
  onUsage:(usage:{prompt_tokens?:number|null;completion_tokens?:number|null}|undefined)=>void,context:string,requireComplete:boolean,onTrace?:(trace:VerificationTrace)=>void,previousProgress?:import('./investigation-progress.js').InvestigationProgress,nextProgress?:import('./investigation-progress.js').InvestigationProgress,reviewContext?:{mode:'direct'|'guided'|'adaptive'|'complete';repairReportedResult?:NonNullable<import('./investigation-progress.js').ProgressProposal['previousResult']>}):Promise<GroundingResult>{
@@ -343,10 +383,23 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   let coverageParseFailure:string|undefined;
   const parsed=parsePlannedCoverageReview(raw,resolved.plan.units.length,snapshot,requireComplete,fullEvidence,reason=>{coverageParseFailure=reason;});
   if(!parsed){onTrace?.({localFailure:'schema_invalid',...(coverageParseFailure?{coverageParseFailure}:{})});return rejected('schema_invalid','uncertain');}
-  const {review,diagnostics,coverage}=parsed;
-  onTrace?.({coverageReview:coverage});
+  const {review,diagnostics}=parsed;
+  let coverage=parsed.coverage;
+  let coverageLocallyComplete=false;
+  // A documented omission is a claim about content the answer left out. When the
+  // server can prove that every sentence of the fully read and cited current
+  // document is literally present in the proposal, nothing documented is
+  // omitted: the claim is refuted by its own evidence. Other dimensions remain
+  // independent and every unit is still audited for entailment.
+  if(review.decision==='missing_coverage'&&coverage.status==='documented_omission'&&requireComplete&&fullEvidence&&fullCitations&&
+     documentedContentFullyPresent(resolved,snapshot)){
+   coverage={status:'procedure_complete',gaps:[]};
+   coverageLocallyComplete=true;
+  }
+  onTrace?.({coverageReview:coverage,...(coverageLocallyComplete?{coverageLocallyComplete}:{})});
   if(diagnostics.length)onTrace?.({unitReviewDiagnostics:diagnostics});
-  const decision=review.decision;
+  let decision=review.decision;
+  if(coverageLocallyComplete)decision='accepted';
   onTrace?.({applicability:review.applicability,scope:review.scope,...(requireComplete?{allFullDocumentsRead:fullEvidence,allFullDocumentsCited:fullCitations}:{})});
   if(decision!=='accepted'&&decision!=='accepted_partial'){
    const verdict=decision==='unresolved_conflict'?'conflict':decision==='uncertain'?'uncertain':'unsupported';
