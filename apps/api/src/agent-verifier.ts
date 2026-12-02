@@ -423,13 +423,16 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   let coverage=parsed.coverage;
   let coverageLocallyComplete=false;
   if(guidedOmissionDowngraded)onTrace?.({guidedOmissionDowngraded:true});
-  // A documented omission is a claim about content the answer left out. When the
-  // server can prove that every sentence of the fully read and cited current
-  // document is literally present in the proposal, nothing documented is
-  // omitted: the claim is refuted by its own evidence. Other dimensions remain
-  // independent and every unit is still audited for entailment.
-  if(review.decision==='missing_coverage'&&coverage.status==='documented_omission'&&requireComplete&&fullEvidence&&fullCitations&&
-     documentedContentFullyPresent(resolved,snapshot)){
+  // Full literal coverage: the server proves that every sentence of the fully
+  // read and cited current document appears in the proposal, in order, and that
+  // every factual unit is literal from its own citations. Under that proof a
+  // documented omission or an uncertainty about the complete request cannot
+  // override the source. Other dimensions and the audit for non-literal text
+  // remain independent.
+  const completeLiteralCoverage=requireComplete&&fullEvidence&&fullCitations&&
+   documentedContentFullyPresent(resolved,snapshot)&&unitsAreLiteral(resolved,snapshot);
+  if(completeLiteralCoverage&&(review.decision==='uncertain'||
+     (review.decision==='missing_coverage'&&coverage.status==='documented_omission'))){
    coverage={status:'procedure_complete',gaps:[]};
    coverageLocallyComplete=true;
   }
@@ -504,6 +507,7 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   // is not a blocking unit review issue.
   const blockingDiagnostics=diagnostics.filter(diagnostic=>
    !(requireComplete&&diagnostic.issue==='repeated_completed_step')&&
+   !(completeLiteralCoverage&&diagnostic.issue==='uncertain')&&
    !(guidedService&&diagnostic.issue==='uncertain'&&
      (literalUnits.includes(diagnostic.unit)||diagnostic.unit===closingQuestion)));
   if(blockingDiagnostics.length){

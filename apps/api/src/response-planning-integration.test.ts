@@ -499,6 +499,33 @@ test('an order rejection is rebuilt from the literal documented sentences and re
  assert.match(out.answer,/Confira o alinhamento da etiqueta\. Feche a tampa\./);
  assert.equal(out.progress?.pending?.question,'Conseguiu conferir o alinhamento e fechar a tampa?');
 });
+test('a complete literal answer is not blocked by reviewer uncertainty',async()=>{
+ const doc=source('Inspeção','Confira a luz de estado.\nAbra o painel.',true);
+ const out=await respond(actor,randomUUID(),'Me dê o passo a passo completo',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Inspeção completa da bancada',coverage:'sufficient',progress:null,units:[
+   {kind:'current',text:'Confira a luz de estado.',refs:[catalog(req)[0].spans[0].id]},
+   {kind:'current',text:'Abra o painel.',refs:[catalog(req)[0].spans[1].id]}]}),
+  req=>assistant({coverageReview:{status:'not_assessed',gaps:[]},applicability:'applicable',scope:'matched',decision:'uncertain',
+   unitReviews:{u1:'uncertain',u2:'uncertain'}})
+ ],callsOf()),async()=>[doc],{semantic:decision({mode:'complete'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.metrics?.completeProcedureVerified,true);
+ assert.match(out.answer,/Confira a luz de estado\./);
+ assert.match(out.answer,/Abra o painel\./);
+});
+test('a complete paraphrase still loses to reviewer uncertainty',async()=>{
+ const doc=source('Inspeção','Confira a luz de estado.\nAbra o painel.',true);
+ const paraphrase=(req:any)=>tool('compose_grounded_answer',{operation:'Inspeção completa da bancada',coverage:'sufficient',progress:null,units:[
+  {kind:'current',text:'Verifique o indicador luminoso.',refs:[catalog(req)[0].spans[0].id]},
+  {kind:'current',text:'Abra o painel.',refs:[catalog(req)[0].spans[1].id]}]});
+ const uncertain=(req:any)=>assistant({coverageReview:{status:'not_assessed',gaps:[]},applicability:'applicable',scope:'matched',decision:'uncertain',
+  unitReviews:{u1:'uncertain',u2:'uncertain'}});
+ const out=await respond(actor,randomUUID(),'Me dê o passo a passo completo',[],scripted([
+  paraphrase,uncertain,paraphrase,uncertain
+ ],callsOf()),async()=>[doc],{semantic:decision({mode:'complete'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'unsafe_answer');
+ assert.deepEqual(out.sources,[]);
+});
 test('a guided literal precondition is not blocked by applicability uncertainty',async()=>{
  const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';
  const doc=source('Impressora de etiquetas de laboratório',line,true);
