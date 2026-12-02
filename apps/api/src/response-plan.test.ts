@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import type OpenAI from 'openai';
 import type {Source} from './retrieval.js';
-import {TurnEvidenceIndex,composeGroundedAnswerToolFor,resolveResponsePlan,resolveResponsePlanDetailed,parsePlannedReview,parsePlannedUnitReview,parsePlannedCoverageReview,parseCoverageReview,plannedReviewFormat,plannedReviewDecisions} from './response-plan.js';
+import {fullDocumentPassage,TurnEvidenceIndex,composeGroundedAnswerToolFor,resolveResponsePlan,resolveResponsePlanDetailed,parsePlannedReview,parsePlannedUnitReview,parsePlannedCoverageReview,parseCoverageReview,plannedReviewFormat,plannedReviewDecisions} from './response-plan.js';
 import {validatePlannedGrounding,verifyPlannedGrounding} from './agent-verifier.js';
 const source=(title:string,content:string,completeDocument=false):Source=>({documentId:randomUUID(),versionId:randomUUID(),versionNumber:1,title,ordinal:completeDocument?-1:0,content,score:1,completeDocument});
 const proposal=(text:string,refs:string[],coverage:'sufficient'|'partial'='sufficient')=>({operation:'Inspeção',coverage,units:[{kind:'current',text,refs}],progress:null});
@@ -18,6 +18,17 @@ const provider=(value:unknown,calls:any[]=[],raw=false)=>({chat:{completions:{cr
  const review=raw?value:{...value as object,coverageReview,unitReviews:Object.fromEntries(data.units.map((_:unknown,i:number)=>['u'+(i+1),'relevant']))};
  return {choices:[{message:{content:JSON.stringify(review)},finish_reason:'stop'}]};
 }}}}) as unknown as OpenAI;
+test('the fully read document passage is resolved by document identity, not by position',()=>{
+ const full=source('Impressora de etiquetas','Antes da calibração, confirme que a impressora pertence ao laboratório.\nConfira o alinhamento.\nFeche a tampa.',true);
+ const indexed={...full,ordinal:0,completeDocument:false,content:'Confira o alinhamento.'};
+ const snap=new TurnEvidenceIndex().snapshot([indexed,full]);
+ const found=fullDocumentPassage(snap,full.documentId);
+ assert.ok(found);
+ assert.equal(found?.passage.source.documentId,full.documentId);
+ assert.equal(found?.passage.source.ordinal,-1);
+ assert.equal(found?.passage.source.completeDocument,true);
+ assert.equal(fullDocumentPassage(snap,'documento-inexistente'),null);
+});
 test('evidence identifiers survive reordering but never grant access to evicted or replaced passages',()=>{
  const index=new TurnEvidenceIndex(),a=source('A','Abra o painel.'),b=source('B','Confira a proteção.');
  const first=index.snapshot([a,b]),id=first.catalog[0].spans[0].id;

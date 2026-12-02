@@ -28,7 +28,7 @@ import {prepareProgressForReview,pendingMatchesReply,type InvestigationProgress}
 import {knowledgeSelectionTool,parseKnowledgeSelection,type KnowledgeSelection} from './knowledge-selection.js';
 import {semanticContext,semanticDecisionData,semanticPreference,responseGoalOf,type SemanticTurn,type SemanticTurnResult} from './semantic-turn.js';
 import {reviewDialogueReply,neutralQuestionCandidate} from './dialogue-review.js';
-import {TurnEvidenceIndex,composeGroundedAnswerToolFor,resolveResponsePlanDetailed,type PlanResolution,type ReferenceIssue,type ResponsePlan,type EvidenceSnapshot,type ResolvedResponsePlan,type PlannedUnit} from './response-plan.js';
+import {fullDocumentPassage,TurnEvidenceIndex,composeGroundedAnswerToolFor,resolveResponsePlanDetailed,type PlanResolution,type ReferenceIssue,type ResponsePlan,type EvidenceSnapshot,type ResolvedResponsePlan,type PlannedUnit} from './response-plan.js';
 export const AGENT_GENERATION_TEMPERATURE=0.2;
 
 const tools:OpenAI.Chat.Completions.ChatCompletionTool[]=[
@@ -132,8 +132,11 @@ function literalCompleteRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceS
  const passages=new Set<number>();
  for(const unit of resolved.plan.units)for(const ref of unit.refs){
   const entry=snapshot.entries.get(ref);
-  const candidate=entry?snapshot.passages[entry.passage-1]:undefined;
-  if(entry&&candidate&&candidate.source.completeDocument&&candidate.source.ordinal===-1&&!candidate.source.historical)passages.add(entry.passage);
+  if(!entry)continue;
+  const candidate=snapshot.passages[entry.passage-1];
+  if(!candidate)continue;
+  const full=fullDocumentPassage(snapshot,candidate.source.documentId);
+  if(full)passages.add(full.index+1);
  }
  if(!passages.size)return null;
  const units:PlannedUnit[]=[];

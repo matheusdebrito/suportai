@@ -17,6 +17,14 @@ export type PlannedUnit={kind:UnitKind;text:string;refs:string[]};
 export type ResponsePlan={operation:string;coverage:'sufficient'|'partial';units:PlannedUnit[];progress:ProgressProposal|null};
 type Passage={source:Source;text:string};
 type Entry={id:string;passage:number;quote:string};
+/** The plan cites indexed spans; the fully read document is a separate passage
+ * for the same documentId. Resolve it by identity, never by passage position. */
+export function fullDocumentPassage(snapshot:EvidenceSnapshot,documentId:string):
+{index:number;passage:EvidenceSnapshot['passages'][number]}|null{
+ const index=snapshot.passages.findIndex(passage=>passage.source.documentId===documentId&&
+  passage.source.completeDocument===true&&passage.source.ordinal===-1&&!passage.source.historical);
+ return index<0?null:{index,passage:snapshot.passages[index]};
+}
 export type EvidenceSnapshot={
  passages:Passage[];
  entries:Map<string,Entry>;

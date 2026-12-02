@@ -6,7 +6,7 @@ import type {Source} from './retrieval.js';
 import {unsupportedNetworkLiterals,unsupportedNumbers,unsupportedConfigurationField} from './answer-evidence.js';
 import {safeProgressQuestion} from './support-dialogue.js';
 import {sameDocumentedStatement,literalComposition,type EntailmentUnit} from './grounding-entailment.js';
-import {plannedReviewFormat,parsePlannedCoverageReview,type CoverageReviewDiagnostic,type UnitReviewDiagnostic,type EvidenceSnapshot,type ResolvedResponsePlan,type PlannedReviewDecision,type PlannedReview,type PlannedUnit} from './response-plan.js';
+import {fullDocumentPassage,plannedReviewFormat,parsePlannedCoverageReview,type CoverageReviewDiagnostic,type UnitReviewDiagnostic,type EvidenceSnapshot,type ResolvedResponsePlan,type PlannedReviewDecision,type PlannedReview,type PlannedUnit} from './response-plan.js';
 import {hasKnowledgeSecrets,safeKnowledgeSource} from './credential-policy.js';
 import {neutralQuestionCandidate} from './dialogue-review.js';
 import {orderKnowledgeEvidence,type KnowledgeSelection} from './knowledge-selection.js';
@@ -351,10 +351,12 @@ export function documentedContentFullyPresent(resolved:ResolvedResponsePlan,snap
    const entry=snapshot.entries.get(ref);
    if(!entry)continue;
    const candidate=snapshot.passages[entry.passage-1];
-   const catalogEntry=snapshot.catalog[entry.passage-1];
-   if(!candidate||!catalogEntry)continue;
-   if(candidate.source.completeDocument&&candidate.source.ordinal===-1&&!candidate.source.historical&&
-      !catalogEntry.historical&&!catalogEntry.accessOnly)versionIds.add(candidate.source.versionId);
+   if(!candidate)continue;
+   const full=fullDocumentPassage(snapshot,candidate.source.documentId);
+   if(!full)continue;
+   const catalogEntry=snapshot.catalog[full.index];
+   if(!catalogEntry||catalogEntry.historical||catalogEntry.accessOnly)continue;
+   versionIds.add(full.passage.source.versionId);
   }
  }
  if(!versionIds.size)return false;
