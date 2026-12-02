@@ -413,3 +413,15 @@ Financeiro: reconciliado US$ 0,552221; comprometido US$ 0,582225; saldo US$ 0,21
 - Custo das duas: US$ 0,075722. Acumulado US$ 0,683514; saldo US$ 0,116486.
 
 Conclusão: a rodada 9 é a mais próxima do gate (sem falha primária nem suplementar); o que resta é um turno comportamental e um roteamento, ambos intermitentes. O resíduo continua sendo variância, agora com o conjunto direcionado integralmente verde.
+
+## Fechamento guiado neutro e pergunta malformada (SHAs a397f1f, 670adf5)
+
+- `a397f1f`: quando um plano guiado tem ações documentadas e **nenhuma** pergunta final, o servidor acrescenta a pergunta neutra "Conseguiu concluir esta etapa?", vincula às unidades e submete ao revisor — em vez de rejeitar duas vezes e abster.
+- `670adf5`: uma pergunta final **malformada** (curta/longa, com `;`/`!`, mais de um `?`, sem `?` final) é substituída pela neutra; pergunta rejeitada por segredo/comando continua bloqueando.
+- Medição direcionada `focused-scanner-and-mode` (`support-eval-20261202-040918-670adf5-9af12f83`): **exit 0**. Typecheck e 144 testes focados aprovados; `investigation-chat.test.ts` 14/0/6.
+
+## Validação integral 11 (SHA 670adf5)
+
+`test-results/support-eval-20261202-041155-670adf5-db92c7a2`: 3 primárias (impressora 1, Nimbo 1), 2 comportamentais (impressora 1–2), **0 suplementares**, configuração não aprovada por `structured-configuration:2:investigation_changed`. RAG e desafios aprovados. Custo US$ 0,038925.
+
+Acumulado: US$ 0,733400 de US$ 0,800 → **saldo US$ 0,066600**, insuficiente para nova rodada integral com margem (custo medido ~US$ 0,039). Conforme o §7.9, as chamadas pagas são interrompidas; nenhum merge é feito com o gate aberto.
