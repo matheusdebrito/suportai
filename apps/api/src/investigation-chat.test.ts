@@ -712,8 +712,8 @@ if(!process.env.TEST_DATABASE_URL){
       agentResponder:async(a,c,message,history,_provider,_search,options)=>{
         const fake={chat:{completions:{create:async(req:any)=>{
           const review=req.response_format?.json_schema?.name==='planned_grounding_review_v5';
-          const content=review?{role:'assistant',content:JSON.stringify({applicability:'applicable',scope:'mismatch',decision:'wrong_scope',coverageReview:{status:'not_assessed',gaps:[]},unitReviews:{u1:'wrong_scope'}})}:
-            {role:'assistant',content:null,tool_calls:[{id:'proposal',type:'function',function:{name:'compose_grounded_answer',arguments:JSON.stringify({operation:'Inspeção',coverage:'sufficient',units:[{kind:'current',text:'Abra o painel.',refs:[JSON.parse(req.messages.at(-1).content).evidence[0].spans[0].id]}],progress:null})}}]};
+          const content=review?{role:'assistant',content:JSON.stringify({applicability:'applicable',scope:'mismatch',decision:'wrong_scope',coverageReview:{status:'not_assessed',gaps:[]},unitReviews:{u1:'wrong_scope',u2:'relevant'}})}:
+            {role:'assistant',content:null,tool_calls:[{id:'proposal',type:'function',function:{name:'compose_grounded_answer',arguments:JSON.stringify({operation:'Inspeção',coverage:'sufficient',units:[{kind:'current',text:'Abra o painel.',refs:[JSON.parse(req.messages.at(-1).content).evidence[0].spans[0].id]},{kind:'question',text:'Conseguiu abrir o painel?',refs:[]}],progress:null})}}]};
           return {choices:[{message:content,finish_reason:review?'stop':'tool_calls'}],usage:{prompt_tokens:100,completion_tokens:30}};
         }}}} as unknown as OpenAI;
         return respond(a,c,message,history,fake,async authorizedActor=>{

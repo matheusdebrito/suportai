@@ -261,3 +261,11 @@ Conclusão: a formulação de prompt desloca a falha entre episódios em vez de 
 Estado do gate: **bloqueado por falhas comportamentais abertas** em dois episódios (`printer-negative-progress`, `informal-intent-and-context-switch`). O orçamento permanece dentro do teto (acumulado US$ 0,202685; saldo US$ 0,597315). Não houve merge, deploy, alteração de produção, enfraquecimento de teste ou novo ledger.
 
 Próximo passo recomendado (fora desta sessão): definir em contrato a regra determinística de fechamento guiado — todo plano guiado deve terminar em pergunta de progresso vinculada ou ser reparado com uma única instrução de ação, sem entregar o roteiro completo — com regressões nos episódios de impressora e Nimbo antes de nova rodada paga.
+
+## Regra determinística de fechamento guiado (SHA 7be66d9)
+
+Implementação: `resolveResponsePlanDetailed` agora exige que um plano com objetivo semântico `guided` e cobertura `sufficient` termine em pergunta de resultado; sem ela o plano é reparado (`invalid_question`) com instrução específica de fechamento guiado ("entregue a próxima ação documentada e uma única pergunta final; não entregue o roteiro completo nem encerre sem pergunta"). A regra não se aplica a respostas diretas, fichas de acesso parciais nem procedimentos completos, preservando os contratos existentes. Quando a pergunta existe mas o vínculo foi omitido, o servidor continua preenchendo `progress.next` (validado estruturalmente e julgado pelo revisor).
+
+Regressões: `response-plan.test.ts` (plano guiado sem pergunta rejeitado; mesmo plano sem `progressRequired` aceito) e `response-planning-integration.test.ts` (reparo com a nota correta e etapa guiada persistida; turno guiado não bloqueado por omissão de etapas futuras; normalização de veredito parcial). Typecheck e 124 testes focados aprovados.
+
+Medição direcionada (`test-results/support-eval-20261202-012346-7be66d9-9325acea`): `printer-negative-progress` e `informal-intent-and-context-switch` **sem falhas primárias, suplementares ou comportamentais**, exit 0. Custo US$ 0,010300; acumulado US$ 0,212984; saldo US$ 0,587016.
