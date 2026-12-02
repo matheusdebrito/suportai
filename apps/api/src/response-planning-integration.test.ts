@@ -499,6 +499,28 @@ test('an order rejection is rebuilt from the literal documented sentences and re
  assert.match(out.answer,/Confira o alinhamento da etiqueta\. Feche a tampa\./);
  assert.equal(out.progress?.pending?.question,'Conseguiu conferir o alinhamento e fechar a tampa?');
 });
+test('a complete request rebuilds the whole documented unit set from its spans',async()=>{
+ const lines=['Antes da calibração, confirme que a impressora pertence ao laboratório de testes.','1. Confira o alinhamento da etiqueta.','2. Feche a tampa.'];
+ const doc=source('Impressora de etiquetas de laboratório',lines.join('\n'),true);
+ const out=await respond(actor,randomUUID(),'me dê o passo a passo completo',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Calibrar a impressora',coverage:'sufficient',progress:null,units:[
+   {kind:'instruction',text:'Confira a etiqueta antes de calibrar.',refs:[catalog(req)[0].spans[1].id]}]}),
+  req=>assistant({coverageReview:{status:'documented_omission',gaps:[{kind:'action',ref:catalog(req)[0].spans[0].id,passage:null,quote:null}]},
+   applicability:'applicable',scope:'matched',decision:'missing_coverage',unitReviews:{u1:'relevant'}}),
+  req=>{
+   const data=JSON.parse(req.messages[1].content);
+   assert.equal(data.units.length,3);
+   assert.equal(data.units[0].text,lines[0]);
+   assert.equal(data.units[1].text,'Confira o alinhamento da etiqueta.');
+   assert.equal(data.units[2].text,'Feche a tampa.');
+   return review(req);
+  }
+ ],callsOf()),async()=>[doc],{semantic:decision({mode:'complete'}),executeInterpretedLookup:true,budget:interpretedBudget(10),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.metrics?.completeProcedureVerified,true);
+ assert.match(out.answer,/Confira o alinhamento da etiqueta\./);
+ assert.match(out.answer,/Feche a tampa\./);
+});
 test('an omitted documented action is appended literally and reviewed again',async()=>{
  const doc=source('Identificação de visitantes','No laboratório, abra Identificação de visitantes.\nSelecione Novo crachá.',true);
  const calls:any[]=[];

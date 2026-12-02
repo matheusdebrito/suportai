@@ -124,6 +124,36 @@ function shortGuidedReport(message:string):'reported_success'|'reported_failure'
  if(failure.has(value))return 'reported_failure';
  return null;
 }
+/** Complete requests: rebuild the whole unit set from the documented lines of
+ * each fully read and cited current document, in document order. The rebuilt
+ * plan is a new proposal and still goes through the independent review. */
+function literalCompleteRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot):
+{operation:string;coverage:ResponsePlan['coverage'];units:PlannedUnit[];progress:null}|null{
+ const passages=new Set<number>();
+ for(const unit of resolved.plan.units)for(const ref of unit.refs){
+  const entry=snapshot.entries.get(ref);
+  const candidate=entry?snapshot.passages[entry.passage-1]:undefined;
+  if(entry&&candidate&&candidate.source.completeDocument&&candidate.source.ordinal===-1&&!candidate.source.historical)passages.add(entry.passage);
+ }
+ if(!passages.size)return null;
+ const units:PlannedUnit[]=[];
+ for(const passage of [...passages].sort((a,b)=>a-b)){
+  const catalog=snapshot.catalog[passage-1],document=snapshot.passages[passage-1];
+  if(!catalog||!document)continue;
+  for(const span of catalog.spans){
+   if(/^#/.test(span.text.trim()))continue;
+   const text=span.text.replace(/^(?:\d+[.)]|[-*+])\s+/,'').trim();
+   if(text.length<8||text.length>700||/[\r\n]/.test(text))continue;
+   if(!document.text.includes(span.text))continue;
+   units.push({kind:'instruction',text,refs:[span.id]});
+  }
+ }
+ if(!units.length||units.length>12)return null;
+ const rebuilt=[...units,...resolved.plan.units.filter(unit=>unit.kind==='question')];
+ if(rebuilt.length>20)return null;
+ if(rebuilt.reduce((size,unit)=>size+unit.text.length,0)>3000)return null;
+ return {operation:resolved.plan.operation,coverage:'sufficient',units:rebuilt,progress:null};
+}
 export type AgentOutput={answer:string;sources:Source[];progress?:InvestigationProgress;pendingActions:{id:string;title:string;content:string;spaceName:string;documentId?:string;beforeContent?:string}[];metrics?:AgentMetrics&InvestigationMetrics};
 export type EvaluationReview={candidate:string;verdict:'supported'|'unsupported'|'uncertain'|'conflict';reason?:GroundingFailure;issue?:GroundingReviewIssue;diagnostic?:VerificationTrace;proposedVersionIds?:string[];durationMs:number;promptTokens:number;completionTokens:number;usageObserved:boolean};
 export type EvaluationPlan={phase:'local_rejected'|'review_ready';reason?:GroundingFailure;unit?:number;referenceIssue?:ReferenceIssue;literalDiagnostic?:LiteralDiagnostic;memoryIssue?:'malformed_progress'|'invalid_progress_relation';plan?:ResponsePlan;versionIds?:string[];evidence?:EvidenceSnapshot['catalog']};
@@ -616,6 +646,10 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
               for(const unit of local.entailmentUnits)if(lastEntailmentDiagnostics.some(d=>d.unit===unit.unit))rejectedEntailmentUnits.add(entailmentUnitKey(unit));
             }
            if(['model_rejected','model_uncertain','invalid_question','conflicting_evidence','entailment_rejected','unsupported_literal','incomplete_procedure'].includes(failure))rejectedPlanFingerprint=fingerprint;
+            if(requireComplete&&!literalRebuildAttempted&&['incomplete_procedure','model_rejected','model_uncertain','entailment_rejected'].includes(failure)){
+             const rebuilt=literalCompleteRebuild(proposed!,reviewSnapshot);
+             if(rebuilt){literalRebuildAttempted=true;literalRebuild=rebuilt;rejectedPlanFingerprint=undefined;}
+            }
             if(failure==='incomplete_procedure'&&!literalRebuildAttempted&&reviewDimensions?.coverageReview?.status==='documented_omission'){
              const rebuilt=literalGapCompletion(proposed!,reviewSnapshot,reviewDimensions.coverageReview.gaps??[]);
              if(rebuilt){literalRebuildAttempted=true;literalRebuild=rebuilt;rejectedPlanFingerprint=undefined;}
