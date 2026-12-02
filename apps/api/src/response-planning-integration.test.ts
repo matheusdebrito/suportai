@@ -477,6 +477,28 @@ test('a guided turn is not blocked by a documented omission about future steps',
  assert.match(out.answer,/parte documentada/);
  assert.equal(out.progress?.pending?.question,'Conseguiu localizar o paciente fictício?');
 });
+test('an order rejection is rebuilt from the literal documented sentences and reviewed again',async()=>{
+ const lines=['Antes da calibração, confirme que a impressora pertence ao laboratório de testes.','1. Confira o alinhamento da etiqueta.','2. Feche a tampa.'];
+ const doc=source('Impressora de etiquetas de laboratório',lines.join('\n'),true);
+ const calls:any[]=[];
+ const out=await respond(actor,randomUUID(),'Preciso configurar uma impressora de etiquetas de laboratório',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Configurar a impressora',coverage:'sufficient',units:[
+   {kind:'instruction',text:'Confirme que a impressora pertence ao laboratório de testes e confira o alinhamento da etiqueta; em seguida, feche a tampa.',refs:['e1s1','e1s2','e1s3']},
+   {kind:'question',text:'Conseguiu conferir o alinhamento e fechar a tampa?',refs:[]}],progress:null}),
+  req=>review(req),
+  ()=>assistant({u1:'invented_order'}),
+  req=>{
+   const data=JSON.parse(req.messages[1].content);
+   const rebuilt=data.units[0].text as string;
+   assert.match(rebuilt,/Antes da calibração, confirme que a impressora pertence ao laboratório de testes\. Confira o alinhamento da etiqueta\. Feche a tampa\./);
+   assert.doesNotMatch(rebuilt,/em seguida/);
+   return review(req);
+  }
+ ],calls),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(10),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.match(out.answer,/Confira o alinhamento da etiqueta\. Feche a tampa\./);
+ assert.equal(out.progress?.pending?.question,'Conseguiu conferir o alinhamento e fechar a tampa?');
+});
 test('a guided literal precondition is not blocked by applicability uncertainty',async()=>{
  const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';
  const doc=source('Impressora de etiquetas de laboratório',line,true);

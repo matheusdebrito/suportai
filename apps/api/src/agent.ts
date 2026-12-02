@@ -28,7 +28,7 @@ import {prepareProgressForReview,pendingMatchesReply,type InvestigationProgress}
 import {knowledgeSelectionTool,parseKnowledgeSelection,type KnowledgeSelection} from './knowledge-selection.js';
 import {semanticContext,semanticDecisionData,semanticPreference,responseGoalOf,type SemanticTurn,type SemanticTurnResult} from './semantic-turn.js';
 import {reviewDialogueReply,neutralQuestionCandidate} from './dialogue-review.js';
-import {TurnEvidenceIndex,composeGroundedAnswerToolFor,resolveResponsePlanDetailed,type PlanResolution,type ReferenceIssue,type ResponsePlan,type EvidenceSnapshot} from './response-plan.js';
+import {TurnEvidenceIndex,composeGroundedAnswerToolFor,resolveResponsePlanDetailed,type PlanResolution,type ReferenceIssue,type ResponsePlan,type EvidenceSnapshot,type ResolvedResponsePlan,type PlannedUnit} from './response-plan.js';
 export const AGENT_GENERATION_TEMPERATURE=0.2;
 
 const tools:OpenAI.Chat.Completions.ChatCompletionTool[]=[
@@ -53,6 +53,40 @@ export function plannedRecoveryInstruction(reason:GroundingFailure,issue?:Ground
  if(reason==='entailment_rejected'||reason==='unsupported_literal'||issue==='unsupported_content')return 'Corrija as unidades indicadas em entailmentRepair, quando presentes, segundo categoria e refs: procure suporte adicional no catálogo autorizado, cite o trecho que estabelece o escopo material quando necessário, divida afirmações compostas ou remova inferências. Para unsupported_scope, remova a localização, o ambiente, a marca ou o modelo que a citação não demonstra e mantenha a ação documentada; não substitua a instrução por uma pergunta. Preserve condições, estados e valores; mantenha unidades pertinentes somente após nova validação integral. Se faltar suporte, proponha parte útil sem omitir pré-condição necessária, com cobertura parcial. Não repita a afirmação rejeitada sob outra redação. Use somente fatos demonstrados pelos spans; para ficha accessOnly use documented_value, text vazio e o ID do campo, nunca ação de acesso.'+end;
  return 'Reavalie escopo e evidências atuais, produza outra proposta materialmente melhor ou esclareça a dúvida indispensável.'+end;
 }
+/** Option A: a unit rejected for undocumented order or scope is rebuilt from the
+ * literal quotes of its own cited spans, in document order. The rebuilt plan is
+ * a new proposal: it still goes through the independent review (and the audit,
+ * when the rebuilt text is not literal). Nothing is approved by this step. */
+function literalUnitRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot,
+ diagnostics:readonly {unit:number;issue:string}[]):{operation:string;coverage:ResponsePlan['coverage'];units:PlannedUnit[];progress:null}|null{
+ const rebuildable=new Set(['invented_order','unsupported','unsupported_scope','insufficient_reference']);
+ const located=(ref:string)=>{
+  const entry=snapshot.entries.get(ref);if(!entry)return null;
+  const catalog=snapshot.catalog[entry.passage-1];
+  const index=catalog?catalog.spans.findIndex(span=>span.id===ref):-1;
+  const source=snapshot.passages[entry.passage-1]?.source;
+  if(index<0||!source)return null;
+  return {passage:entry.passage,index,quote:entry.quote,historical:source.historical===true};
+ };
+ let changed=false;
+ const units=resolved.plan.units.map((unit,index)=>{
+  const diagnostic=diagnostics.find(d=>d.unit===index+1);
+  if(!diagnostic||!rebuildable.has(diagnostic.issue)||!unit.refs.length||
+     unit.kind==='documented_value'||unit.kind==='configuration_value')return unit;
+  const ordered=unit.refs.map(located);
+  if(ordered.some(item=>item===null))return unit;
+  const spans=ordered.filter((item):item is NonNullable<typeof item>=>item!==null);
+  if(spans.length!==unit.refs.length||spans.some(item=>item.historical))return unit;
+  spans.sort((a,b)=>a.passage-b.passage||a.index-b.index);
+  const text=spans.map(item=>item.quote.replace(/^(?:\d+[.)]|[-*+])\s+/,'').trim()).filter(Boolean).join(' ');
+  if(!text||text.length>700||/[\r\n]/.test(text)||text===unit.text)return unit;
+  changed=true;
+  return {kind:unit.kind,text,refs:unit.refs};
+ });
+ if(!changed)return null;
+ return {operation:resolved.plan.operation,coverage:resolved.plan.coverage,units,progress:null};
+}
+
 export type AgentOutput={answer:string;sources:Source[];progress?:InvestigationProgress;pendingActions:{id:string;title:string;content:string;spaceName:string;documentId?:string;beforeContent?:string}[];metrics?:AgentMetrics&InvestigationMetrics};
 export type EvaluationReview={candidate:string;verdict:'supported'|'unsupported'|'uncertain'|'conflict';reason?:GroundingFailure;issue?:GroundingReviewIssue;diagnostic?:VerificationTrace;proposedVersionIds?:string[];durationMs:number;promptTokens:number;completionTokens:number;usageObserved:boolean};
 export type EvaluationPlan={phase:'local_rejected'|'review_ready';reason?:GroundingFailure;unit?:number;referenceIssue?:ReferenceIssue;literalDiagnostic?:LiteralDiagnostic;memoryIssue?:'malformed_progress'|'invalid_progress_relation';plan?:ResponsePlan;versionIds?:string[];evidence?:EvidenceSnapshot['catalog']};
@@ -179,6 +213,8 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  let clarificationRecoveryAttempted=false;
  let synthesisRecoveryAttempted=false;
  let rejectedPlanFingerprint:string|undefined;
+ let literalRebuild:{operation:string;coverage:ResponsePlan['coverage'];units:PlannedUnit[];progress:null}|null=null;
+ let literalRebuildAttempted=false;
  // This report is a provisional hint from the first review, never persisted
  // or treated as evidence. A repaired proposal must validate it again.
  let repairReportedResult:NonNullable<import('./investigation-progress.js').ProgressProposal['previousResult']>|undefined;
@@ -373,7 +409,10 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    const requestMessages=planningAvailable?withAuthorizedEvidenceCatalog(messages,snapshot.catalog):messages;
    let completion:OpenAI.Chat.Completions.ChatCompletion;
    const promptCharacters=JSON.stringify(requestMessages).length;
-   try {
+   if(literalRebuild){
+     const rebuilt=literalRebuild;literalRebuild=null;
+     completion={choices:[{message:{role:'assistant',content:null,tool_calls:[{id:'literal-rebuild',type:'function',function:{name:'compose_grounded_answer',arguments:JSON.stringify(rebuilt)}}]},finish_reason:'tool_calls'}],usage:{prompt_tokens:0,completion_tokens:0}} as unknown as OpenAI.Chat.Completions.ChatCompletion;
+   }else try {
      completion=await provider.chat.completions.create({
        ...chatModelParameters(configuredChatModel(),turnBudget.maxTokens,AGENT_GENERATION_TEMPERATURE),
        messages:requestMessages,
@@ -532,6 +571,10 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
               for(const unit of local.entailmentUnits)if(lastEntailmentDiagnostics.some(d=>d.unit===unit.unit))rejectedEntailmentUnits.add(entailmentUnitKey(unit));
             }
            if(['model_rejected','model_uncertain','invalid_question','conflicting_evidence','entailment_rejected','unsupported_literal','incomplete_procedure'].includes(failure))rejectedPlanFingerprint=fingerprint;
+            if(failure==='entailment_rejected'&&!literalRebuildAttempted&&lastEntailmentDiagnostics.length){
+             const rebuilt=literalUnitRebuild(proposed!,reviewSnapshot,lastEntailmentDiagnostics);
+             if(rebuilt){literalRebuildAttempted=true;literalRebuild=rebuilt;rejectedPlanFingerprint=undefined;}
+            }
          }
        }
      }
