@@ -312,3 +312,22 @@ Medição (`test-results/support-eval-20261202-020328-5054d9c-b6973734`): a reco
 Conclusão: a reconstrução literal fecha a classe de falha por ordem/conectivo, mas o episódio da impressora exige ainda decidir se uma incerteza **por unidade** sobre uma sentença literal pode ser resolvida pela prova de literalidade. Essa é a mesma fronteira de decisão de produto registrada na seção anterior; não foi aplicada para não converter rejeição em aprovação sem base contratual.
 
 Financeiro: acumulado US$ 0,304028; saldo US$ 0,495972; 1.376 chamadas reconciliadas.
+
+## Incerteza por unidade resolvida por literalidade (SHAs 89f885b, 9d0d36d)
+
+Duas correções determinísticas, com regressões e CI verde:
+
+1. `89f885b` — em atendimento guiado, uma incerteza **por unidade** sobre texto literal (sentença idêntica ao span citado, ou composição de sentenças na ordem da fonte) é resolvida pela prova de literalidade; a pergunta final com vínculo persistido também deixa de ser bloqueada por incerteza. `wrong_scope`, `invalid_question`, `unsafe_content`, unidades parafraseadas e o auditor continuam valendo; modos não guiados não foram alterados.
+2. `9d0d36d` — a instrução de reparo para unidade incerta passou a pedir **uma unidade por span, com redação literal**, quando a proposta combina etapas documentadas.
+
+Medições:
+
+| Execução | Resultado |
+|---|---|
+| `...89f885b-5ec6bf89` | RIS/ERP **aprovado** (6 turnos), impressora falhando só no turno 1 |
+| `...9d0d36d-eb03102d` | impressora turnos 1–3 **aprovados**, inclusive persistência da etapa e do relato negativo; restam turnos completos (impressora 4, RIS 2 e 6) com omissão de marcadores e abstenção `model_uncertain`/`model_rejected` |
+| `...5745b56-4ea75d15` (experimento revertido em `69fd64d`) | reconstrução por incerteza piorou o conjunto (falhas novas em RIS e preferência de suporte) |
+
+Custo das três rodadas: US$ 0,049025. Acumulado US$ 0,353053; saldo US$ 0,446947; 1.574 chamadas reconciliadas.
+
+Estado: os turnos guiados dos dois episódios estão estáveis; o bloqueio remanescente é o **modo completo** ("me dê o passo a passo completo"/"me passe tudo"), em que o revisor devolve `model_uncertain`/`model_rejected` e a resposta não entrega todos os marcadores documentados. Resolver exige a mesma classe de decisão (resolver incerteza do modo completo pela prova de documento integral literal) ou correção de geração; não aplicada para não converter rejeição em aprovação sem base contratual.
