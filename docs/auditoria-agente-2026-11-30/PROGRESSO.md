@@ -227,3 +227,27 @@ Relatório `test-results/support-eval-20261202-004533-35fcdf6-064c4b5d`, exit co
 - Financeiro: rodada US$ 0,008018; acumulado US$ 0,117952; reservas pendentes US$ 0,0000032; saldo US$ 0,682048; 47 chamadas nesta rodada.
 - Comentário técnico publicado no PR #85 (issuecomment-7334267938) com matriz, correções, riscos e demonstrativo financeiro.
 - Homologação humana: pendente — autorizada para execução pós-merge.
+
+## Etapa 2 (contexto e continuidade) — parcial
+
+Execução `test-results/support-eval-20261202-004909-35fcdf6-1f5106a2` (SHA `35fcdf6`, 4 episódios, 16 turnos): `printer-negative-progress` e `informal-intent-and-context-switch` aprovados; `ris-erp-switch-resume` falhou nos turnos 1–4/6 e `access-note-incomplete` no turno 1. Custo US$ 0,021113.
+
+Causas-raiz identificadas e corrigidas:
+
+- Turno inicial guiado reprovado por omissão de etapas futuras: o revisor usava `documented_omission` (categoria de pedido integral) em atendimento guiado. O runtime agora converte esse veredito específico em entrega parcial com a limitação do servidor (`guidedOmissionDowngraded`), preservando aplicabilidade, escopo, segurança e implicação textual.
+- Troca explícita de assunto tratada como continuação (`same_operation`): o interpretador passou a distinguir "agora sobre X" / "voltando a Z" de um detalhe da mesma operação.
+- `access-note-incomplete`: o revisor aprovava parcialmente sem nomear categoria de lacuna (`not_assessed`), o que o contrato estrito recusava duas vezes. A tolerância do runtime passou a aceitar `not_assessed` em veredito parcial, mantendo o parser estrito e seus testes.
+
+Reexecução dos dois episódios com as correções (`test-results/support-eval-20261202-005435-dd90559-dd39ce73`, SHA `dd90559`): os quatro primeiros turnos do RIS/ERP passaram (troca de assunto funcionando); restaram `investigation_not_resumed` no turno 5 (retomada nomeada ligada ao assunto errado), `investigation_changed` no turno 6 e `access-note-incomplete` com `partial_status_mismatch`, corrigido em seguida por `7fbd151` (aceitar `not_assessed`). Custo US$ 0,009302. Acumulado US$ 0,148367; saldo US$ 0,651633.
+
+## Validação integral — primeira rodada de baseline (SHA 7fbd151)
+
+Execução `test-results/support-eval-20261202-005848-7fbd151-58bf7949` (ZIP homônimo), modelo `gpt-6-luna`, embeddings `text-embedding-3-small`, contrato de prompts `suportai-prompts-v3`, estágios `episodes=1`, `rag=0`, `comparison=0`, status `evaluation_requires_review`.
+
+- Cobertura executada: telefone 5 turnos; matriz ampliada 9 episódios/26 turnos; calibração 4 casos; desafio textual 10/10 (zero falso aceite/rejeição); implicação de configuração 12/12; episódios de configuração 2/4 turnos; corpus RAG 60 pilot + 40 holdout + 20 segurança.
+- RAG: recall@5 90,83% (pilot) e 92,50% (holdout); MRR 0,892/0,854; versão vigente correta em 100%; 0 documentos incompatíveis; 0 resultados não autorizados/revogados nos 20 casos de segurança.
+- Falhas abertas (6 checks): `printer-negative-progress` turno 1 (`missing_expected_source`, `missing_persisted_guided_step`) com revisor em `model_uncertain` duas vezes; turno 2 (`missing_persisted_reported_outcome`, cascata do turno 1); `informal-intent-and-context-switch` turno 2 (`missing_expected_source`, `missing_required_value`) após rejeição de implicação textual e plano repetido.
+- Comparação com baseline histórica: `comparable: false` (modelo/corpus/configuração diferentes). Não é regressão comprovada; é candidato de nova baseline.
+- Financeiro: rodada US$ 0,044057; acumulado US$ 0,192425; reservas não reconciliadas US$ 0,0000032; saldo US$ 0,607575; 838 chamadas reconciliadas na rodada.
+
+Revisão técnica desta rodada: RAG, segurança de recuperação, desafios independentes e episódios de configuração estão aprovados; permanecem duas falhas comportamentais localizadas (persistência guiada na impressora e seleção de fonte/valor no turno 2 do Nimbo). Como o gate exige ausência de falhas comportamentais abertas, **o merge do PR #85 não foi autorizado nesta sessão**. Homologação humana continua pendente e adiada para pós-merge.
