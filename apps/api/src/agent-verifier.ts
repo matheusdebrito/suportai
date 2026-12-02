@@ -18,7 +18,7 @@ export type GroundingResult={verdict:'supported';answer:string;sources:Source[];
  {verdict:'unsupported'|'uncertain'|'conflict';reason:GroundingFailure;issue?:GroundingReviewIssue};
 export type LiteralIssue='unsupported_ip'|'unsupported_url'|'unsupported_number'|'unsupported_configuration_field'|'access_note_action_or_value'|'unsafe_source';
 export type LiteralDiagnostic={unit:number;issue:LiteralIssue};
-export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;coverageParseFailure?:string;coverageLocallyComplete?:boolean;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
+export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;coverageParseFailure?:string;coverageLocallyComplete?:boolean;coverageNormalized?:boolean;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
 const rejected=(reason:GroundingFailure,verdict:'unsupported'|'uncertain'|'conflict'='unsupported',issue?:GroundingReviewIssue):GroundingResult=>({verdict,reason,...(issue&&issue!=='none'?{issue}:{})});
 type Passage={source:Source;text:string};
 const segmenter=new Intl.Segmenter('pt-BR',{granularity:'sentence'});
@@ -381,7 +381,7 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   let raw:unknown;
   try{raw=JSON.parse(choice?.message?.content??'');}catch{return rejected('invalid_json','uncertain');}
   let coverageParseFailure:string|undefined;
-  const parsed=parsePlannedCoverageReview(raw,resolved.plan.units.length,snapshot,requireComplete,fullEvidence,reason=>{coverageParseFailure=reason;});
+  const parsed=parsePlannedCoverageReview(raw,resolved.plan.units.length,snapshot,requireComplete,fullEvidence,reason=>{coverageParseFailure=reason;},{tolerateModeCoverage:true});
   if(!parsed){onTrace?.({localFailure:'schema_invalid',...(coverageParseFailure?{coverageParseFailure}:{})});return rejected('schema_invalid','uncertain');}
   const {review,diagnostics}=parsed;
   let coverage=parsed.coverage;
@@ -399,6 +399,16 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   onTrace?.({coverageReview:coverage,...(coverageLocallyComplete?{coverageLocallyComplete}:{})});
   if(diagnostics.length)onTrace?.({unitReviewDiagnostics:diagnostics});
   let decision=review.decision;
+  // The coverage status is the specific, server-checkable claim; when the
+  // reviewer approves partially but declares that the turn (or the whole
+  // procedure) is covered, the generic verdict must not invent a limitation.
+  // Complete coverage still requires the server's full-evidence proof below.
+  let coverageNormalized=false;
+  if(decision==='accepted_partial'&&coverage.status===(requireComplete?'procedure_complete':'turn_sufficient')){
+   decision='accepted';
+   coverageNormalized=true;
+  }
+  onTrace?.({...(coverageNormalized?{coverageNormalized}:{})});
   if(coverageLocallyComplete)decision='accepted';
   onTrace?.({applicability:review.applicability,scope:review.scope,...(requireComplete?{allFullDocumentsRead:fullEvidence,allFullDocumentsCited:fullCitations}:{})});
   if(decision!=='accepted'&&decision!=='accepted_partial'){

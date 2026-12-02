@@ -438,3 +438,32 @@ test('LUNA-14: independent review rejects unjustified repetition despite a posit
  assert.equal(answer.metrics?.unitReviewDiagnostics?.[0]?.units[0]?.issue,'repeated_completed_step');
  assert.deepEqual(previous.reports,[]);
 });
+test('a guided result question persists the pending step even when the plan omits progress',async()=>{
+ const doc=source('Telefone de laboratório','Configuração do telefone de laboratório.\n1. Consulte o IP no menu Status.\n2. Abra o IP no navegador.\n3. Autentique-se com suas credenciais autorizadas.\n4. Ative Account Active: YES.',true);
+ const calls:any[]=[];
+ const out=await respond(actor,randomUUID(),'Preciso configurar um telefone de laboratório',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Acessar a interface web do telefone de laboratório',coverage:'sufficient',units:[
+   {kind:'instruction',text:'No telefone de laboratório, consulte o IP no menu Status e abra esse IP no navegador.',refs:[catalog(req)[0].spans[1].id,catalog(req)[0].spans[2].id]},
+   {kind:'question',text:'Conseguiu abrir a interface do telefone no navegador?',refs:[]}],progress:null}),
+  req=>review(req),
+  ()=>assistant({u1:'entailed'})
+ ],calls),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.progress?.pending?.question,'Conseguiu abrir a interface do telefone no navegador?');
+ assert.match(out.answer,/Conseguiu abrir a interface do telefone no navegador\?/);
+});
+test('a partial verdict that declares the mode coverage is not turned into an artificial limitation',async()=>{
+ const doc=source('Inspeção','Confira a luz de estado.',true);
+ for(const [mode,status] of [['guided','turn_sufficient'],['complete','procedure_complete']] as const){
+  const calls:any[]=[];
+  const out=await respond(actor,randomUUID(),'Como inspeciono?',[],scripted([
+   req=>plan('Confira a luz de estado.',[catalog(req)[0].spans[0].id]),
+   req=>assistant({coverageReview:{status,gaps:[]},applicability:'applicable',scope:'matched',decision:'accepted_partial',
+    unitReviews:Object.fromEntries(JSON.parse(req.messages[1].content).units.map((_:unknown,i:number)=>['u'+(i+1),'relevant']))}),
+   ()=>assistant({u1:'entailed'})
+  ],calls),async()=>[doc],{semantic:decision({mode}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+  assert.equal(out.metrics?.stopReason,'answered');
+  assert.doesNotMatch(out.answer,/parte documentada/);
+  assert.equal(out.metrics?.completeProcedureVerified===true,mode==='complete');
+ }
+});

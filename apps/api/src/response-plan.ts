@@ -238,12 +238,14 @@ const coverageReviewSchema={type:'object',additionalProperties:false,required:['
 }};
 /** The reviewer can identify a material gap, but no claimed gap is trusted
  * without provenance. Exact text confirms reference integrity, not semantics. */
-export function parseCoverageReview(raw:unknown,decision:PlannedReviewDecision,snapshot:EvidenceSnapshot,requireComplete:boolean,fullEvidence:boolean,onFailure?:(reason:string)=>void):CoverageReviewDiagnostic|null{
+export type CoverageParseOptions={tolerateModeCoverage?:boolean};
+export function parseCoverageReview(raw:unknown,decision:PlannedReviewDecision,snapshot:EvidenceSnapshot,requireComplete:boolean,fullEvidence:boolean,onFailure?:(reason:string)=>void,options:CoverageParseOptions={}):CoverageReviewDiagnostic|null{
  const fail=(reason:string):null=>{onFailure?.(reason);return null;};
  if(!exact(raw,['status','gaps'])||!coverageStatuses.includes(raw.status as CoverageReviewDiagnostic['status'])||!Array.isArray(raw.gaps)||raw.gaps.length>3)return fail('coverage_shape');
  const status=raw.status as CoverageReviewDiagnostic['status'];
  if(decision==='accepted'&&status!==(requireComplete?'procedure_complete':'turn_sufficient'))return fail('accepted_status_mismatch');
- if(decision==='accepted_partial'&&!['knowledge_gap','full_document_unavailable'].includes(status))return fail('partial_status_mismatch');
+ const tolerantPartial=options.tolerateModeCoverage===true&&status===(requireComplete?'procedure_complete':'turn_sufficient');
+ if(decision==='accepted_partial'&&!tolerantPartial&&!['knowledge_gap','full_document_unavailable'].includes(status))return fail('partial_status_mismatch');
  if(decision==='missing_coverage'&&!['documented_omission','knowledge_gap','full_document_unavailable'].includes(status))return fail('missing_status_mismatch');
  if(!['accepted','accepted_partial','missing_coverage'].includes(decision)&&status!=='not_assessed')return fail('rejection_status_mismatch');
  if(status==='full_document_unavailable'&&(!requireComplete||fullEvidence))return fail('full_document_unavailable_context');
@@ -295,11 +297,11 @@ export function parsePlannedUnitReview(raw:unknown,count:number):{review:Planned
  }
  return {review,diagnostics};
 }
-export function parsePlannedCoverageReview(raw:unknown,count:number,snapshot:EvidenceSnapshot,requireComplete:boolean,fullEvidence:boolean,onFailure?:(reason:string)=>void){
+export function parsePlannedCoverageReview(raw:unknown,count:number,snapshot:EvidenceSnapshot,requireComplete:boolean,fullEvidence:boolean,onFailure?:(reason:string)=>void,options:CoverageParseOptions={}){
  if(!exact(raw,['applicability','scope','decision','unitReviews','coverageReview'])){onFailure?.('review_shape');return null;}
  const {coverageReview,...unitReview}=raw;
  const parsed=parsePlannedUnitReview(unitReview,count);if(!parsed){onFailure?.('unit_review_shape');return null;}
- const coverage=parseCoverageReview(coverageReview,parsed.review.decision,snapshot,requireComplete,fullEvidence,onFailure);
+ const coverage=parseCoverageReview(coverageReview,parsed.review.decision,snapshot,requireComplete,fullEvidence,onFailure,options);
  return coverage?{...parsed,coverage}:null;
 }
 export const PLANNING_POLICY=PROMPTS.evidencePlanning;
