@@ -244,7 +244,7 @@ export function parseCoverageReview(raw:unknown,decision:PlannedReviewDecision,s
  if(!exact(raw,['status','gaps'])||!coverageStatuses.includes(raw.status as CoverageReviewDiagnostic['status'])||!Array.isArray(raw.gaps)||raw.gaps.length>3)return fail('coverage_shape');
  const status=raw.status as CoverageReviewDiagnostic['status'];
  if(decision==='accepted'&&status!==(requireComplete?'procedure_complete':'turn_sufficient'))return fail('accepted_status_mismatch');
- const tolerantPartial=options.tolerateModeCoverage===true&&status===(requireComplete?'procedure_complete':'turn_sufficient');
+ const tolerantPartial=options.tolerateModeCoverage===true&&(status===(requireComplete?'procedure_complete':'turn_sufficient')||status==='not_assessed');
  if(decision==='accepted_partial'&&!tolerantPartial&&!['knowledge_gap','full_document_unavailable'].includes(status))return fail('partial_status_mismatch');
  if(decision==='missing_coverage'&&!['documented_omission','knowledge_gap','full_document_unavailable'].includes(status))return fail('missing_status_mismatch');
  if(!['accepted','accepted_partial','missing_coverage'].includes(decision)&&status!=='not_assessed')return fail('rejection_status_mismatch');
