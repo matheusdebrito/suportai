@@ -113,6 +113,17 @@ function literalGapCompletion(resolved:ResolvedResponsePlan,snapshot:EvidenceSna
  return {operation:resolved.plan.operation,coverage:resolved.plan.coverage,units,progress:null};
 }
 
+/** A short literal reply to the pending guided question is a report, not a new
+ * request: the outcome is unambiguous in the language of the conversation. */
+function shortGuidedReport(message:string):'reported_success'|'reported_failure'|null{
+ const value=message.normalize('NFKC').trim().toLowerCase().replace(/[.!]+$/,'');
+ if(!value||value.length>40)return null;
+ const success=new Set(['sim','consegui','deu certo','funcionou','já fiz','ja fiz','está aberto','esta aberto','está fechada','esta fechada']);
+ const failure=new Set(['não','nao','não consegui','nao consegui','não funcionou','nao funcionou','falhou','deu errado','ainda não','ainda nao','não deu','nao deu']);
+ if(success.has(value))return 'reported_success';
+ if(failure.has(value))return 'reported_failure';
+ return null;
+}
 export type AgentOutput={answer:string;sources:Source[];progress?:InvestigationProgress;pendingActions:{id:string;title:string;content:string;spaceName:string;documentId?:string;beforeContent?:string}[];metrics?:AgentMetrics&InvestigationMetrics};
 export type EvaluationReview={candidate:string;verdict:'supported'|'unsupported'|'uncertain'|'conflict';reason?:GroundingFailure;issue?:GroundingReviewIssue;diagnostic?:VerificationTrace;proposedVersionIds?:string[];durationMs:number;promptTokens:number;completionTokens:number;usageObserved:boolean};
 export type EvaluationPlan={phase:'local_rejected'|'review_ready';reason?:GroundingFailure;unit?:number;referenceIssue?:ReferenceIssue;literalDiagnostic?:LiteralDiagnostic;memoryIssue?:'malformed_progress'|'invalid_progress_relation';plan?:ResponsePlan;versionIds?:string[];evidence?:EvidenceSnapshot['catalog']};
@@ -532,7 +543,15 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
             literalDiagnostic=local.literalDiagnostic;
             if(literalDiagnostic)failedUnit=literalDiagnostic.unit;
            let memoryIssue:EvaluationPlan['memoryIssue']=resolution.ok?resolution.memoryIssue:undefined;
-           const preparedProgress=prepareProgressForReview(proposed,reviewSnapshot,userMessage,previousProgress);
+           let preparedProgress=prepareProgressForReview(proposed,reviewSnapshot,userMessage,previousProgress);
+           const shortReport=shortGuidedReport(userMessage);
+           if(shortReport&&previousProgress?.pending&&!preparedProgress.resolved.plan.progress?.previousResult){
+            const current=preparedProgress.resolved.plan.progress;
+            const reported={...preparedProgress.resolved,plan:{...preparedProgress.resolved.plan,
+             progress:{previousResult:{outcome:shortReport,quote:userMessage.trim()},next:current?.next??null}}};
+            const retry=prepareProgressForReview(reported,reviewSnapshot,userMessage,previousProgress);
+            if(!retry.discarded)preparedProgress=retry;
+           }
            proposed=preparedProgress.resolved;
            const progress=preparedProgress.progress;
            if(preparedProgress.discarded)memoryIssue='invalid_progress_relation';

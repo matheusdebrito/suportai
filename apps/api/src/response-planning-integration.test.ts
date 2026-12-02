@@ -545,6 +545,23 @@ test('a complete paraphrase still loses to reviewer uncertainty',async()=>{
  assert.equal(out.metrics?.stopReason,'unsafe_answer');
  assert.deepEqual(out.sources,[]);
 });
+test('a short negative reply is bound to the pending step even without a model report',async()=>{
+ const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';
+ const doc=source('Impressora de etiquetas de laboratório',line,true);
+ const pending={operation:'Configurar a impressora',instruction:line,question:'A impressora pertence ao laboratório de testes?',versionIds:[doc.versionId]};
+ const investigation={topic:'Configuração de impressora de etiquetas de laboratório',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],
+  sourceVersionIds:[doc.versionId],supportPreference:'guided' as const,progress:{pending,reports:[]}};
+ const out=await respond(actor,randomUUID(),'não consegui',[{role:'assistant',content:line+'\nA impressora pertence ao laboratório de testes?'}],
+  scripted([
+   req=>tool('compose_grounded_answer',{operation:'Configurar a impressora',coverage:'sufficient',units:[
+    {kind:'instruction',text:line,refs:[catalog(req)[0].spans[0].id]},
+    {kind:'question',text:'Conseguiu confirmar a impressora do laboratório?',refs:[]}],progress:null}),
+   req=>review(req)
+  ],callsOf()),async()=>[doc],{semantic:decision({mode:'inherit'}),investigation,continuesActiveSubject:true,executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.progress?.reports[0]?.outcome,'reported_failure');
+ assert.equal(out.progress?.reports[0]?.quote,'não consegui');
+});
 test('a guided literal precondition is not blocked by applicability uncertainty',async()=>{
  const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';
  const doc=source('Impressora de etiquetas de laboratório',line,true);
