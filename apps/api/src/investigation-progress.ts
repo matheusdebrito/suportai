@@ -89,6 +89,10 @@ export function proposedProgress(resolved:ResolvedResponsePlan,snapshot:Evidence
   const step={operation:resolved.plan.operation,instruction:instructions.map(unit=>unit.text).join(' '),question:question.text,versionIds:versionIds as string[]};
   if(!validStep(step))return {valid:false};
   pending=step;
+ } else if(!proposal?.previousResult&&previous?.pending&&!pending){
+  // A plan that does not address progress must not erase the pending step: the
+  // user may still report the question that was already delivered.
+  pending=previous.pending;
  }
  if(!previous&&!pending&&!reports.length)return {valid:true};
  const state={pending,reports};

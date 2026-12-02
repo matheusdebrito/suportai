@@ -603,6 +603,21 @@ test('a rejected paraphrase is rebuilt from its cited span in guided service',as
  assert.match(out.answer,/Antes da calibração, confirme que a impressora pertence ao laboratório de testes\./);
  assert.equal(out.progress?.pending?.question,'A impressora pertence ao laboratório de testes?');
 });
+test('a plan that ignores progress does not erase the pending guided step',async()=>{
+ const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';
+ const doc=source('Impressora de etiquetas de laboratório',line,true);
+ const pending={operation:'Configurar a impressora',instruction:line,question:'A impressora pertence ao laboratório de testes?',versionIds:[doc.versionId]};
+ const investigation={topic:'Configuração de impressora de etiquetas de laboratório',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],
+  sourceVersionIds:[doc.versionId],supportPreference:'guided' as const,progress:{pending,reports:[]}};
+ const out=await respond(actor,randomUUID(),'qual o menu para consultar a etiqueta?',[{role:'assistant',content:line+'\nA impressora pertence ao laboratório de testes?'}],
+  scripted([
+   req=>tool('compose_grounded_answer',{operation:'Consultar a etiqueta',coverage:'sufficient',units:[
+    {kind:'instruction',text:line,refs:[catalog(req)[0].spans[0].id]}],progress:null}),
+   req=>review(req)
+  ],callsOf()),async()=>[doc],{semantic:decision({mode:'inherit',focused:true}),investigation,continuesActiveSubject:true,executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.progress?.pending?.question,'A impressora pertence ao laboratório de testes?');
+});
 test('a guided literal precondition is not blocked by applicability uncertainty',async()=>{
  const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';
  const doc=source('Impressora de etiquetas de laboratório',line,true);
