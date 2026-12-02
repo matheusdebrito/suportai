@@ -250,7 +250,7 @@ Toda avaliação real é limitada por um ledger único, privado e persistente, m
 - Tarifas verificadas em 01/12/2026 em <https://platform.openai.com/docs/pricing> (nível Standard): `gpt-6-luna` US$ 0,10/1M entrada e US$ 0,50/1M saída; `text-embedding-3-small` US$ 0,02/1M de entrada. Cache não é considerado. Tarifa não verificada bloqueia a chamada.
 - Antes de cada requisição física, o cliente protegido reserva o custo máximo (bytes UTF-8 do payload + limite declarado de saída) em aritmética inteira. Depois, reconcilia com o `usage` relatado pelo provedor. Falha, timeout ou resposta sem uso mantém a reserva como não reconciliada.
 - `maxRetries` é forçado a zero no cliente protegido: cada tentativa física precisa de autorização própria. Timeouts e concorrência são tratados no ledger, com trava entre processos.
-- O runner executa `--assert-reserve` antes de qualquer etapa paga, recusa iniciar sem saldo e grava `financial.statusAtStart`/`statusAtEnd` sanitizados no `summary.json`. Consulta manual: `npm run eval:budget -w @suportai/api -- --status`.
+- O runner executa `--assert-reserve` antes de qualquer etapa paga, recusa iniciar sem saldo e grava `financial.statusAtStart`/`statusAtEnd` sanitizados no `summary.json`. Consulta manual: `node --import tsx src/eval-spend-cli.ts --status` em `apps/api`.
 - Ledger corrompido, adulterado, ausente ou de outra missão bloqueia chamadas. A proteção é opt-in (`EVAL_SPEND_GUARD`), portanto o comportamento de produção não muda.
 
 Quando o saldo não cobrir uma avaliação obrigatória, a avaliação não é executada e o bloqueio é registrado; o teto financeiro tem precedência sobre a meta de integração. A homologação humana permanece pendente e ocorre depois dos merges, conforme autorização do responsável.
