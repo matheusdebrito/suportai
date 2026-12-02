@@ -300,3 +300,15 @@ Medições:
 Diagnóstico final: o bloqueio remanescente da impressora não é mais estrutura de plano nem vínculo de progresso; é (i) rejeição correta de uma unidade que combina sentenças com conectivo de ordem não documentado, (ii) incerteza por unidade do revisor sobre sentenças literais e (iii) pergunta final composta. Resolver isso exige decisão de produto: permitir que o servidor **reconstrua a unidade com as sentenças literais e a submeta a nova revisão independente** (custo adicional por turno, sem aprovação automática) ou aceitar a abstenção nesse cenário. Nenhuma das duas foi aplicada sem decisão.
 
 Financeiro: acumulado US$ 0,290425; saldo US$ 0,509575; 1.320 chamadas reconciliadas; 1 reserva não reconciliada de US$ 0,0000032. Sem merge e sem deploy.
+
+## Opção A — reconstrução literal da unidade rejeitada (SHA 5054d9c)
+
+Implementação: quando a auditoria de implicação rejeita uma unidade por ordem, escopo ou suporte não documentado, o servidor reconstrói **aquela unidade** com as citações literais dos spans que ela mesma referencia, na ordem do documento e sem conectivos acrescentados, e submete o plano reconstruído a uma **nova revisão independente** (e à auditoria, se o texto não for literal). Nada é aprovado pela reconstrução; uma única tentativa por turno limita o custo.
+
+Regressão: `response-planning-integration.test.ts` — unidade com "…e confira…; em seguida, feche a tampa" rejeitada como `invented_order` é reconstruída para "… Confira o alinhamento da etiqueta. Feche a tampa.", revisada de novo e entregue com a etapa guiada persistida. Typecheck, 139 testes focados e `investigation-chat.test.ts` (14 pass, 6 opt-in skip) aprovados; CI verde no SHA `5054d9c`.
+
+Medição (`test-results/support-eval-20261202-020328-5054d9c-b6973734`): a reconstrução **não foi acionada** nesta rodada porque o gerador já emitiu sentenças literais; o bloqueio voltou a ser `model_uncertain` por unidade do revisor sobre texto literal ("Antes de iniciar, confirme que a impressora pertence ao laboratório de testes.") e a pergunta "Ela pertence ao laboratório de testes?". No RIS/ERP, turnos 5–6 voltaram a falhar em retomada/troca de assunto (`investigation_not_resumed`, `investigation_changed`), sem falhas suplementares.
+
+Conclusão: a reconstrução literal fecha a classe de falha por ordem/conectivo, mas o episódio da impressora exige ainda decidir se uma incerteza **por unidade** sobre uma sentença literal pode ser resolvida pela prova de literalidade. Essa é a mesma fronteira de decisão de produto registrada na seção anterior; não foi aplicada para não converter rejeição em aprovação sem base contratual.
+
+Financeiro: acumulado US$ 0,304028; saldo US$ 0,495972; 1.376 chamadas reconciliadas.
