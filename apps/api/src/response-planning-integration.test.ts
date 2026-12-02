@@ -499,6 +499,28 @@ test('an order rejection is rebuilt from the literal documented sentences and re
  assert.match(out.answer,/Confira o alinhamento da etiqueta\. Feche a tampa\./);
  assert.equal(out.progress?.pending?.question,'Conseguiu conferir o alinhamento e fechar a tampa?');
 });
+test('uncertainty about a combined guided unit triggers a literal rebuild',async()=>{
+ const lines=['Antes da calibração, confirme que a impressora pertence ao laboratório de testes.','1. Confira o alinhamento da etiqueta.','2. Feche a tampa.','3. Pressione Feed.'];
+ const doc=source('Impressora de etiquetas de laboratório',lines.join('\n'),true);
+ const uncertain=(req:any)=>assistant({coverageReview:{status:'not_assessed',gaps:[]},applicability:'applicable',scope:'matched',decision:'uncertain',
+  unitReviews:{u1:'uncertain',u2:'uncertain',u3:'untracked_progress'}});
+ const out=await respond(actor,randomUUID(),'Preciso configurar uma impressora de etiquetas de laboratório',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Configurar a impressora',coverage:'sufficient',units:[
+   {kind:'instruction',text:'Antes da calibração, confirme que a impressora pertence ao laboratório de testes. Confira o alinhamento da etiqueta e feche a tampa.',refs:['e1s1','e1s2','e1s3']},
+   {kind:'instruction',text:'Pressione Feed.',refs:['e1s4']},
+   {kind:'question',text:'A etiqueta avançou?',refs:[]}],progress:null}),
+  uncertain,
+  req=>{
+   const data=JSON.parse(req.messages[1].content);
+   assert.match(data.units[0].text,/Confira o alinhamento da etiqueta\. Feche a tampa\./);
+   assert.doesNotMatch(data.units[0].text,/etiqueta e feche/);
+   return review(req);
+  }
+ ],callsOf()),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(10),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.progress?.pending?.question,'A etiqueta avançou?');
+ assert.match(out.answer,/Confira o alinhamento da etiqueta\. Feche a tampa\./);
+});
 test('a guided literal precondition is not blocked by applicability uncertainty',async()=>{
  const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';
  const doc=source('Impressora de etiquetas de laboratório',line,true);

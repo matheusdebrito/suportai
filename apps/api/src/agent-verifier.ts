@@ -505,7 +505,8 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   const blockingDiagnostics=diagnostics.filter(diagnostic=>
    !(requireComplete&&diagnostic.issue==='repeated_completed_step')&&
    !(guidedService&&diagnostic.issue==='uncertain'&&
-     (literalUnits.includes(diagnostic.unit)||diagnostic.unit===closingQuestion)));
+     (literalUnits.includes(diagnostic.unit)||diagnostic.unit===closingQuestion))&&
+   !(guidedService&&diagnostic.issue==='untracked_progress'&&diagnostic.unit===closingQuestion));
   if(blockingDiagnostics.length){
    const issue=blockingDiagnostics.some(d=>d.issue==='invalid_question'||d.issue==='untracked_progress')?'invalid_question':blockingDiagnostics.some(d=>d.issue==='uncertain')?'model_uncertain':'model_rejected';
    const verdict=issue==='model_uncertain'?'uncertain':'unsupported';
