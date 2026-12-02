@@ -390,3 +390,12 @@ Financeiro final desta etapa: reconciliado US$ 0,525709; pré-missão US$ 0,0300
 - Medição direcionada (`support-eval-20261202-032321-41eb646-d64bcfc3`): **falhas comportamentais 0** nos dois episódios (impressora turnos 1–2 persistindo etapa e relato); restaram turnos completos (impressora 4, RIS 2/5/6) com marcadores e retomada. Custo US$ 0,013471.
 
 Estado consolidado: 9 rodadas pagas, custo reconciliado US$ 0,539181, comprometido US$ 0,569184, saldo US$ 0,230816. As falhas remanescentes são de modo completo/retomada e variam entre rodadas; o critério de gate continua pendente de decisão (rodadas comparáveis com limiar ou redução de variância).
+
+## Reconstrução do conjunto completo documentado (SHA cce9662)
+
+- `cce9662`: em pedido integral rejeitado (`incomplete_procedure`, `model_rejected`, `model_uncertain`, `entailment_rejected`), o servidor reconstrói **todo o conjunto de unidades factuais** a partir das linhas documentadas de cada documento vigente integral lido e citado, na ordem do documento, preservando a pergunta final. Limite de 12 unidades, 3.000 caracteres e uma tentativa por turno; o plano reconstruído passa por nova revisão independente e a auditoria continua valendo para texto não literal.
+- Regressão: pedido integral com proposta parafraseada gera o conjunto documentado completo e é revisado. Typecheck e 148 testes focados aprovados; `investigation-chat.test.ts` 14/0/6.
+- Medição direcionada (`support-eval-20261202-033347-cce9662-098afab8`): **0 falhas primárias e 0 comportamentais** nos dois episódios; restaram 8 marcadores suplementares em `ris-erp-switch-resume` turnos 2 e 6 (ambos abstenção após a auditoria rejeitar uma unidade e o revisor apontar omissão).
+- Tentativa adicional de resolver o documento integral pelo `documentId` (para quando a citação é do índice e não da passagem integral) não passou na própria regressão e foi descartada antes do commit; a árvore permanece no estado medido `cce9662`.
+
+Financeiro: reconciliado US$ 0,552221; comprometido US$ 0,582225; saldo US$ 0,217775; 2.824 chamadas. Sem merge.
