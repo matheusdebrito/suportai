@@ -168,7 +168,14 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
   if(literal&&item.refs.length!==1)return fail('invalid_plan_unit',i+1);
   if(kind==='question'){
    if(item.refs.length)return fail('invalid_question',i+1,'question_has_refs');
-   if(++questions>1||i!==raw.units.length-1||(!neutralQuestionCandidate(text)&&!safeProgressQuestion(text)))return fail('invalid_question',i+1);
+   if(++questions>1||i!==raw.units.length-1)return fail('invalid_question',i+1);
+   if(!neutralQuestionCandidate(text)&&!safeProgressQuestion(text)){
+    const shapeInvalid=text.length<8||text.length>300||/[;!]/.test(text)||(text.match(/\?/g)?.length??0)!==1||!text.endsWith('?');
+    // Only a malformed trailing question is replaced by the neutral closing
+    // question; a question rejected for secrets or commands keeps blocking.
+    if(!shapeInvalid)return fail('invalid_question',i+1);
+    text='Conseguiu concluir esta etapa?';
+   }
    questionUnit=i+1;questionText=text;
   }else{
    if(!item.refs.length)return fail('missing_reference',i+1);
