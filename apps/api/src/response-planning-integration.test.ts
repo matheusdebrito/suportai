@@ -499,6 +499,25 @@ test('an order rejection is rebuilt from the literal documented sentences and re
  assert.match(out.answer,/Confira o alinhamento da etiqueta\. Feche a tampa\./);
  assert.equal(out.progress?.pending?.question,'Conseguiu conferir o alinhamento e fechar a tampa?');
 });
+test('an omitted documented action is appended literally and reviewed again',async()=>{
+ const doc=source('Identificação de visitantes','No laboratório, abra Identificação de visitantes.\nSelecione Novo crachá.',true);
+ const calls:any[]=[];
+ const out=await respond(actor,randomUUID(),'manda todas as instruções juntas',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Emitir crachá temporário',coverage:'sufficient',progress:null,units:[
+   {kind:'instruction',text:'No laboratório, abra Identificação de visitantes.',refs:[catalog(req)[0].spans[0].id]}]}),
+  req=>assistant({coverageReview:{status:'documented_omission',gaps:[{kind:'action',ref:catalog(req)[0].spans[1].id,passage:null,quote:null}]},
+   applicability:'applicable',scope:'matched',decision:'missing_coverage',unitReviews:{u1:'relevant'}}),
+  req=>{
+   const data=JSON.parse(req.messages[1].content);
+   assert.equal(data.units.length,2);
+   assert.equal(data.units[1].text,'Selecione Novo crachá.');
+   return review(req);
+  }
+ ],calls),async()=>[doc],{semantic:decision({mode:'complete'}),executeInterpretedLookup:true,budget:interpretedBudget(10),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.match(out.answer,/abra Identificação de visitantes/);
+ assert.match(out.answer,/Selecione Novo crachá/);
+});
 test('a complete literal answer is not blocked by reviewer uncertainty',async()=>{
  const doc=source('Inspeção','Confira a luz de estado.\nAbra o painel.',true);
  const out=await respond(actor,randomUUID(),'Me dê o passo a passo completo',[],scripted([

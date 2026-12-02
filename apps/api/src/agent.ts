@@ -87,6 +87,32 @@ function literalUnitRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceSnaps
  return {operation:resolved.plan.operation,coverage:resolved.plan.coverage,units,progress:null};
 }
 
+/** Option A for omissions: a documented action that the proposal left out is
+ * appended as a new literal unit from its own span. The rebuilt plan is still
+ * submitted to the independent review; nothing is approved here. */
+function literalGapCompletion(resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot,
+ gaps:readonly {kind:string;ref:string|null}[]):{operation:string;coverage:ResponsePlan['coverage'];units:PlannedUnit[];progress:null}|null{
+ const strip=(value:string)=>value.replace(/^(?:\d+[.)]|[-*+])\s+/,'').trim();
+ const normalize=(value:string)=>value.replace(/\s+/g,' ').trim().toLowerCase();
+ const proposal=normalize(resolved.plan.units.map(unit=>unit.text).join(' '));
+ const units:PlannedUnit[]=resolved.plan.units.map(unit=>({kind:unit.kind,text:unit.text,refs:unit.refs}));
+ let added=false;
+ for(const gap of gaps){
+  if(!gap.ref||!['action','condition','prerequisite','restriction','order'].includes(gap.kind))continue;
+  const entry=snapshot.entries.get(gap.ref);
+  const source=entry?snapshot.passages[entry.passage-1]?.source:undefined;
+  if(!entry||!source||source.historical)continue;
+  const text=strip(entry.quote);
+  if(!text||text.length>700||/[\r\n]/.test(text))continue;
+  if(proposal.includes(normalize(text))||units.some(unit=>unit.text===text))continue;
+  const at=units.length&&units[units.length-1]?.kind==='question'?units.length-1:units.length;
+  units.splice(at,0,{kind:'instruction',text,refs:[gap.ref]});
+  added=true;
+ }
+ if(!added)return null;
+ return {operation:resolved.plan.operation,coverage:resolved.plan.coverage,units,progress:null};
+}
+
 export type AgentOutput={answer:string;sources:Source[];progress?:InvestigationProgress;pendingActions:{id:string;title:string;content:string;spaceName:string;documentId?:string;beforeContent?:string}[];metrics?:AgentMetrics&InvestigationMetrics};
 export type EvaluationReview={candidate:string;verdict:'supported'|'unsupported'|'uncertain'|'conflict';reason?:GroundingFailure;issue?:GroundingReviewIssue;diagnostic?:VerificationTrace;proposedVersionIds?:string[];durationMs:number;promptTokens:number;completionTokens:number;usageObserved:boolean};
 export type EvaluationPlan={phase:'local_rejected'|'review_ready';reason?:GroundingFailure;unit?:number;referenceIssue?:ReferenceIssue;literalDiagnostic?:LiteralDiagnostic;memoryIssue?:'malformed_progress'|'invalid_progress_relation';plan?:ResponsePlan;versionIds?:string[];evidence?:EvidenceSnapshot['catalog']};
@@ -571,6 +597,10 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
               for(const unit of local.entailmentUnits)if(lastEntailmentDiagnostics.some(d=>d.unit===unit.unit))rejectedEntailmentUnits.add(entailmentUnitKey(unit));
             }
            if(['model_rejected','model_uncertain','invalid_question','conflicting_evidence','entailment_rejected','unsupported_literal','incomplete_procedure'].includes(failure))rejectedPlanFingerprint=fingerprint;
+            if(failure==='incomplete_procedure'&&!literalRebuildAttempted&&reviewDimensions?.coverageReview?.status==='documented_omission'){
+             const rebuilt=literalGapCompletion(proposed!,reviewSnapshot,reviewDimensions.coverageReview.gaps??[]);
+             if(rebuilt){literalRebuildAttempted=true;literalRebuild=rebuilt;rejectedPlanFingerprint=undefined;}
+            }
             if(failure==='entailment_rejected'&&!literalRebuildAttempted&&lastEntailmentDiagnostics.length){
              const rebuilt=literalUnitRebuild(proposed!,reviewSnapshot,lastEntailmentDiagnostics);
              if(rebuilt){literalRebuildAttempted=true;literalRebuild=rebuilt;rejectedPlanFingerprint=undefined;}
