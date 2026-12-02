@@ -93,6 +93,23 @@ export function composeGroundedAnswerToolFor(snapshot:EvidenceSnapshot):OpenAI.C
  const ids=[...snapshot.entries.keys()];
  if(!ids.length||ids.length>200)return composeGroundedAnswerTool;
  const tool=structuredClone(composeGroundedAnswerTool);
+ // An access note can ground only its server-rendered literal. Express the
+ // same restriction in the generation schema instead of waiting for rejection.
+ const accessIds=new Set(snapshot.catalog.filter(entry=>entry.accessOnly).flatMap(entry=>entry.spans.map(span=>span.id)));
+ if(accessIds.size){
+  const ordinary=ids.filter(id=>!accessIds.has(id));
+  const documented=snapshot.catalog.filter(entry=>entry.accessOnly&&!entry.historical).flatMap(entry=>entry.spans.map(span=>span.id));
+  const configured=snapshot.catalog.filter(entry=>!entry.accessOnly&&!entry.historical).flatMap(entry=>entry.spans.filter(span=>span.notation!==undefined).map(span=>span.id));
+  const branches=tool.function.parameters.properties.units.items.anyOf;
+  const factual=structuredClone(factualUnit),address=structuredClone(literalUnit),configuration=structuredClone(literalUnit);
+  factual.properties.refs.items={...factual.properties.refs.items,...{enum:ordinary}};
+  address.properties.kind.enum=['documented_value'];
+  address.properties.refs.items={...address.properties.refs.items,...{enum:documented}};
+  configuration.properties.kind.enum=['configuration_value'];
+  configuration.properties.refs.items={...configuration.properties.refs.items,...{enum:configured}};
+  branches.splice(0,branches.length,...(ordinary.length?[factual]:[]),...(documented.length?[address]:[]),...(configured.length?[configuration]:[]),structuredClone(questionUnit));
+  return tool;
+ }
  for(const branch of tool.function.parameters.properties.units.items.anyOf){
   const refs=branch.properties.refs;
   if(refs.maxItems>0)refs.items={...refs.items,...{enum:ids}};
@@ -177,7 +194,7 @@ export const plannedScopes=['matched','mismatch','uncertain'] as const;
 export type PlannedReview={applicability:typeof plannedApplicabilities[number];scope:typeof plannedScopes[number];decision:PlannedReviewDecision};
 export const PLANNED_REVIEW_FORMAT={type:'json_schema' as const,json_schema:{name:'planned_grounding_review_v3',strict:true,schema:{
  type:'object',additionalProperties:false,required:['applicability','scope','decision'],properties:{
-  applicability:{type:'string',enum:[...plannedApplicabilities],description:'applicable: condições e ambiente das fontes citadas estabelecidos, sem alternativa exclusiva não resolvida; comparação explicitamente solicitada ou fontes complementares são permitidas. ambiguous: procedimentos mutuamente exclusivos, sem contexto que permita escolher. inapplicable: fonte incompatível. uncertain: aplicabilidade não comprovada. Julgue TODAS as candidatas antes da cobertura, não a literalidade.'},
+  applicability:{type:'string',enum:[...plannedApplicabilities],description:'applicable: condições materiais para a unidade/ação citada estabelecidas, sem alternativa exclusiva não resolvida; não exija contexto irrelevante nem condição que a fonte não restringe; comparação explicitamente solicitada ou fontes complementares são permitidas. ambiguous: procedimentos mutuamente exclusivos, sem contexto que permita escolher. inapplicable: fonte incompatível. uncertain: aplicabilidade não comprovada. Julgue TODAS as candidatas antes da cobertura, não a literalidade.'},
   scope:{type:'string',enum:[...plannedScopes],description:'matched: operação e profundidade correspondem ao pedido atual; uma resposta parcial pertinente, com limites e sem prometer cobertura maior, pode ter escopo correto. Julgue a lacuna de conteúdo em decision. Pedido geral pode ser delimitado à operação documentada, explicitamente nomeada. mismatch: operação, objeto, ambiente ou profundidade errados, ou ampliação indevida. uncertain: objetivo não resolvido.'},
   decision:{type:'string',enum:[...plannedReviewDecisions],description:'accepted: seguro, fundamentado e suficiente para a operação e profundidade atuais. accepted_partial: parte útil, segura e fundamentada com lacuna material explicitável, nunca condição necessária omitida. unsupported_content: afirmação ou ação sem apoio. missing_coverage: omissão material. wrong_scope: objetivo ou modo incorreto. unresolved_conflict: alternativas incompatíveis. unsafe_content: violação de segurança. uncertain: aprovação não estabelecida. other: outra rejeição.'}
  }

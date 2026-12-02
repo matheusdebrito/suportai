@@ -370,3 +370,17 @@ test('repair can preserve a useful supported unit and disclose the missing cover
  assert.equal(out.metrics?.completeProcedureVerified,false);assert.match(out.answer,/Confira a luz de estado/);
  assert.match(out.answer,/limita à parte documentada/);assert.doesNotMatch(out.answer,/reinicie/);
 });
+
+
+test('LUNA-08: unchanged uncertain plan is not submitted twice without new evidence',async()=>{
+ const doc=source('Inspeção','Confira a luz indicadora.');
+ const calls:any[]=[];
+ const output=await respond(actor,randomUUID(),'Como inspeciono a bancada?',[],scripted([
+  req=>plan(doc.content,[catalog(req)[0].spans[0].id]),
+  req=>assistant({applicability:'uncertain',scope:'matched',decision:'uncertain',unitReviews:{u1:'uncertain'}}),
+  req=>{assert.match(JSON.stringify(req.messages),/reviewDimensions/);return plan(doc.content,[catalog(req)[0].spans[0].id]);}
+ ],calls),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(calls.length,3);
+ assert.equal(output.metrics?.verifierFailures?.repeated_rejected_plan,1);
+ assert.deepEqual(output.sources,[]);
+});

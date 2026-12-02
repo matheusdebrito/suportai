@@ -139,7 +139,9 @@ test('semantic responder requires explicit selection of competing knowledge and 
  const context=JSON.parse(final.conversationContext);
  assert.equal(context.message,message);
  assert.equal(Object.hasOwn(context,'query'),false);
- assert.doesNotMatch(context.decision,/emitir acesso temporário rede Verde/);
+ assert.doesNotMatch(JSON.stringify(context.decision),/emitir acesso temporário rede Verde/);
+ assert.equal(typeof context.decision,'object');
+ assert.equal(Object.hasOwn(context.decision,'query'),false);
  assert.ok(requests.some((request:any)=>JSON.stringify(request.messages).includes('emitir acesso temporário rede Verde')));
 });
 test('the LLM can ask a reviewed, discriminating question without selecting an arbitrary source',async()=>{
