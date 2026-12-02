@@ -18,7 +18,7 @@ export type GroundingResult={verdict:'supported';answer:string;sources:Source[];
  {verdict:'unsupported'|'uncertain'|'conflict';reason:GroundingFailure;issue?:GroundingReviewIssue};
 export type LiteralIssue='unsupported_ip'|'unsupported_url'|'unsupported_number'|'unsupported_configuration_field'|'access_note_action_or_value'|'unsafe_source';
 export type LiteralDiagnostic={unit:number;issue:LiteralIssue};
-export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
+export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;coverageParseFailure?:string;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
 const rejected=(reason:GroundingFailure,verdict:'unsupported'|'uncertain'|'conflict'='unsupported',issue?:GroundingReviewIssue):GroundingResult=>({verdict,reason,...(issue&&issue!=='none'?{issue}:{})});
 type Passage={source:Source;text:string};
 const segmenter=new Intl.Segmenter('pt-BR',{granularity:'sentence'});
@@ -340,8 +340,9 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   if(choice?.finish_reason==='length'||choice?.finish_reason==='content_filter')return rejected('model_interrupted','uncertain');
   let raw:unknown;
   try{raw=JSON.parse(choice?.message?.content??'');}catch{return rejected('invalid_json','uncertain');}
-  const parsed=parsePlannedCoverageReview(raw,resolved.plan.units.length,snapshot,requireComplete,fullEvidence);
-  if(!parsed){onTrace?.({localFailure:'schema_invalid'});return rejected('schema_invalid','uncertain');}
+  let coverageParseFailure:string|undefined;
+  const parsed=parsePlannedCoverageReview(raw,resolved.plan.units.length,snapshot,requireComplete,fullEvidence,reason=>{coverageParseFailure=reason;});
+  if(!parsed){onTrace?.({localFailure:'schema_invalid',...(coverageParseFailure?{coverageParseFailure}:{})});return rejected('schema_invalid','uncertain');}
   const {review,diagnostics,coverage}=parsed;
   onTrace?.({coverageReview:coverage});
   if(diagnostics.length)onTrace?.({unitReviewDiagnostics:diagnostics});

@@ -225,31 +225,32 @@ const coverageReviewSchema={type:'object',additionalProperties:false,required:['
 }};
 /** The reviewer can identify a material gap, but no claimed gap is trusted
  * without provenance. Exact text confirms reference integrity, not semantics. */
-export function parseCoverageReview(raw:unknown,decision:PlannedReviewDecision,snapshot:EvidenceSnapshot,requireComplete:boolean,fullEvidence:boolean):CoverageReviewDiagnostic|null{
- if(!exact(raw,['status','gaps'])||!coverageStatuses.includes(raw.status as CoverageReviewDiagnostic['status'])||!Array.isArray(raw.gaps)||raw.gaps.length>3)return null;
+export function parseCoverageReview(raw:unknown,decision:PlannedReviewDecision,snapshot:EvidenceSnapshot,requireComplete:boolean,fullEvidence:boolean,onFailure?:(reason:string)=>void):CoverageReviewDiagnostic|null{
+ const fail=(reason:string):null=>{onFailure?.(reason);return null;};
+ if(!exact(raw,['status','gaps'])||!coverageStatuses.includes(raw.status as CoverageReviewDiagnostic['status'])||!Array.isArray(raw.gaps)||raw.gaps.length>3)return fail('coverage_shape');
  const status=raw.status as CoverageReviewDiagnostic['status'];
- if(decision==='accepted'&&status!==(requireComplete?'procedure_complete':'turn_sufficient'))return null;
- if(decision==='accepted_partial'&&!['knowledge_gap','full_document_unavailable'].includes(status))return null;
- if(decision==='missing_coverage'&&!['documented_omission','knowledge_gap','full_document_unavailable'].includes(status))return null;
- if(!['accepted','accepted_partial','missing_coverage'].includes(decision)&&status!=='not_assessed')return null;
- if(status==='full_document_unavailable'&&(!requireComplete||fullEvidence))return null;
- if(status!=='documented_omission')return raw.gaps.length===0?{status,gaps:[]}:null;
- if(!raw.gaps.length)return null;
+ if(decision==='accepted'&&status!==(requireComplete?'procedure_complete':'turn_sufficient'))return fail('accepted_status_mismatch');
+ if(decision==='accepted_partial'&&!['knowledge_gap','full_document_unavailable'].includes(status))return fail('partial_status_mismatch');
+ if(decision==='missing_coverage'&&!['documented_omission','knowledge_gap','full_document_unavailable'].includes(status))return fail('missing_status_mismatch');
+ if(!['accepted','accepted_partial','missing_coverage'].includes(decision)&&status!=='not_assessed')return fail('rejection_status_mismatch');
+ if(status==='full_document_unavailable'&&(!requireComplete||fullEvidence))return fail('full_document_unavailable_context');
+ if(status!=='documented_omission')return raw.gaps.length===0?{status,gaps:[]}:fail('unexpected_gaps');
+ if(!raw.gaps.length)return fail('omission_without_gap');
  const gaps:CoverageReviewDiagnostic['gaps']=[],seen=new Set<string>();
  for(const rawGap of raw.gaps){
-  if(!exact(rawGap,['kind','ref','passage','quote'])||!coverageGapKinds.includes(rawGap.kind as CoverageGapKind))return null;
+  if(!exact(rawGap,['kind','ref','passage','quote'])||!coverageGapKinds.includes(rawGap.kind as CoverageGapKind))return fail('gap_shape');
   let passage:number,ref:string|null=null,quote:string;
   if(typeof rawGap.ref==='string'&&rawGap.passage===null&&rawGap.quote===null){
-   const span=snapshot.entries.get(rawGap.ref);if(!span)return null;
+   const span=snapshot.entries.get(rawGap.ref);if(!span)return fail('gap_ref_unknown');
    passage=span.passage;ref=rawGap.ref;quote=span.quote;
   }else if(rawGap.ref===null&&typeof rawGap.passage==='number'&&Number.isInteger(rawGap.passage)&&clean(rawGap.quote,240)){
    passage=rawGap.passage;quote=rawGap.quote;
    const candidate=snapshot.passages[passage-1];
-   if(!candidate?.source.completeDocument||candidate.source.ordinal!==-1||candidate.text!==candidate.source.content||!candidate.text.includes(quote))return null;
-  }else return null;
+   if(!candidate?.source.completeDocument||candidate.source.ordinal!==-1||candidate.text!==candidate.source.content||!candidate.text.includes(quote))return fail('gap_quote_unverified');
+  }else return fail('gap_reference_shape');
   const candidate=snapshot.passages[passage-1],entry=snapshot.catalog[passage-1];
-  if(!candidate||!entry||candidate.source.historical||entry.historical||entry.accessOnly||!candidate.text.includes(quote)||hasKnowledgeSecrets(quote))return null;
-  const key=JSON.stringify([rawGap.kind,candidate.source.versionId,quote]);if(seen.has(key))return null;
+  if(!candidate||!entry||candidate.source.historical||entry.historical||entry.accessOnly||!candidate.text.includes(quote)||hasKnowledgeSecrets(quote))return fail('gap_passage_invalid');
+  const key=JSON.stringify([rawGap.kind,candidate.source.versionId,quote]);if(seen.has(key))return fail('gap_duplicate');
   seen.add(key);gaps.push({kind:rawGap.kind as CoverageGapKind,ref,passage});
  }
  return {status,gaps};
@@ -281,11 +282,11 @@ export function parsePlannedUnitReview(raw:unknown,count:number):{review:Planned
  }
  return {review,diagnostics};
 }
-export function parsePlannedCoverageReview(raw:unknown,count:number,snapshot:EvidenceSnapshot,requireComplete:boolean,fullEvidence:boolean){
- if(!exact(raw,['applicability','scope','decision','unitReviews','coverageReview']))return null;
+export function parsePlannedCoverageReview(raw:unknown,count:number,snapshot:EvidenceSnapshot,requireComplete:boolean,fullEvidence:boolean,onFailure?:(reason:string)=>void){
+ if(!exact(raw,['applicability','scope','decision','unitReviews','coverageReview'])){onFailure?.('review_shape');return null;}
  const {coverageReview,...unitReview}=raw;
- const parsed=parsePlannedUnitReview(unitReview,count);if(!parsed)return null;
- const coverage=parseCoverageReview(coverageReview,parsed.review.decision,snapshot,requireComplete,fullEvidence);
+ const parsed=parsePlannedUnitReview(unitReview,count);if(!parsed){onFailure?.('unit_review_shape');return null;}
+ const coverage=parseCoverageReview(coverageReview,parsed.review.decision,snapshot,requireComplete,fullEvidence,onFailure);
  return coverage?{...parsed,coverage}:null;
 }
 export const PLANNING_POLICY=PROMPTS.evidencePlanning;

@@ -80,7 +80,7 @@ test('complete response is synthesized and verified against the full source',asy
 
 test('a complete request may restate a step already reported without a false repetition block',async()=>{
  const doc=source('Inspeção','Abra o painel.\nConfira a luz de estado.',true);
- const previous={pending:null,reports:[{outcome:'reported_success' as const,quote:'Sim'}]};
+ const previous={pending:null,reports:[{step:{operation:'Configuração do telefone',instruction:'Consulte o IP no menu Status.',question:'Conseguiu consultar o IP?',versionIds:[doc.versionId]},outcome:'reported_success' as const,quote:'Sim'}]};
  const investigation={topic:'Inspeção',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[doc.versionId],supportPreference:'complete' as const,progress:previous};
  const calls:any[]=[];
  const out=await respond(actor,randomUUID(),'me dê o passo a passo completo',[{role:'assistant',content:'Abra o painel. [1]'}],scripted([
