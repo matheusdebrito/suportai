@@ -363,8 +363,14 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   }
   // A global approval cannot hide a literal but irrelevant unit, an invalid
   // progress question or an uncertain per-unit judgment.
-  if(diagnostics.length){
-   const issue=diagnostics.some(d=>d.issue==='invalid_question'||d.issue==='untracked_progress')?'invalid_question':diagnostics.some(d=>d.issue==='uncertain')?'model_uncertain':'model_rejected';
+  // An explicit complete request must restate every documented step, including
+  // a step already reported in a guided turn; that repetition is justified and
+  // is not a blocking unit review issue.
+  const blockingDiagnostics=requireComplete
+   ?diagnostics.filter(diagnostic=>diagnostic.issue!=='repeated_completed_step')
+   :diagnostics;
+  if(blockingDiagnostics.length){
+   const issue=blockingDiagnostics.some(d=>d.issue==='invalid_question'||d.issue==='untracked_progress')?'invalid_question':blockingDiagnostics.some(d=>d.issue==='uncertain')?'model_uncertain':'model_rejected';
    const verdict=issue==='model_uncertain'?'uncertain':'unsupported';
    onTrace?.({providerDecision:decision,providerVerdict:verdict,providerIssue:issue==='model_rejected'?'wrong_scope':'other',localFailure:issue,coverage:'not_applicable'});
    return rejected(issue,verdict,issue==='model_rejected'?'wrong_scope':'other');

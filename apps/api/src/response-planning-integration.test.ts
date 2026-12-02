@@ -78,6 +78,26 @@ test('complete response is synthesized and verified against the full source',asy
  assert.equal(out.sources[0].ordinal,-1);assert.match(out.answer,/Verifique a luz indicadora/);assert.match(out.answer,/Abra o painel/);
 });
 
+test('a complete request may restate a step already reported without a false repetition block',async()=>{
+ const doc=source('Inspeção','Abra o painel.\nConfira a luz de estado.',true);
+ const previous={pending:null,reports:[{outcome:'reported_success' as const,quote:'Sim'}]};
+ const investigation={topic:'Inspeção',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[doc.versionId],supportPreference:'complete' as const,progress:previous};
+ const calls:any[]=[];
+ const out=await respond(actor,randomUUID(),'me dê o passo a passo completo',[{role:'assistant',content:'Abra o painel. [1]'}],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Inspeção completa da bancada',coverage:'sufficient',progress:null,units:[
+   {kind:'instruction',text:'Abra o painel.',refs:[catalog(req)[0].spans[0].id]},
+   {kind:'instruction',text:'Confira a luz de estado.',refs:[catalog(req)[0].spans[1].id]}]}),
+  req=>review(req,'accepted',{u1:'repeated_completed_step'}),
+  ()=>assistant({u1:'entailed',u2:'entailed'})
+ ],calls),async()=>[doc],{semantic:decision({mode:'complete'}),investigation,continuesActiveSubject:true,executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.metrics?.completeProcedureVerified,true);
+ assert.equal(out.metrics?.plannedResponseRejections,0);
+ assert.equal(out.metrics?.unitReviewDiagnostics?.[0]?.units[0]?.issue,'repeated_completed_step');
+ assert.match(out.answer,/Abra o painel/);
+ assert.match(out.answer,/Confira a luz de estado/);
+});
+
 test('a guided proposal records only the recommended step and then the specific user-reported result',async()=>{
  const doc=source('Inspeção','Confira a luz de estado.\nAbra o painel.');
  const mk=(req:any,text:string,index:number,question:string,previousResult:unknown)=>tool('compose_grounded_answer',{
