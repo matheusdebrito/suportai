@@ -30,6 +30,7 @@ export type AgentMetrics={
  verifierChecks?:number;verifierRejections?:number;verifierRepairs?:number;sourceAlignedReviews?:number;entailmentChecks?:number;entailmentRejections?:number;plannedResponses?:number;plannedResponseRejections?:number;plannedResponseAccepted?:number;interpretedLookups?:number;memoryProposalsDiscarded?:number;completeProcedureVerified?:boolean;recoverySearches?:number;literalFallbacks?:number;lastVerifierFailure?:GroundingFailure;
  entailmentDiagnostics?:{attempt:number;units:import('./grounding-entailment.js').EntailmentDiagnostic[]}[];
   unitReviewDiagnostics?:{attempt:number;units:import('./response-plan.js').UnitReviewDiagnostic[]}[];
+  coverageReviews?:(import('./response-plan.js').CoverageReviewDiagnostic&{attempt:number})[];
   verifierFailures?:Partial<Record<GroundingFailure,number>>;referenceFailures?:Partial<Record<import('./response-plan.js').ReferenceIssue,number>>;fallbackReason?:GroundingFailure|AgentStopReason;
  knowledgeSelectionAttempts?:number;knowledgeSelections?:number;knowledgeSelectionRejections?:number;knowledgeSelectionInvalidations?:number;
  selectedKnowledgeVersions?:number;knowledgeSufficiency?:'sufficient'|'partial';

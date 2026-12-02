@@ -12,7 +12,7 @@ const decision=(changes:Partial<SemanticTurn>={}):SemanticTurn=>({route:'standal
 const source=(title:string,content:string,completeDocument=false):Source=>({documentId:randomUUID(),versionId:randomUUID(),versionNumber:1,ordinal:completeDocument?-1:0,title,content,score:1,completeDocument});
 const tool=(name:string,args:unknown)=>({role:'assistant',content:null,tool_calls:[{id:'proposal',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
 const assistant=(data:unknown)=>({role:'assistant',content:JSON.stringify(data)});
-const review=(req:any,decision='accepted',overrides:Record<string,string>={})=>assistant({applicability:decision==='unresolved_conflict'?'ambiguous':'applicable',scope:decision==='wrong_scope'?'mismatch':'matched',decision,unitReviews:{...Object.fromEntries(JSON.parse(req.messages[1].content).units.map((_:unknown,i:number)=>['u'+(i+1),'relevant'])),...overrides}});
+const review=(req:any,decision='accepted',overrides:Record<string,string>={})=>assistant({coverageReview:{status:decision==='accepted'?(JSON.parse(req.messages[1].content).requireComplete?'procedure_complete':'turn_sufficient'):decision==='accepted_partial'?'knowledge_gap':'not_assessed',gaps:[]},applicability:decision==='unresolved_conflict'?'ambiguous':'applicable',scope:decision==='wrong_scope'?'mismatch':'matched',decision,unitReviews:{...Object.fromEntries(JSON.parse(req.messages[1].content).units.map((_:unknown,i:number)=>['u'+(i+1),'relevant'])),...overrides}});
 const plan=(text:string,refs:string[],coverage='sufficient')=>tool('compose_grounded_answer',{operation:'Inspeção da bancada',coverage,units:[{kind:'current',text,refs}],progress:null});
 function scripted(queue:((request:any)=>unknown|Promise<unknown>)[],requests:any[]=[]):OpenAI{
  return {chat:{completions:{create:async(request:any)=>{
@@ -29,7 +29,7 @@ test('interpreted lookup and composed response combine selection with natural sy
   assert.equal(req.tool_choice,'auto');assert.ok(req.tools.some((t:any)=>t.function.name==='compose_grounded_answer'));
   return plan('Verifique a luz indicadora.',[catalog(req)[1].spans[0].id]);
  },req=>{
-  assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v4');
+  assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v5');
   assert.equal(JSON.parse(req.messages[1].content).evidence.length,2);return review(req);
  },req=>{assert.equal(req.response_format.json_schema.name,'grounding_entailment_v2');return assistant({u1:'entailed'});}],calls);
  const output=await respond(actor,randomUUID(),'Como inspeciono a bancada Jade?',[],model,async(_a,q)=>{queries.push(q);return [a,b];},
@@ -250,7 +250,7 @@ test('a contradictory applicability verdict cannot deliver mutually exclusive in
   req=>tool('compose_grounded_answer',{operation:'Configuração do painel',coverage:'sufficient',progress:null,units:[
    {kind:'current',text:a.content,refs:[catalog(req)[0].spans[0].id]},
    {kind:'current',text:b.content,refs:[catalog(req)[1].spans[0].id]}]}),
-  req=>{assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v4');return assistant({applicability:'ambiguous',scope:'matched',decision:'accepted',unitReviews:{u1:'relevant',u2:'relevant'}});}
+  req=>{assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v5');return assistant({applicability:'ambiguous',scope:'matched',decision:'accepted',coverageReview:{status:'turn_sufficient',gaps:[]},unitReviews:{u1:'relevant',u2:'relevant'}});}
  ],calls),async()=>[a,b],{semantic:decision({query:'configuração do painel'}),executeInterpretedLookup:true,budget:interpretedBudget(3),verifyEvidence:true});
  assert.equal(calls.length,2);assert.equal(out.metrics?.verifierChecks,1);
  assert.equal(out.metrics?.verifierFailures?.conflicting_evidence,1);
@@ -264,7 +264,7 @@ test('four-step plan can recover from too many references within the existing bu
  const output=await respond(actor,randomUUID(),'Me explique o procedimento de inspeção',[],scripted([
   req=>{const spans=catalog(req)[0].spans;return plan(spans.map(s=>s.text).join(' '),spans.map(s=>s.id));},
   req=>{assert.match(JSON.stringify(req.messages),/too_many_refs/);const spans=catalog(req)[0].spans;return tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',progress:null,units:spans.map(s=>({kind:'current',text:s.text,refs:[s.id]}))});},
-  req=>{assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v4');return review(req);}
+  req=>{assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v5');return review(req);}
  ],calls),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(output.metrics?.referenceFailures?.too_many_refs,1);
  assert.equal(output.metrics?.plannedResponseAccepted,1);
@@ -277,7 +277,7 @@ test('documented value is selected without rewriting the address and still revie
  const calls:any[]=[];
  const output=await respond(actor,randomUUID(),'Qual o procedimento?',[],scripted([
   req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'partial',units:[{kind:'documented_value',text:'',refs:[catalog(req)[0].spans[0].id]}],progress:null}),
-  req=>{assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v4');assert.match(JSON.stringify(req.messages),/192\.0\.2\.53/);return review(req,'accepted_partial');}
+  req=>{assert.equal(req.response_format.json_schema.name,'planned_grounding_review_v5');assert.match(JSON.stringify(req.messages),/192\.0\.2\.53/);return review(req,'accepted_partial');}
  ],calls),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.match(output.answer,/192\.0\.2\.53/);
  assert.match(output.answer,/não descreve as etapas/);
@@ -377,10 +377,44 @@ test('LUNA-08: unchanged uncertain plan is not submitted twice without new evide
  const calls:any[]=[];
  const output=await respond(actor,randomUUID(),'Como inspeciono a bancada?',[],scripted([
   req=>plan(doc.content,[catalog(req)[0].spans[0].id]),
-  req=>assistant({applicability:'uncertain',scope:'matched',decision:'uncertain',unitReviews:{u1:'uncertain'}}),
+  req=>assistant({applicability:'uncertain',scope:'matched',decision:'uncertain',coverageReview:{status:'not_assessed',gaps:[]},unitReviews:{u1:'uncertain'}}),
   req=>{assert.match(JSON.stringify(req.messages),/reviewDimensions/);return plan(doc.content,[catalog(req)[0].spans[0].id]);}
  ],calls),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(calls.length,3);
  assert.equal(output.metrics?.verifierFailures?.repeated_rejected_plan,1);
  assert.deepEqual(output.sources,[]);
+});
+
+
+test('LUNA-14/15: guided repair carries a provisional report and revalidates the next action',async()=>{
+ const doc=source('Inspeção de bancada','Abra o painel.\nConfira a proteção.');
+ const previous={pending:{operation:'Inspeção',instruction:'Abra o painel.',question:'O painel está aberto?',versionIds:[doc.versionId]},reports:[]};
+ const investigation={topic:'Inspeção',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[doc.versionId],supportPreference:'guided' as const,progress:previous};
+ const report={outcome:'reported_success',quote:'Sim'};
+ const calls:any[]=[];
+ const answer=await respond(actor,randomUUID(),'Sim',[{role:'assistant',content:'Abra o painel. [1]\nO painel está aberto?'}],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',units:[{kind:'instruction',text:'Confira a proteção antes de desligar a bancada.',refs:[catalog(req)[0].spans[1].id]}],progress:{previousResult:report,next:null}}),
+  req=>{const data=JSON.parse(req.messages[1].content);assert.equal(data.responseDepth,'guided');assert.deepEqual(data.progress.previousResult,report);assert.equal(data.repairReportedResult,null);return review(req);},
+  ()=>assistant({u1:'invented_condition'}),
+  req=>{const repair=JSON.parse(req.messages.findLast((m:any)=>m.role==='tool').content);assert.deepEqual(repair.repairReportedResult,report);assert.match(repair.noteProgress,/provisório/);
+   return tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',units:[{kind:'instruction',text:'Confira a proteção.',refs:[catalog(req)[0].spans[1].id]}],progress:{previousResult:report,next:null}});},
+  req=>{const data=JSON.parse(req.messages[1].content);assert.deepEqual(data.repairReportedResult,report);assert.equal(data.responseDepth,'guided');return review(req);}
+ ],calls),async()=>[doc],{semantic:decision({mode:'inherit'}),investigation,continuesActiveSubject:true,executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(answer.metrics?.stopReason,'answered');
+ assert.equal(answer.metrics?.knowledgeSufficiency,'sufficient');assert.equal(answer.metrics?.completeProcedureVerified,false);
+ assert.match(answer.answer,/Confira a proteção/);assert.doesNotMatch(answer.answer,/Abra o painel|parte documentada|desligar/);
+ assert.equal(answer.progress?.reports[0]?.outcome,'reported_success');assert.equal(answer.progress?.pending,null);assert.deepEqual(previous.reports,[]);
+ assert.equal(calls.length,5);
+});
+test('LUNA-14: independent review rejects unjustified repetition despite a positive global verdict',async()=>{
+ const doc=source('Inspeção de bancada','Abra o painel.\nConfira a proteção.');
+ const previous={pending:{operation:'Inspeção',instruction:'Abra o painel.',question:'O painel está aberto?',versionIds:[doc.versionId]},reports:[]};
+ const investigation={topic:'Inspeção',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[doc.versionId],supportPreference:'guided' as const,progress:previous};
+ const answer=await respond(actor,randomUUID(),'Sim',[{role:'assistant',content:'Abra o painel. [1]\nO painel está aberto?'}],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',units:[{kind:'instruction',text:'Abra o painel.',refs:[catalog(req)[0].spans[0].id]}],progress:{previousResult:{outcome:'reported_success',quote:'Sim'},next:null}}),
+  req=>review(req,'accepted',{u1:'repeated_completed_step'})
+ ]),async()=>[doc],{semantic:decision({mode:'inherit'}),investigation,continuesActiveSubject:true,executeInterpretedLookup:true,budget:interpretedBudget(3),verifyEvidence:true});
+ assert.equal(answer.metrics?.stopReason,'unsafe_answer');assert.deepEqual(answer.sources,[]);assert.equal(answer.progress,undefined);
+ assert.equal(answer.metrics?.unitReviewDiagnostics?.[0]?.units[0]?.issue,'repeated_completed_step');
+ assert.deepEqual(previous.reports,[]);
 });

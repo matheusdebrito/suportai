@@ -3,14 +3,19 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import type OpenAI from 'openai';
 import type {Source} from './retrieval.js';
-import {TurnEvidenceIndex,composeGroundedAnswerToolFor,resolveResponsePlan,resolveResponsePlanDetailed,parsePlannedReview,parsePlannedUnitReview,plannedReviewFormat,plannedReviewDecisions} from './response-plan.js';
+import {TurnEvidenceIndex,composeGroundedAnswerToolFor,resolveResponsePlan,resolveResponsePlanDetailed,parsePlannedReview,parsePlannedUnitReview,parsePlannedCoverageReview,parseCoverageReview,plannedReviewFormat,plannedReviewDecisions} from './response-plan.js';
 import {validatePlannedGrounding,verifyPlannedGrounding} from './agent-verifier.js';
 const source=(title:string,content:string,completeDocument=false):Source=>({documentId:randomUUID(),versionId:randomUUID(),versionNumber:1,title,ordinal:completeDocument?-1:0,content,score:1,completeDocument});
 const proposal=(text:string,refs:string[],coverage:'sufficient'|'partial'='sufficient')=>({operation:'Inspeção',coverage,units:[{kind:'current',text,refs}],progress:null});
 // Existing cases exercise global verdicts with an explicitly successful unit review.
 const provider=(value:unknown,calls:any[]=[],raw=false)=>({chat:{completions:{create:async(req:any)=>{
  calls.push(req);
- const review=raw?value:{...value as object,unitReviews:Object.fromEntries(JSON.parse(req.messages[1].content).units.map((_:unknown,i:number)=>['u'+(i+1),'relevant']))};
+ const data=JSON.parse(req.messages[1].content),decision=(value as {decision?:string})?.decision;
+ const coverageReview=decision==='accepted'?{status:data.requireComplete?'procedure_complete':'turn_sufficient',gaps:[]}:
+  decision==='accepted_partial'?{status:'knowledge_gap',gaps:[]}:
+  decision==='missing_coverage'?{status:'documented_omission',gaps:[{kind:'action',ref:data.evidence[0].spans.at(-1).id,passage:null,quote:null}]}:
+  {status:'not_assessed',gaps:[]};
+ const review=raw?value:{...value as object,coverageReview,unitReviews:Object.fromEntries(data.units.map((_:unknown,i:number)=>['u'+(i+1),'relevant']))};
  return {choices:[{message:{content:JSON.stringify(review)},finish_reason:'stop'}]};
 }}}}) as unknown as OpenAI;
 test('evidence identifiers survive reordering but never grant access to evicted or replaced passages',()=>{
@@ -264,7 +269,7 @@ test('per-unit relevance is mandatory even for a literal plan and a positive glo
  const local=validatePlannedGrounding(resolved,snap,'Como inspeciono?');
  assert.equal(local.entailmentUnits.length,0);
  const global={applicability:'applicable',scope:'matched',decision:'accepted'};
- const review={...global,unitReviews:{u1:'relevant',u2:'unrelated'}};
+ const review={...global,coverageReview:{status:'turn_sufficient',gaps:[]},unitReviews:{u1:'relevant',u2:'unrelated'}};
  const traces:import('./agent-verifier.js').VerificationTrace[]=[];
  const result=await verifyPlannedGrounding(provider(review,[],true),'Como inspeciono?',resolved,snap,local,1000,1000,()=>{},'Inspeção',false,t=>traces.push(t));
  assert.deepEqual(result,{verdict:'unsupported',reason:'model_rejected',issue:'wrong_scope'});
@@ -335,4 +340,50 @@ test('LUNA-13: planned audit pairs each citation with the validated source ident
  assert.equal(local.result.verdict,'supported');
  assert.deepEqual(local.entailmentUnits[0].quotes,[a.content,b.content]);
  assert.deepEqual(local.entailmentUnits[0].sourceContext,[a,b].map(s=>({title:s.title,versionNumber:s.versionNumber,historical:false,documentId:s.documentId,versionId:s.versionId})));
+});
+
+
+test('LUNA-12/15: strict coverage contract distinguishes turn sufficiency and full procedure completion',()=>{
+ const doc=source('Rotina de testes','Abra o painel e feche a proteção.',true),snap=new TurnEvidenceIndex().snapshot([doc]);
+ const raw={applicability:'applicable',scope:'matched',decision:'accepted',unitReviews:{u1:'relevant'},coverageReview:{status:'procedure_complete',gaps:[]}};
+ assert.equal(plannedReviewFormat(1).json_schema.name,'planned_grounding_review_v5');
+ assert.ok(parsePlannedCoverageReview(raw,1,snap,true,true));
+ assert.equal(parsePlannedCoverageReview(raw,1,snap,false,true),null);
+ assert.ok(parsePlannedCoverageReview({...raw,coverageReview:{status:'turn_sufficient',gaps:[]}},1,snap,false,true));
+ assert.equal(parsePlannedCoverageReview({...raw,coverageReview:{status:'knowledge_gap',gaps:[]}},1,snap,true,true),null);
+ assert.equal(parsePlannedCoverageReview({...raw,decision:'accepted_partial'},1,snap,true,true),null);
+ const {coverageReview,...old}=raw;
+ assert.equal(parsePlannedCoverageReview(old,1,snap,true,true),null);
+});
+test('LUNA-12: omitted action or condition requires a current exact reference, including unindexed full text',()=>{
+ const a=source('Rotina de testes','Abra o painel.\nOK\nFeche a proteção somente se a luz estiver acesa.',true);
+ const old={...a,versionId:randomUUID(),versionNumber:2,historical:true};
+ const access=source('Ficha','IP: 192.0.2.53');
+ const index=new TurnEvidenceIndex(),snap=index.snapshot([a,old,access]),id=snap.catalog[0].spans.at(-1)!.id;
+ const gap=(ref:string|null,passage:number|null=null,quote:string|null=null)=>({status:'documented_omission',gaps:[{kind:'condition',ref,passage,quote}]});
+ assert.deepEqual(parseCoverageReview(gap(id),'missing_coverage',snap,true,true),{status:'documented_omission',gaps:[{kind:'condition',ref:id,passage:1}]});
+ assert.deepEqual(parseCoverageReview(gap(null,1,'OK'),'missing_coverage',snap,true,true),{status:'documented_omission',gaps:[{kind:'condition',ref:null,passage:1}]});
+ for(const invalid of [gap('inventado'),gap(snap.catalog[1].spans[0].id),gap(snap.catalog[2].spans[0].id),gap(null,1,'não consta'),gap(null,2,'OK'),gap(id,1,'OK'),{status:'documented_omission',gaps:[]}]){
+  assert.equal(parseCoverageReview(invalid,'missing_coverage',snap,true,true),null);
+ }
+ assert.equal(parseCoverageReview(gap(id),'accepted_partial',snap,true,true),null);
+ assert.equal(parseCoverageReview(gap(id),'missing_coverage',index.snapshot([access]),true,false),null);
+ assert.deepEqual(parseCoverageReview({status:'knowledge_gap',gaps:[]},'accepted_partial',snap,true,true),{status:'knowledge_gap',gaps:[]});
+ assert.equal(parseCoverageReview({status:'full_document_unavailable',gaps:[]},'accepted_partial',snap,true,true),null);
+ assert.ok(parseCoverageReview({status:'full_document_unavailable',gaps:[]},'accepted_partial',snap,true,false));
+});
+test('LUNA-12: two actions in one sentence still require positive independent complete coverage',async()=>{
+ const doc=source('Rotina de testes','Abra o painel e feche a proteção.',true),snap=new TurnEvidenceIndex().snapshot([doc]);
+ const id=snap.catalog[0].spans[0].id,full=resolveResponsePlan(proposal(doc.content,[id]),snap)!;
+ const trace:import('./agent-verifier.js').VerificationTrace[]=[];
+ const accepted=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'accepted'}),'Tudo',full,snap,validatePlannedGrounding(full,snap,'Tudo'),1000,1000,()=>{},'Tudo',true,t=>trace.push(t));
+ assert.equal(accepted.verdict,'supported');if(accepted.verdict==='supported')assert.equal(accepted.completeProcedureVerified,true);
+ assert.ok(trace.some(t=>t.coverageReview?.status==='procedure_complete'));
+ const incomplete=resolveResponsePlan(proposal('Abra o painel.',[id]),snap)!;
+ const rejected=await verifyPlannedGrounding(provider({applicability:'applicable',scope:'matched',decision:'missing_coverage'}),'Tudo',incomplete,snap,validatePlannedGrounding(incomplete,snap,'Tudo'),1000,1000,()=>{},'Tudo',true,t=>trace.push(t));
+ assert.deepEqual(rejected,{verdict:'unsupported',reason:'incomplete_procedure',issue:'missing_coverage'});
+ assert.ok(trace.some(t=>t.coverageReview?.gaps[0]?.ref===id));
+ const bad={applicability:'applicable',scope:'matched',decision:'missing_coverage',unitReviews:{u1:'relevant'},coverageReview:{status:'documented_omission',gaps:[{kind:'action',ref:'inventado',passage:null,quote:null}]}};
+ const invalid=await verifyPlannedGrounding(provider(bad,[],true),'Tudo',full,snap,validatePlannedGrounding(full,snap,'Tudo'),1000,1000,()=>{},'Tudo',true);
+ assert.deepEqual(invalid,{verdict:'uncertain',reason:'schema_invalid'});
 });

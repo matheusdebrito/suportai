@@ -32,3 +32,7 @@ Sem alteração de provedor, modelo, thresholds, top-k, estratégia de ingestão
 ## Revisão v2 (Luna)
 
 A identidade fixa passa a `suportai-prompts-v2`. Os quatro templates de interpretação, planejamento, revisão e implicação foram reorganizados por responsabilidade, sem novos passos de modelo. O contexto da revisão contém objetos separados de decisão e investigação, sem transformar a consulta reformulada em requisito. O catálogo continua sujeito à autorização; a ferramenta de composição restringe referências de ficha de acesso a valores literais quando o catálogo tem até 200 IDs. A validação local e independente continua obrigatória. A qualidade semântica depende de nova avaliação real.
+
+## Revisão v3 — LUNA-12 a LUNA-15
+
+O contrato fixo passa a `suportai-prompts-v3`; continuam 12 templates. A composição nomeia a operação inteira pedida e cita contexto material explicitamente, sem inferir ações a partir de títulos. A revisão independente usa `planned_grounding_review_v5`, com profundidade do turno explícita, cobertura categórica e lacunas documentadas rastreáveis. Decisões contraditórias/referências inválidas são rejeitadas; nenhum resultado negativo vira aprovação automática. A auditoria recebe pares ordenados de citação e contexto identificador nos caminhos planejado e legado. Relato provisório durante reparo não é estado persistido nem evidência técnica; a nova proposta exige revisão integral. Nenhuma chamada de modelo adicional.

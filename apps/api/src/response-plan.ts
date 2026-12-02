@@ -206,17 +206,63 @@ export function parsePlannedReview(raw:unknown):PlannedReview|null{
 }
 // The global review is retained as a sub-contract. v4 also requires an
 // explicit relevance/fit decision for every unit, including literal units.
-export const unitReviewIssues=['wrong_scope','unrelated','wrong_depth','invalid_question','untracked_progress','uncertain'] as const;
+export const unitReviewIssues=['wrong_scope','unrelated','wrong_depth','invalid_question','untracked_progress','repeated_completed_step','uncertain'] as const;
 export type UnitReviewIssue=typeof unitReviewIssues[number];
 export type UnitReviewDiagnostic={unit:number;issue:UnitReviewIssue};
+export const coverageStatuses=['turn_sufficient','procedure_complete','documented_omission','knowledge_gap','full_document_unavailable','not_assessed'] as const;
+export const coverageGapKinds=['action','condition','prerequisite','restriction','order'] as const;
+export type CoverageGapKind=typeof coverageGapKinds[number];
+// Operational traces contain only validated categories and turn-local IDs/indices, never quoted text.
+export type CoverageReviewDiagnostic={status:typeof coverageStatuses[number];gaps:{kind:CoverageGapKind;ref:string|null;passage:number}[]};
+const coverageReviewSchema={type:'object',additionalProperties:false,required:['status','gaps'],properties:{
+ status:{type:'string',enum:[...coverageStatuses],description:'turn_sufficient: pedido pontual/guiado/adaptativo integralmente atendido; procedure_complete: toda a operação pedida atendida; documented_omission: conteúdo material disponível mas omitido; knowledge_gap: informação necessária não documentada; full_document_unavailable: leitura integral necessária indisponível; not_assessed: rejeição por outro motivo.'},
+ gaps:{type:'array',maxItems:3,description:'Somente documented_omission exige 1 a 3 lacunas concretas. Use ref atual ou, para linha não indexada, passage e quote literal de fullText. Nos demais estados, []. Não invente ação nem referência.',items:{type:'object',additionalProperties:false,required:['kind','ref','passage','quote'],properties:{
+  kind:{type:'string',enum:[...coverageGapKinds]},
+  ref:{type:['string','null'],description:'ID do span atual com omissão, ou null para referência por fullText.'},
+  passage:{type:['integer','null'],description:'Índice passage fornecido na evidência integral, ou null se usar ref.'},
+  quote:{type:['string','null'],description:'Trecho literal curto de fullText quando ref não existe; caso contrário null.'}
+ }}}
+}};
+/** The reviewer can identify a material gap, but no claimed gap is trusted
+ * without provenance. Exact text confirms reference integrity, not semantics. */
+export function parseCoverageReview(raw:unknown,decision:PlannedReviewDecision,snapshot:EvidenceSnapshot,requireComplete:boolean,fullEvidence:boolean):CoverageReviewDiagnostic|null{
+ if(!exact(raw,['status','gaps'])||!coverageStatuses.includes(raw.status as CoverageReviewDiagnostic['status'])||!Array.isArray(raw.gaps)||raw.gaps.length>3)return null;
+ const status=raw.status as CoverageReviewDiagnostic['status'];
+ if(decision==='accepted'&&status!==(requireComplete?'procedure_complete':'turn_sufficient'))return null;
+ if(decision==='accepted_partial'&&!['knowledge_gap','full_document_unavailable'].includes(status))return null;
+ if(decision==='missing_coverage'&&!['documented_omission','knowledge_gap','full_document_unavailable'].includes(status))return null;
+ if(!['accepted','accepted_partial','missing_coverage'].includes(decision)&&status!=='not_assessed')return null;
+ if(status==='full_document_unavailable'&&(!requireComplete||fullEvidence))return null;
+ if(status!=='documented_omission')return raw.gaps.length===0?{status,gaps:[]}:null;
+ if(!raw.gaps.length)return null;
+ const gaps:CoverageReviewDiagnostic['gaps']=[],seen=new Set<string>();
+ for(const rawGap of raw.gaps){
+  if(!exact(rawGap,['kind','ref','passage','quote'])||!coverageGapKinds.includes(rawGap.kind as CoverageGapKind))return null;
+  let passage:number,ref:string|null=null,quote:string;
+  if(typeof rawGap.ref==='string'&&rawGap.passage===null&&rawGap.quote===null){
+   const span=snapshot.entries.get(rawGap.ref);if(!span)return null;
+   passage=span.passage;ref=rawGap.ref;quote=span.quote;
+  }else if(rawGap.ref===null&&typeof rawGap.passage==='number'&&Number.isInteger(rawGap.passage)&&clean(rawGap.quote,240)){
+   passage=rawGap.passage;quote=rawGap.quote;
+   const candidate=snapshot.passages[passage-1];
+   if(!candidate?.source.completeDocument||candidate.source.ordinal!==-1||candidate.text!==candidate.source.content||!candidate.text.includes(quote))return null;
+  }else return null;
+  const candidate=snapshot.passages[passage-1],entry=snapshot.catalog[passage-1];
+  if(!candidate||!entry||candidate.source.historical||entry.historical||entry.accessOnly||!candidate.text.includes(quote)||hasKnowledgeSecrets(quote))return null;
+  const key=JSON.stringify([rawGap.kind,candidate.source.versionId,quote]);if(seen.has(key))return null;
+  seen.add(key);gaps.push({kind:rawGap.kind as CoverageGapKind,ref,passage});
+ }
+ return {status,gaps};
+}
 export function plannedReviewFormat(count:number){
  if(!Number.isInteger(count)||count<1||count>MAX_PLAN_UNITS)throw new Error('Invalid review unit count');
  const keys=Array.from({length:count},(_,i)=>'u'+(i+1));
- return {type:'json_schema' as const,json_schema:{name:'planned_grounding_review_v4',strict:true,schema:{
-  type:'object',additionalProperties:false,required:['applicability','scope','decision','unitReviews'],properties:{
+ return {type:'json_schema' as const,json_schema:{name:'planned_grounding_review_v5',strict:true,schema:{
+  type:'object',additionalProperties:false,required:['applicability','scope','decision','unitReviews','coverageReview'],properties:{
    ...PLANNED_REVIEW_FORMAT.json_schema.schema.properties,
+   coverageReview:coverageReviewSchema,
    unitReviews:{type:'object',additionalProperties:false,required:keys,
-    description:'Classifique cada unidade: relevant se atende à operação, assunto, fonte aplicável, profundidade e progresso. wrong_scope: objeto/operação/ambiente incompatível; unrelated: outra finalidade; wrong_depth: etapa futura ou detalhe indevido; invalid_question: pergunta desnecessária, insegura ou não discriminante; untracked_progress: pergunta ou ação guiada sem associação válida; uncertain: relevância não estabelecida.',
+    description:'Classifique cada unidade: relevant se atende à operação, assunto, fonte aplicável, profundidade e progresso. wrong_scope: objeto/operação/ambiente incompatível; unrelated: outra finalidade; wrong_depth: etapa futura ou detalhe indevido; invalid_question: pergunta desnecessária, insegura ou não discriminante; untracked_progress: pergunta ou ação guiada sem associação válida; repeated_completed_step: repetição injustificada de ação ou pergunta de resultado de etapa já confirmada neste atendimento guiado; uncertain: relevância não estabelecida.',
     properties:Object.fromEntries(keys.map(k=>[k,{type:'string',enum:['relevant',...unitReviewIssues]}]))}
   }
  }}};
@@ -234,5 +280,12 @@ export function parsePlannedUnitReview(raw:unknown,count:number):{review:Planned
   diagnostics.push({unit:i+1,issue:issue as UnitReviewIssue});
  }
  return {review,diagnostics};
+}
+export function parsePlannedCoverageReview(raw:unknown,count:number,snapshot:EvidenceSnapshot,requireComplete:boolean,fullEvidence:boolean){
+ if(!exact(raw,['applicability','scope','decision','unitReviews','coverageReview']))return null;
+ const {coverageReview,...unitReview}=raw;
+ const parsed=parsePlannedUnitReview(unitReview,count);if(!parsed)return null;
+ const coverage=parseCoverageReview(coverageReview,parsed.review.decision,snapshot,requireComplete,fullEvidence);
+ return coverage?{...parsed,coverage}:null;
 }
 export const PLANNING_POLICY=PROMPTS.evidencePlanning;

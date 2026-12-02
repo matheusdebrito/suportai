@@ -43,13 +43,13 @@ const tools:OpenAI.Chat.Completions.ChatCompletionTool[]=[
 export function plannedRecoveryInstruction(reason:GroundingFailure,issue?:GroundingReviewIssue):string{
  const end=' Faça somente leitura ou esclarecimento; não execute escrita.';
  if(reason==='mixed_terminal_calls')return 'Use apenas uma chamada terminal isolada; não misture composição com outras ferramentas.'+end;
- if(reason==='invalid_plan_shape'||reason==='invalid_plan_unit'||reason==='invalid_json'||reason==='plan_required')return 'Refaça a proposta no schema da ferramenta, com unidades de uma linha e campos obrigatórios; use progress null se não houver relato elegível.'+end;
+ if(reason==='invalid_plan_shape'||reason==='invalid_plan_unit'||reason==='invalid_json'||reason==='schema_invalid'||reason==='plan_required')return 'Refaça a proposta no schema da ferramenta, com unidades de uma linha e campos obrigatórios; use progress null se não houver relato elegível.'+end;
  if(reason==='invalid_reference'||reason==='missing_reference'||reason==='fabricated_citation')return 'Use o catálogo atual: para cada ação ou afirmação com suas condições, uma unidade sem numeração e até três IDs de spans distintos. Para um roteiro, emita várias unidades; não trunque os IDs de uma afirmação nem omita restrições. Nunca use ID de documento, versão ou span antigo.'+end;
  if(reason==='invalid_question')return 'Formule uma pergunta final neutra, pertinente e separada. Se for pergunta de resultado, vincule progress.next à ação recomendada e ao índice da pergunta; se não houver ação acompanhável, use apenas esclarecimento indispensável. Não peça segredos.'+end;
  if(reason==='model_uncertain')return 'Identifique a dúvida material indicada em reviewDimensions e unitReviewRepair. Se faltar condição indispensável, pergunte o detalhe discriminante; se não faltar, corrija escopo e referências da unidade. Não repita proposta idêntica sem evidência nova.'+end;
  if(issue==='wrong_scope'||reason==='conflicting_evidence')return 'Reavalie objetivo, modo e aplicabilidade. Corrija especificamente as unidades indicadas em unitReviewRepair; não combine operações independentes. Se alternativas forem incompatíveis e faltar contexto, pergunte somente o detalhe discriminante; não repita procedimentos de alternativas.'+end;
- if(reason==='incomplete_procedure')return 'Delimite a operação realmente documentada e pertinente ao pedido, nomeie-a na proposta e inclua seus passos e pré-condições. Não prometa cobertura de todo o sistema. Abra a fonte vigente integral se necessário ou informe a lacuna real; não invente etapas.'+end;
- if(reason==='entailment_rejected'||reason==='unsupported_literal'||issue==='unsupported_content')return 'Corrija as unidades indicadas em entailmentRepair, quando presentes, segundo categoria e refs: procure suporte adicional no catálogo autorizado, divida afirmações compostas ou remova inferências. Preserve condições, estados e valores; mantenha unidades pertinentes somente após nova validação integral. Se faltar suporte, proponha parte útil sem omitir pré-condição necessária, com cobertura parcial. Não repita a afirmação rejeitada sob outra redação. Use somente fatos demonstrados pelos spans; para ficha accessOnly use documented_value, text vazio e o ID do campo, nunca ação de acesso.'+end;
+ if(reason==='incomplete_procedure')return 'Examine reviewDimensions.coverageReview: corrija a omissão material indicada pelos spans atuais ou leia a passagem integral indicada; em knowledge_gap, não invente etapa. Nomeie a operação inteira solicitada que a fonte documenta, não apenas seu início. Abra a fonte vigente integral se necessário ou informe a lacuna real.'+end;
+ if(reason==='entailment_rejected'||reason==='unsupported_literal'||issue==='unsupported_content')return 'Corrija as unidades indicadas em entailmentRepair, quando presentes, segundo categoria e refs: procure suporte adicional no catálogo autorizado, cite o trecho que estabelece o escopo material quando necessário, divida afirmações compostas ou remova inferências. Preserve condições, estados e valores; mantenha unidades pertinentes somente após nova validação integral. Se faltar suporte, proponha parte útil sem omitir pré-condição necessária, com cobertura parcial. Não repita a afirmação rejeitada sob outra redação. Use somente fatos demonstrados pelos spans; para ficha accessOnly use documented_value, text vazio e o ID do campo, nunca ação de acesso.'+end;
  return 'Reavalie escopo e evidências atuais, produza outra proposta materialmente melhor ou esclareça a dúvida indispensável.'+end;
 }
 export type AgentOutput={answer:string;sources:Source[];progress?:InvestigationProgress;pendingActions:{id:string;title:string;content:string;spaceName:string;documentId?:string;beforeContent?:string}[];metrics?:AgentMetrics&InvestigationMetrics};
@@ -122,6 +122,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  let lastEntailmentDiagnostics:EntailmentDiagnostic[]=[];
  const entailmentDiagnostics:NonNullable<AgentMetrics['entailmentDiagnostics']>=[];
  const unitReviewDiagnostics:NonNullable<AgentMetrics['unitReviewDiagnostics']>=[];
+ const coverageReviews:NonNullable<AgentMetrics['coverageReviews']>=[];
  const recordVerifierFailure=(reason:GroundingFailure)=>{verifierRejections++;lastVerifierFailure=reason;verifierFailures[reason]=(verifierFailures[reason]??0)+1;if(semanticRejectionReasons.has(reason))semanticRejectionSeen=true;};
  const auditGrounding=async(p:OpenAI,result:GroundingResult,units:readonly EntailmentUnit[],candidate:string):Promise<GroundingResult>=>{
    lastEntailmentDiagnostics=[];
@@ -162,7 +163,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      selectionRequired,conflictRecoveries,clarificationChecks,
      knowledgeSelectionAttempts,knowledgeSelections,knowledgeSelectionRejections,knowledgeSelectionInvalidations,
      selectedKnowledgeVersions:selection?.versionIds.length??0,...(selection?{knowledgeSufficiency:selection.sufficiency}:{}),
-     verifierFailures,...(entailmentDiagnostics.length?{entailmentDiagnostics}:{}),...(unitReviewDiagnostics.length?{unitReviewDiagnostics}:{}),...(requirePlannedReply&&scopeMismatchSeen&&!plannedResponseAccepted?{unresolvedScope:true}:{}),...(Object.keys(referenceFailures).length?{referenceFailures}:{}),...(lastVerifierFailure?{lastVerifierFailure}:{}),...(fallbackReason?{fallbackReason}:{})}
+     verifierFailures,...(entailmentDiagnostics.length?{entailmentDiagnostics}:{}),...(unitReviewDiagnostics.length?{unitReviewDiagnostics}:{}),...(coverageReviews.length?{coverageReviews}:{}),...(requirePlannedReply&&scopeMismatchSeen&&!plannedResponseAccepted?{unresolvedScope:true}:{}),...(Object.keys(referenceFailures).length?{referenceFailures}:{}),...(lastVerifierFailure?{lastVerifierFailure}:{}),...(fallbackReason?{fallbackReason}:{})}
  });
  };
  const budgetReply=(reason:AgentStopReason):AgentOutput=>tryFallback(reason)??done({
@@ -177,6 +178,9 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  let clarificationRecoveryAttempted=false;
  let synthesisRecoveryAttempted=false;
  let rejectedPlanFingerprint:string|undefined;
+ // This report is a provisional hint from the first review, never persisted
+ // or treated as evidence. A repaired proposal must validate it again.
+ let repairReportedResult:NonNullable<import('./investigation-progress.js').ProgressProposal['previousResult']>|undefined;
  // Remember exact rejected assertions and supporting excerpts across the
  // single bounded repair. Changing progress/coverage or citation order is
  // not a correction. New wording or materially new evidence still receives
@@ -424,7 +428,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      let failedUnit:number|undefined;let referenceIssue:ReferenceIssue|undefined;let literalDiagnostic:LiteralDiagnostic|undefined;let observedLocal=false;
      let entailmentRepair:(EntailmentDiagnostic&{refs:string[]})[]=[];
      let memoryRepair:EvaluationPlan['memoryIssue'];
-     let reviewDimensions:Pick<VerificationTrace,'applicability'|'scope'|'providerDecision'>|undefined;
+     let reviewDimensions:Pick<VerificationTrace,'applicability'|'scope'|'providerDecision'|'coverageReview'>|undefined;
      let unitReviewRepair:(import('./response-plan.js').UnitReviewDiagnostic&{refs:string[]})[]=[];
      lastEntailmentDiagnostics=[];
      if(planningAvailable&&message.tool_calls?.length===1&&proposedAnswer.type==='function'){
@@ -491,9 +495,10 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
                let diagnostic:VerificationTrace={};
                review=await verifyPlannedGrounding(provider,userMessage,proposed,reviewSnapshot,local,
                  Math.min(10_000,allocation.timeoutMs),allocation.maxTokens,u=>{usage=u;},verificationContext??userMessage,requireComplete,
-                 trace=>{diagnostic={...diagnostic,...trace};},previousProgress,progress.valid?progress.state:undefined);
+                 trace=>{diagnostic={...diagnostic,...trace};},previousProgress,progress.valid?progress.state:undefined,{mode:effectiveMode,repairReportedResult});
+               if(diagnostic.coverageReview)coverageReviews.push({attempt:plannedResponses,...diagnostic.coverageReview});
                if(review.verdict!=='supported'){
-                 reviewDimensions={applicability:diagnostic.applicability,scope:diagnostic.scope,providerDecision:diagnostic.providerDecision};
+                 reviewDimensions={applicability:diagnostic.applicability,scope:diagnostic.scope,providerDecision:diagnostic.providerDecision,coverageReview:diagnostic.coverageReview};
                  if(diagnostic.scope==='mismatch')scopeMismatchSeen=true;
                }
                 if(diagnostic.unitReviewDiagnostics?.length){
@@ -504,7 +509,11 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
                if(process.env.NODE_ENV==='test')options.evaluationObserver?.({candidate:proposed.answer,proposedVersionIds:proposed.versionIds,verdict:review.verdict,
                  ...(review.verdict!=='supported'?{reason:review.reason,...(review.issue?{issue:review.issue}:{})}:{}),diagnostic,
                  durationMs:Date.now()-started,promptTokens:budget.promptTokens-p,completionTokens:budget.completionTokens-c,usageObserved:usage!==undefined});
-               if(review.verdict==='supported')review=await auditGrounding(provider,review,local.entailmentUnits,proposed.answer);
+               if(review.verdict==='supported'){
+                 const reported=progress.valid&&previousProgress?.pending?proposed.plan.progress?.previousResult:null;
+                 review=await auditGrounding(provider,review,local.entailmentUnits,proposed.answer);
+                 if(review.verdict!=='supported'&&reported)repairReportedResult={...reported};
+               }
              }
            }
            if(review.verdict==='supported'){
@@ -532,7 +541,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      if(!synthesisRecoveryAttempted&&budget.steps+3<=budget.limits.maxSteps&&!budget.stopCause()){
        synthesisRecoveryAttempted=true;recoveryReadOnly=true;selection=undefined;
        for(const call of message.tool_calls??[])messages.push({role:'tool',tool_call_id:call.id,content:JSON.stringify({
-         error:'Proposta não aprovada',reason:failure,...(issue?{issue}:{}),...(failedUnit?{unit:failedUnit}:{}),...(referenceIssue?{referenceIssue}:{}),...(literalDiagnostic?{literalDiagnostic}:{}),...(entailmentRepair.length?{entailmentRepair}:{}),...(unitReviewRepair.length?{unitReviewRepair}:{}),...(memoryRepair?{memoryRepair}:{}),...(reviewDimensions?{reviewDimensions}:{}),note:plannedRecoveryInstruction(failure,issue)})});
+         error:'Proposta não aprovada',reason:failure,...(issue?{issue}:{}),...(failedUnit?{unit:failedUnit}:{}),...(referenceIssue?{referenceIssue}:{}),...(literalDiagnostic?{literalDiagnostic}:{}),...(entailmentRepair.length?{entailmentRepair}:{}),...(unitReviewRepair.length?{unitReviewRepair}:{}),...(memoryRepair?{memoryRepair}:{}),...(reviewDimensions?{reviewDimensions}:{}),...(repairReportedResult?{repairReportedResult,noteProgress:'Relato provisório do usuário associado à pergunta elegível; preserve e revalide no novo plano. Não volte à etapa relatada como concluída sem razão material. A proposta anterior não foi entregue.'}:{}),note:plannedRecoveryInstruction(failure,issue)})});
        finalAnswerNext=budget.steps+3===budget.limits.maxSteps||['invalid_question','invalid_plan_shape','invalid_reference','missing_reference','mixed_terminal_calls','plan_required'].includes(failure);continue;
      }
      return failure==='conflicting_evidence'?done({answer:'Encontrei orientações divergentes. Qual é o ambiente ou a versão em uso?',sources:[],pendingActions},'source_conflict'):fallbackReply();

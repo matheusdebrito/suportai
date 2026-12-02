@@ -5,7 +5,7 @@ import type {Source} from './retrieval.js';
 import {unsupportedNetworkLiterals,unsupportedNumbers,unsupportedConfigurationField} from './answer-evidence.js';
 import {safeProgressQuestion} from './support-dialogue.js';
 import {sameDocumentedStatement,type EntailmentUnit} from './grounding-entailment.js';
-import {plannedReviewFormat,parsePlannedUnitReview,type UnitReviewDiagnostic,type EvidenceSnapshot,type ResolvedResponsePlan,type PlannedReviewDecision,type PlannedReview} from './response-plan.js';
+import {plannedReviewFormat,parsePlannedCoverageReview,type CoverageReviewDiagnostic,type UnitReviewDiagnostic,type EvidenceSnapshot,type ResolvedResponsePlan,type PlannedReviewDecision,type PlannedReview} from './response-plan.js';
 import {hasKnowledgeSecrets,safeKnowledgeSource} from './credential-policy.js';
 import {neutralQuestionCandidate} from './dialogue-review.js';
 import {orderKnowledgeEvidence,type KnowledgeSelection} from './knowledge-selection.js';
@@ -17,7 +17,7 @@ export type GroundingResult={verdict:'supported';answer:string;sources:Source[];
  {verdict:'unsupported'|'uncertain'|'conflict';reason:GroundingFailure;issue?:GroundingReviewIssue};
 export type LiteralIssue='unsupported_ip'|'unsupported_url'|'unsupported_number'|'unsupported_configuration_field'|'access_note_action_or_value'|'unsafe_source';
 export type LiteralDiagnostic={unit:number;issue:LiteralIssue};
-export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];sourceReview?:SourceAlignedReview};
+export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
 const rejected=(reason:GroundingFailure,verdict:'unsupported'|'uncertain'|'conflict'='unsupported',issue?:GroundingReviewIssue):GroundingResult=>({verdict,reason,...(issue&&issue!=='none'?{issue}:{})});
 type Passage={source:Source;text:string};
 const segmenter=new Intl.Segmenter('pt-BR',{granularity:'sentence'});
@@ -310,7 +310,7 @@ export function validatePlannedGrounding(resolved:ResolvedResponsePlan,snapshot:
 }
 export async function verifyPlannedGrounding(provider:OpenAI,question:string,resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot,
  local:ReturnType<typeof validatePlannedGrounding>,timeoutMs:number,maxTokens:number,
- onUsage:(usage:{prompt_tokens?:number|null;completion_tokens?:number|null}|undefined)=>void,context:string,requireComplete:boolean,onTrace?:(trace:VerificationTrace)=>void,previousProgress?:import('./investigation-progress.js').InvestigationProgress,nextProgress?:import('./investigation-progress.js').InvestigationProgress):Promise<GroundingResult>{
+ onUsage:(usage:{prompt_tokens?:number|null;completion_tokens?:number|null}|undefined)=>void,context:string,requireComplete:boolean,onTrace?:(trace:VerificationTrace)=>void,previousProgress?:import('./investigation-progress.js').InvestigationProgress,nextProgress?:import('./investigation-progress.js').InvestigationProgress,reviewContext?:{mode:'direct'|'guided'|'adaptive'|'complete';repairReportedResult?:NonNullable<import('./investigation-progress.js').ProgressProposal['previousResult']>}):Promise<GroundingResult>{
  if(local.result.verdict!=='supported')return local.result;
  const format=plannedReviewFormat(resolved.plan.units.length);
  onTrace?.({contract:format.json_schema.name});
@@ -324,12 +324,13 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
  const system=PROMPTS.plannedReview;
  // Include short lines omitted by indexing for full-document review.
  const evidence=snapshot.catalog.map((entry,index)=>entry.completeDocument?
-  {...entry,fullText:snapshot.passages[index].text}:entry);
- const data=JSON.stringify({question,context:context.slice(0,9000),requireComplete,operation:resolved.plan.operation,proposedCoverage:resolved.plan.coverage,
+  {...entry,passage:index+1,fullText:snapshot.passages[index].text}:{...entry,passage:index+1});
+ const data=JSON.stringify({question,context:context.slice(0,9000),requireComplete,responseDepth:requireComplete?'complete':reviewContext?.mode??'adaptive',operation:resolved.plan.operation,proposedCoverage:resolved.plan.coverage,
   citedVersionIds:resolved.versionIds,...(requireComplete?{allFullDocumentsRead:fullEvidence,allFullDocumentsCited:fullCitations}:{}),
-  units:resolved.plan.units,progress:resolved.plan.progress,previousProgress:previousProgress??null,nextProgress:nextProgress??null,evidence});
+  units:resolved.plan.units,progress:resolved.plan.progress,previousProgress:previousProgress??null,nextProgress:nextProgress??null,
+  repairReportedResult:reviewContext?.repairReportedResult??null,evidence});
  try{
-  const response=await provider.chat.completions.create({...chatModelParameters(configuredChatModel(),Math.min(maxTokens,220+8*resolved.plan.units.length),0),
+  const response=await provider.chat.completions.create({...chatModelParameters(configuredChatModel(),Math.min(maxTokens,480+8*resolved.plan.units.length),0),
    response_format:format,messages:[{role:'system',content:system},{role:'user',content:data}]},
    {timeout:timeoutMs,maxRetries:0,signal:AbortSignal.timeout(timeoutMs)});
   onUsage(response.usage);
@@ -338,9 +339,10 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   if(choice?.finish_reason==='length'||choice?.finish_reason==='content_filter')return rejected('model_interrupted','uncertain');
   let raw:unknown;
   try{raw=JSON.parse(choice?.message?.content??'');}catch{return rejected('invalid_json','uncertain');}
-  const parsed=parsePlannedUnitReview(raw,resolved.plan.units.length);
+  const parsed=parsePlannedCoverageReview(raw,resolved.plan.units.length,snapshot,requireComplete,fullEvidence);
   if(!parsed){onTrace?.({localFailure:'schema_invalid'});return rejected('schema_invalid','uncertain');}
-  const {review,diagnostics}=parsed;
+  const {review,diagnostics,coverage}=parsed;
+  onTrace?.({coverageReview:coverage});
   if(diagnostics.length)onTrace?.({unitReviewDiagnostics:diagnostics});
   const decision=review.decision;
   onTrace?.({applicability:review.applicability,scope:review.scope,...(requireComplete?{allFullDocumentsRead:fullEvidence,allFullDocumentsCited:fullCitations}:{})});
