@@ -1,5 +1,6 @@
 import {AGENT_GENERATION_TEMPERATURE} from './agent.js';
 import {configuredChatModel} from './llm.js';
+import {evalGuardConfig,withEvalSpendGuard} from './eval-spend-ledger.js';
 import {resolveAgentLimits} from './agent-budget.js';
 import OpenAI from 'openai';
 import {randomUUID} from 'node:crypto';
@@ -645,7 +646,7 @@ if(invoked){
   }else{
     if(process.env.EVAL_SYNTHETIC_LLM_APPROVED!=='true'||!process.env.OPENAI_API_KEY?.trim())
       throw new Error('Avaliacao externa nao autorizada. Exige EVAL_SYNTHETIC_LLM_APPROVED=true e OPENAI_API_KEY.');
-    const provider=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:20_000,maxRetries:0});
+    const provider=withEvalSpendGuard(new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:20_000,maxRetries:0}),evalGuardConfig());
     if(grounding){
       benchmarkGrounding(provider).then(report=>{
         process.stdout.write(JSON.stringify({mode:'synthetic-grounding',model:configuredChatModel(),...report},null,2)+'\n');

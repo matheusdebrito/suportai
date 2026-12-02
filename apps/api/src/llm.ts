@@ -1,11 +1,16 @@
 import OpenAI from 'openai';
 import {externalAIApproved} from './llm-policy.js';
+import {withEvalSpendGuard} from './eval-spend-ledger.js';
 
 // Knowledge excerpts and user questions can contain internal information.
 // Configuring a key alone must not authorize external data transfer.
 const apiKey=process.env.OPENAI_API_KEY;
-export const client=externalAIApproved(apiKey,process.env.ALLOW_EXTERNAL_AI_DATA_PROCESSING)
+// Real evaluations enable the cumulative spend guard; production does not, so
+// the client keeps its current behavior. When enabled, every physical request
+// reserves its conservative maximum cost before reaching the provider.
+const baseClient=externalAIApproved(apiKey,process.env.ALLOW_EXTERNAL_AI_DATA_PROCESSING)
  ? new OpenAI({apiKey,timeout:20_000,maxRetries:1}) : null;
+export const client=baseClient?withEvalSpendGuard(baseClient):null;
 
 export type EmbeddingOutcome=
  {status:'available';vector:number[]}|

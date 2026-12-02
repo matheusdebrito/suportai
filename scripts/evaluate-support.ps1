@@ -55,6 +55,8 @@ $summary = [ordered]@{
     conversationalChecksPassed = $false
     automatedChecksPassed = $false
     humanReview = 'pending'
+    humanReviewDeferral = 'authorized_for_post_merge'
+    financial = $null
     status = 'failed'
 }
 $exitCode = 1
@@ -135,6 +137,20 @@ function Read-Report([string]$Name) {
     catch { Write-Warning "Relatorio invalido ou incompleto: $Name"; return $null }
 }
 
+# Financial control: the ledger CLI is the only authority over the cumulative
+# ceiling. It never prints keys, prompts or document content.
+function Invoke-EvalBudget([string[]]$BudgetArguments, [string]$LogName) {
+    Push-Location (Join-Path $root 'apps/api')
+    try {
+        $output = & node --import tsx (Join-Path $root 'apps/api/src/eval-spend-cli.ts') @BudgetArguments 2>&1
+        $code = [int]$LASTEXITCODE
+    } finally { Pop-Location }
+    if ($LogName -and $reportDir) {
+        $output | ForEach-Object { Protect-Log $_.ToString() } | Tee-Object -FilePath (Join-Path $reportDir $LogName) -Append | Out-Null
+    }
+    return [pscustomobject]@{ Code = $code; Lines = @($output | ForEach-Object { Protect-Log $_.ToString() }) }
+}
+
 Push-Location $root
 try {
     foreach ($cmd in @('git','docker','node')) {
@@ -183,6 +199,10 @@ try {
     $reportDir = Join-Path (Join-Path $root 'test-results') "$reportPrefix-$runId"
     New-Item -ItemType Directory -Path $reportDir | Out-Null
     $containerName = "suportai-eval-$runId"
+    # The mission ledger lives outside the repository and is independent from
+    # the branch, the session and the process that created it.
+    $ledgerDir = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'suportai-eval' } else { Join-Path $HOME '.suportai-eval' }
+    $ledgerPath = Join-Path $ledgerDir 'eval-spend-ledger.json'
 
     if (-not $SkipInstall) {
         Write-Host '1/5 - Instalando dependencias do lockfile...'
@@ -259,6 +279,11 @@ try {
         RAG_RERANK_SEMANTIC_MINIMUM = '0.56'
         RAG_RERANK_DIVERSITY_PENALTY = '0.18'
         RAG_RERANK_LEXICAL_MINIMUM = '0'
+        EVAL_SPEND_GUARD = 'true'
+        EVAL_SPEND_LEDGER = $ledgerPath
+        EVAL_SPEND_MISSION_ID = 'suportai-estabilizacao-luna-2026-12'
+        EVAL_CALL_SHA = $commit
+        EVAL_CALL_SCENARIO = $summary.mode
     }
     foreach ($name in $settings.Keys) { Set-EvalEnv $name $settings[$name] }
     Require-Success (Invoke-Logged $npm @('run','db:migrate') 'migrate.log') 'migrate'
@@ -268,6 +293,27 @@ try {
     Require-Success (Invoke-Logged $npm @('run','db:migrate') 'migrate-rag.log') 'migrateRag'
     Set-EvalEnv 'DATABASE_URL' "$baseUrl/suportai_eval"
     Set-EvalEnv 'TEST_DATABASE_URL' "$baseUrl/suportai_eval"
+
+    if (-not $DatabaseSmoke) {
+        # Refuse to start a paid stage when the remaining balance cannot cover a
+        # conservative reserve for the whole mode. Per-call reservations still
+        # apply to every physical request during the run.
+        $minReserve = if ($TargetEpisodes) { 60_000_000 } elseif ($ConversationOnly) { 250_000_000 } else { 350_000_000 }
+        if ($env:EVAL_MIN_RESERVE_NANO_USD -match '^[0-9]+$') { $minReserve = [int64]$env:EVAL_MIN_RESERVE_NANO_USD }
+        $statusAtStartPath = Join-Path $reportDir 'ledger-status-start.json'
+        $budget = Invoke-EvalBudget @('--assert-reserve', "$minReserve", '--status-file', $statusAtStartPath) 'budget-preflight.log'
+        if ($budget.Code -ne 0) {
+            throw "Controle financeiro bloqueou a avaliacao (codigo $($budget.Code)). Nenhuma chamada paga foi executada; consulte budget-preflight.log."
+        }
+        $statusAtStart = if (Test-Path -LiteralPath $statusAtStartPath -PathType Leaf) { Get-Content -LiteralPath $statusAtStartPath -Raw | ConvertFrom-Json } else { $null }
+        $summary.financial = [ordered]@{
+            ledger = 'eval-spend-ledger.json (estado local privado, fora do repositorio)'
+            minimumReserveNanoUsd = $minReserve
+            statusAtStart = $statusAtStart
+            statusAtEnd = $null
+        }
+        Write-Host ("Controle financeiro: saldo disponivel {0:N6} USD; reserva minima {1:N6} USD." -f (([double]$statusAtStart.availableNanoUsd) / 1000000000), ($minReserve / 1000000000))
+    }
 
     if ($DatabaseSmoke) {
         # Exercise the actual setup/migrations and cleanup without a provider,
@@ -462,6 +508,15 @@ try {
     $dbPassword = $null
     Pop-Location
     if ($reportDir -and (Test-Path -LiteralPath $reportDir -PathType Container)) {
+        if ($null -ne $summary.financial) {
+            $statusAtEndPath = Join-Path $reportDir 'ledger-status-end.json'
+            $finalBudget = Invoke-EvalBudget @('--status', '--status-file', $statusAtEndPath) 'budget-final.log'
+            if ($finalBudget.Code -eq 0 -and (Test-Path -LiteralPath $statusAtEndPath -PathType Leaf)) {
+                $summary.financial.statusAtEnd = (Get-Content -LiteralPath $statusAtEndPath -Raw | ConvertFrom-Json)
+            } else {
+                $summary.financial.statusAtEnd = 'unavailable'
+            }
+        }
         $summary.finishedAtUtc = [DateTime]::UtcNow.ToString('o')
         $summary | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $reportDir 'summary.json') -Encoding UTF8
         try {

@@ -1,4 +1,5 @@
 import {chatModelParameters,configuredChatModel} from './llm.js';
+import {evalCall} from './eval-spend-ledger.js';
 import {PROMPTS} from './agent-prompts.js';
 import type OpenAI from 'openai';
 import type {Source} from './retrieval.js';
@@ -189,7 +190,7 @@ export async function verifyGroundedAnswer(
      evidence:passages.map(({source,text},index)=>({evidence:index+1,title:source.title,versionId:source.versionId,
       version:source.versionNumber,status:source.historical?'historical':'current',...(indexed?{completeDocument:fullCurrentProcedure({source,text}),...(requireComplete&&fullCurrentProcedure({source,text})?{fullText:text}:{})}:{}),...(indexed?{spans:indexed.filter(span=>span.evidence===index+1).map(span=>({id:span.id,text:span.quote}))}:{text})}))})}
    ]
-  },{timeout:timeoutMs,maxRetries:0,signal:AbortSignal.timeout(timeoutMs)});
+  },{...evalCall({timeout:timeoutMs,maxRetries:0,signal:AbortSignal.timeout(timeoutMs),evalOperation:'independent_review'})});
   onUsage?.(result.usage);
   if(result.choices[0]?.finish_reason==='length'||result.choices[0]?.finish_reason==='content_filter')return rejected('model_interrupted','uncertain');
   if(result.choices[0]?.message?.refusal)return rejected('model_refusal','uncertain');
@@ -259,7 +260,7 @@ export async function verifySourceAlignedProcedure(
  try{
   const result=await provider.chat.completions.create({...chatModelParameters(configuredChatModel(),Math.min(maxTokens,220),0),
    response_format:SOURCE_ALIGNED_REVIEW_FORMAT,messages:[{role:'system',content:system},{role:'user',content:data}]},
-   {timeout:timeoutMs,maxRetries:0,signal:AbortSignal.timeout(timeoutMs)});
+   {...evalCall({timeout:timeoutMs,maxRetries:0,signal:AbortSignal.timeout(timeoutMs),evalOperation:'independent_review'})});
   onUsage(result.usage);
   if(result.choices[0]?.finish_reason==='length'||result.choices[0]?.finish_reason==='content_filter')return rejected('model_interrupted','uncertain');
   if(result.choices[0]?.message?.refusal)return rejected('model_refusal','uncertain');
@@ -332,7 +333,7 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
  try{
   const response=await provider.chat.completions.create({...chatModelParameters(configuredChatModel(),Math.min(maxTokens,480+8*resolved.plan.units.length),0),
    response_format:format,messages:[{role:'system',content:system},{role:'user',content:data}]},
-   {timeout:timeoutMs,maxRetries:0,signal:AbortSignal.timeout(timeoutMs)});
+   {...evalCall({timeout:timeoutMs,maxRetries:0,signal:AbortSignal.timeout(timeoutMs),evalOperation:'independent_review'})});
   onUsage(response.usage);
   const choice=response.choices[0];
   if(choice?.message?.refusal)return rejected('model_refusal','uncertain');

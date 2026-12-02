@@ -1,5 +1,6 @@
 import {PROMPTS,PROMPT_CONTRACT_IDENTITY,buildAgentSystemMessage,buildInitialAgentMessages,withAuthorizedEvidenceCatalog} from './agent-prompts.js';
 import {client,chatModelParameters,configuredChatModel} from './llm.js';
+import {evalCall} from './eval-spend-ledger.js';
 import {randomUUID} from 'node:crypto';
 import {persistPreparedPreview,turnPreviewId,type PreparedPreview} from './pending-preview.js';
 import {query,transaction} from './db.js';
@@ -377,7 +378,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
        ...chatModelParameters(configuredChatModel(),turnBudget.maxTokens,AGENT_GENERATION_TEMPERATURE),
        messages:requestMessages,
        tools:availableTools,tool_choice:toolChoice,...(planningAvailable?{parallel_tool_calls:false}:{})
-     },{timeout:turnBudget.timeoutMs,maxRetries:0,signal:AbortSignal.timeout(turnBudget.timeoutMs)});
+     },{...evalCall({timeout:turnBudget.timeoutMs,maxRetries:0,signal:AbortSignal.timeout(turnBudget.timeoutMs),evalOperation:'generation'})});
    }catch(error){
      const timeout=isDeadlineError(error);
      return unresolvedReply()??tryFallback(timeout?'model_timeout':'provider_failure')??done({answer:timeout?'A consulta à IA excedeu o prazo. Tente novamente.':
