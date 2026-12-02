@@ -133,7 +133,8 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
  if(raw.units.length<1||raw.units.length>MAX_PLAN_UNITS)return fail('answer_limit');
  const parsedProgress=parseProgressProposal(raw.progress);
  const units:PlannedUnit[]=[],claims:GroundingClaim[]=[],offsets:ResolvedResponsePlan['units']=[];
- const versions=new Set<string>();let answer='',questions=0,facts=0;
+ const versions=new Set<string>();let answer='',questions=0,facts=0,questionUnit=0,questionText='';
+ const unitKinds:UnitKind[]=[];
  for(const [i,item] of raw.units.entries()){
   if(!exact(item,['kind','text','refs'])||!kinds.includes(item.kind as UnitKind)||typeof item.text!=='string'||!Array.isArray(item.refs))return fail('invalid_plan_unit',i+1);
   let text=item.text.trim();
@@ -150,6 +151,7 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
   if(kind==='question'){
    if(item.refs.length)return fail('invalid_question',i+1,'question_has_refs');
    if(++questions>1||i!==raw.units.length-1||(!neutralQuestionCandidate(text)&&!safeProgressQuestion(text)))return fail('invalid_question',i+1);
+   questionUnit=i+1;questionText=text;
   }else{
    if(!item.refs.length)return fail('missing_reference',i+1);
    facts++;
@@ -173,18 +175,22 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
    }
   }
   const unit={kind,text,refs:item.refs as string[]};
-  units.push(unit);claims.push({unit:i+1,kind:literal||kind==='instruction'?'current':kind,refs});
+  units.push(unit);unitKinds.push(kind);claims.push({unit:i+1,kind:literal||kind==='instruction'?'current':kind,refs});
   answer+=(i?'\n':'')+unit.text;offsets.push({text:unit.text,end:answer.length});
  }
  if(!facts)return fail('no_supported_claim');
  // Guided service ends with the next action and one concrete question about
- // its result. A question after instructions therefore needs an explicit
- // progress binding; otherwise the pending step is never persisted and the
- // user cannot report its outcome.
- if(options.guided&&questions>0&&facts>0&&!parsedProgress?.next)return fail('invalid_question',raw.units.length);
+ // its result. When the generator emits that question without the progress
+ // binding, the server completes the metadata it omitted: the binding is still
+ // validated structurally and judged by the independent reviewer.
+ let progressValue=parsedProgress??null;
+ if(options.guided&&questionUnit&&facts>0&&!progressValue?.next&&safeProgressQuestion(questionText)){
+  const instructionUnits=unitKinds.map((kind,index)=>['current','instruction'].includes(kind)?index+1:0).filter(index=>index>0);
+  if(instructionUnits.length)progressValue={previousResult:progressValue?.previousResult??null,next:{instructionUnits,questionUnit:questionUnit}};
+ }
  if(answer.length>3500||versions.size>4)return fail('answer_limit');
- return {ok:true,value:{plan:{operation,coverage:raw.coverage as ResponsePlan['coverage'],units,progress:parsedProgress??null},answer,units:offsets,claims,versionIds:[...versions]},
-  ...(parsedProgress===undefined?{memoryIssue:'malformed_progress' as const}:{})};
+ return {ok:true,value:{plan:{operation,coverage:raw.coverage as ResponsePlan['coverage'],units,progress:progressValue},answer,units:offsets,claims,versionIds:[...versions]},
+  ...(parsedProgress===undefined&&!progressValue?{memoryIssue:'malformed_progress' as const}:{})};
 }
 export function resolveResponsePlan(raw:unknown,snapshot:EvidenceSnapshot,options:PlanResolutionOptions={}):ResolvedResponsePlan|null{
  const result=resolveResponsePlanDetailed(raw,snapshot,options);
