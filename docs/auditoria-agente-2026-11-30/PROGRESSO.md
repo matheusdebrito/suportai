@@ -331,3 +331,13 @@ Medições:
 Custo das três rodadas: US$ 0,049025. Acumulado US$ 0,353053; saldo US$ 0,446947; 1.574 chamadas reconciliadas.
 
 Estado: os turnos guiados dos dois episódios estão estáveis; o bloqueio remanescente é o **modo completo** ("me dê o passo a passo completo"/"me passe tudo"), em que o revisor devolve `model_uncertain`/`model_rejected` e a resposta não entrega todos os marcadores documentados. Resolver exige a mesma classe de decisão (resolver incerteza do modo completo pela prova de documento integral literal) ou correção de geração; não aplicada para não converter rejeição em aprovação sem base contratual.
+
+## Validação integral 3 (SHA 8bfcca2)
+
+Execução `test-results/support-eval-20261202-022538-8bfcca2-0caa5621`, mesmo protocolo (31 turnos, 9 episódios, calibração, desafios, corpus RAG 120 casos).
+
+- RAG mantido: recall@5 90,83% (pilot) e 92,50% (holdout); 0 de 20 casos de segurança retornando conteúdo não autorizado; implicação textual 10/10 e configuração 12/12; episódios de configuração aprovados.
+- Falhas: 4 primárias, 2 comportamentais e 9 suplementares — todas em `printer-negative-progress` (turnos 2–4) e `ris-erp-switch-resume` (turno 6, modo completo). Turnos guiados que antes falhavam (impressora 1, RIS 2 e 5) agora passam.
+- Custo US$ 0,041478; acumulado US$ 0,394531; saldo US$ 0,405469.
+
+Leitura técnica: as correções determinísticas eliminaram classes inteiras de falha (fechamento guiado, vínculo de progresso, literalidade, incerteza por unidade, ordem/conectivo), mas o resultado por episódio continua oscilando entre rodadas e o **modo completo** permanece sem convergência (abstenção `model_uncertain`/`model_rejected` e marcadores documentados ausentes). O gate integral não está satisfeito; não houve merge.
