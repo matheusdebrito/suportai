@@ -28,3 +28,7 @@ A memória continua subordinada à validação semântica e ao backend. Não há
 - Comparação real somente com autorização, corpus sintético, baseline, modelo e orçamento controlados.
 
 Sem alteração de provedor, modelo, thresholds, top-k, estratégia de ingestão, migrations ou permissões.
+
+## Revisão v2 (Luna)
+
+A identidade fixa passa a `suportai-prompts-v2`. Os quatro templates de interpretação, planejamento, revisão e implicação foram reorganizados por responsabilidade, sem novos passos de modelo. O contexto da revisão contém objetos separados de decisão e investigação, sem transformar a consulta reformulada em requisito. O catálogo continua sujeito à autorização; a ferramenta de composição restringe referências de ficha de acesso a valores literais quando o catálogo tem até 200 IDs. A validação local e independente continua obrigatória. A qualidade semântica depende de nova avaliação real.

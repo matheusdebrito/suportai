@@ -226,3 +226,15 @@ docker compose --env-file .env logs --tail=60 api
 ```
 
 Com artigos sintéticos aprovados/publicados e indexados, testar: configuração com checkbox desmarcado sem inferir opcionalidade; procedimento curto com passo fundamentado; pedido de operação não documentada com limitação; pergunta pontual com valor exato; pedido integral versus modo guiado; confirmar e negar etapa e verificar próxima pergunta; trocar assunto, inclusive mesmo local, e retomar o primeiro; documento em revisão ou revogado; solicitação de senha versus referência ao canal autorizado. A resposta não precisa copiar o texto, mas toda ação e condição precisam estar apoiadas. Não publicar artigos com credenciais. Não enviar informações corporativas ao provedor sem autorização. Caso ocorram falhas, preservar ZIP e logs categóricos, não alterar thresholds/modelo para mascará-las. Somente após melhora sustentada executar três rodadas integrais sem `-ConversationOnly` e revisão humana.
+
+## Rodadas direcionadas GPT-6 Luna (LUNA-10/11)
+
+Em checkout limpo da branch integrada, com Docker e dependências instaladas, após autorização explícita do custo:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\evaluate-support.ps1 -ApproveExternalAI -SkipInstall -ChatModel gpt-6-luna -TargetEpisodes 'phone,short-catalog-procedure,configuration-entailment' -Rounds 1
+````
+
+Seletores exatos: IDs em `episode-fixtures.ts`, `phone`, `entailment`, `configuration-entailment`; grupos `group:context`, `group:coverage`, `group:configuration`, `group:security`, `group:regression`. A seleção é validada antes das chamadas de inferência; não executa turnos isolados fora do episódio. Rodadas 1 a 3, somente por autorização expressa, com relatórios em subpastas independentes. O teto de passos de chat por turno permanece 8; o resumo indica o máximo reservado para os turnos selecionados, não um limite global de custo (embeddings e desafios independentes são adicionais). O script não inventa custo para Luna; o avaliador sintético legado reporta null quando não dispõe de preço correspondente. A comparação de custo indisponível não aprova o gate legado. Custos reais devem ser conferidos no provedor.
+
+O modo `targeted` não executa a matriz integral, corpus RAG ampliado nem comparação histórica. Um código zero só significa aprovação das asserções direcionadas; `fullValidation: false`, `automatedChecksPassed: false` e `humanReview: pending` continuam explícitos. O modo normal permanece inalterado em cobertura e critérios. Relatórios novos incluem versão/hash dos prompts e modelo efetivo; baseline histórica não comparável não é regressão comprovada. Após revisão humana do relatório completo de telefone Luna, use `-BaselineReport` com o caminho desse arquivo para comparação de futuras rodadas compatíveis; não substitua a evidência histórica. Não considere rodadas direcionadas homologação ou baseline integral.

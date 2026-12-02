@@ -577,3 +577,34 @@ test('structured relation cannot link an independent objective to an existing in
  assert.ok(related.ok);assert.equal(related.decision.relationQuote,followUp.message);
  assert.deepEqual(validateProviderSemanticTurn({...base,currentObjective:null},input),{ok:false,reason:'invalid_objective'});
 });
+
+
+test('LUNA-01/02: a focused question and a later full request keep the selected principal topic',async()=>{
+ const id=randomUUID();
+ const topic='Preparação da estação de testes';
+ const origin='Preciso preparar a estação de testes';
+ const detail='Onde fica o indicador?';
+ const prior={topic,reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[],supportPreference:'guided' as const};
+ const routingInput:SemanticTurnInput={message:detail,subjects:[{id,topic}],activeId:id,history:[{role:'user',content:origin}],subjectContext:[{id,lastUserMessage:origin,earliestVisibleUserMessage:origin}]};
+ const chosen=semantic({investigationId:id,mode:'inherit',focused:true,query:'indicador da estação de testes'});
+ const calls:any[]=[];
+ const focused=await interpretSemanticTurn(scripted([assistant(JSON.stringify(providerTurn(chosen)))],calls),routingInput,new AgentBudget());
+ assert.equal(focused.status,'accepted');
+ if(focused.status!=='accepted')throw Error('Expected accepted decision');
+ assert.equal(focused.decision.investigationId,id);
+ assert.equal(responseGoalOf(focused.decision),'direct');
+ const payload=JSON.parse(calls[0].messages[1].content);
+ assert.equal(payload.subjects[0].topic,topic);
+ assert.equal(payload.subjects[0].earliestVisibleUserMessage,origin);
+ assert.match(calls[0].messages[0].content,/necessidade mais recente/);
+ const after=applySemanticMemory(topic,focused.decision,prior,detail);
+ assert.equal(after.topic,topic);
+ assert.equal(after.supportPreference,'guided');
+ const complete=semantic({investigationId:id,mode:'complete',focused:false,query:'preparação da estação de testes'});
+ const resumed=await interpretSemanticTurn(scripted([assistant(JSON.stringify(providerTurn(complete)))]),{...routingInput,message:'Me passe tudo',subjectContext:[{id,lastUserMessage:detail,earliestVisibleUserMessage:origin}]},new AgentBudget());
+ assert.equal(resumed.status,'accepted');
+ if(resumed.status!=='accepted')throw Error('Expected accepted decision');
+ assert.equal(resumed.decision.investigationId,id);
+ assert.equal(applySemanticMemory(topic,resumed.decision,after).topic,topic);
+ assert.equal(responseGoalOf(resumed.decision),'complete');
+});

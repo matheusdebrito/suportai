@@ -12,7 +12,7 @@ export interface BaselineMetrics{
   bySplit:Record<string,{total:number;passed:number;passRate:number}>;
   byTag:Record<string,{total:number;passed:number;passRate:number}>;
   avgLatencyMs:number;
-  totalEstimatedCostUsd:number;
+  totalEstimatedCostUsd:number|null;
   rawRecords:RealEvaluationRecord[];
 }
 
@@ -47,7 +47,7 @@ export interface RegressionReport{
     splitsWithRegression:number;
     tagsWithRegression:number;
     latencyChangeRatio:number;
-    costChangeRatio:number;
+    costChangeRatio:number|null;
   };
 }
 
@@ -90,7 +90,7 @@ export function saveBaseline(baseline:BaselineMetrics):void{
 export interface CurrentSummary{
   overallPassRate:number;
   avgLatencyMs:number;
-  totalEstimatedCostUsd:number;
+  totalEstimatedCostUsd:number|null;
   byExpectation:Record<string,{total:number;passed:number}>;
   bySplit:Record<string,{total:number;passed:number}>;
   byTag:Record<string,{total:number;passed:number}>;
@@ -140,18 +140,19 @@ export function compareWithBaseline(
   }
 
   // Cost
-  const costRatio=currentSummary.totalEstimatedCostUsd/baseline.totalEstimatedCostUsd;
-  if(costRatio>thresholds.costIncreaseRatio){
+  const currentCost=currentSummary.totalEstimatedCostUsd,baselineCost=baseline.totalEstimatedCostUsd;
+  const costRatio=currentCost!==null&&baselineCost!==null&&Number.isFinite(currentCost)&&Number.isFinite(baselineCost)&&baselineCost>0&&currentRecords.length>0&&currentRecords.every(r=>r.model===baseline.model)?currentCost/baselineCost:null;
+  if(costRatio!==null&&currentCost!==null&&baselineCost!==null&&costRatio>thresholds.costIncreaseRatio){
     regressions.push({
       type:'cost',key:'totalEstimatedCostUsd',
-      baselineValue:baseline.totalEstimatedCostUsd,
-      currentValue:currentSummary.totalEstimatedCostUsd,
+      baselineValue:baselineCost,
+      currentValue:currentCost,
       change:costRatio-1,
       threshold:thresholds.costIncreaseRatio-1,
       severity:costRatio>thresholds.costIncreaseRatio*2?'critical':'warning'
     });
-  }else if(costRatio<1){
-    improvements.push({type:'cost',key:'totalEstimatedCostUsd',baselineValue:baseline.totalEstimatedCostUsd,currentValue:currentSummary.totalEstimatedCostUsd,change:1-costRatio});
+  }else if(costRatio!==null&&currentCost!==null&&baselineCost!==null&&costRatio<1){
+    improvements.push({type:'cost',key:'totalEstimatedCostUsd',baselineValue:baselineCost,currentValue:currentCost,change:1-costRatio});
   }
 
   // By expectation
@@ -217,14 +218,15 @@ export function compareWithBaseline(
     }
   }
 
-  const passed=regressions.length===0;
+  // Missing or incompatible cost evidence is a pending gate, not approval.
+  const passed=regressions.length===0&&costRatio!==null;
   const summary={
     overallPassRateChange:overallChange,
     expectationsWithRegression:regressions.filter(r=>r.type==='expectation').length,
     splitsWithRegression:regressions.filter(r=>r.type==='split').length,
     tagsWithRegression:regressions.filter(r=>r.type==='tag').length,
     latencyChangeRatio:latencyRatio-1,
-    costChangeRatio:costRatio-1
+    costChangeRatio:costRatio===null?null:costRatio-1
   };
 
   return{
@@ -243,7 +245,7 @@ export function generateBaselineFromRecords(
   summary:{
     overallPassRate:number;
     avgLatencyMs:number;
-    totalEstimatedCostUsd:number;
+    totalEstimatedCostUsd:number|null;
     byExpectation:Record<string,{total:number;passed:number}>;
     bySplit:Record<string,{total:number;passed:number}>;
     byTag:Record<string,{total:number;passed:number}>;
@@ -285,12 +287,12 @@ export function formatRegressionReport(report:RegressionReport):string{
     `Baseline: ${report.baselineVersion}`,
     `Current: ${report.currentVersion}`,
     `Timestamp: ${report.timestamp}`,
-    `Status: ${report.passed?'PASSED (no regressions)':'FAILED (regressions detected)'}`,
+    `Status: ${report.passed?'PASSED (no regressions)':report.summary.costChangeRatio===null?'REVIEW REQUIRED (cost comparison unavailable)':'FAILED (regressions detected)'}`,
     '',
     '--- SUMMARY ---',
     `Overall pass rate change: ${(report.summary.overallPassRateChange*100).toFixed(2)}%`,
     `Latency change: ${(report.summary.latencyChangeRatio*100).toFixed(2)}%`,
-    `Cost change: ${(report.summary.costChangeRatio*100).toFixed(2)}%`,
+    `Cost change: ${report.summary.costChangeRatio===null?'unavailable / incompatible':(report.summary.costChangeRatio*100).toFixed(2)+'%'}`,
     `Expectations with regression: ${report.summary.expectationsWithRegression}`,
     `Splits with regression: ${report.summary.splitsWithRegression}`,
     `Tags with regression: ${report.summary.tagsWithRegression}`,

@@ -13,7 +13,9 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import type OpenAI from 'openai';
 import {respond} from './agent.js';
-import {client,embedText} from './llm.js';
+import {client,embedText,configuredChatModel,configuredEmbeddingModel} from './llm.js';
+import {PROMPT_CONTRACT_IDENTITY} from './agent-prompts.js';
+import {selectedMatrix,TARGET_MATRIX_TEST} from './episode-selection.js';
 import {interpretSemanticTurn,responseGoalOf,type SemanticTurn} from './semantic-turn.js';
 import {searchKnowledge} from './retrieval.js';
 import {completeProcedureChecks,episodeQuality,retrievalMetrics} from './episode-quality.js';
@@ -409,7 +411,7 @@ if(!process.env.TEST_DATABASE_URL){
     assert.ok(client,'External AI authorization is required');
     const report=await benchmarkEntailment(client);
     writeFileSync(process.env.ENTAILMENT_REPORT_PATH||'entailment-report.json',JSON.stringify({
-      ...report,commit:process.env.EVALUATION_COMMIT||null,model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',
+      ...report,commit:process.env.EVALUATION_COMMIT||null,model:configuredChatModel(),promptContract:PROMPT_CONTRACT_IDENTITY,
       caseHash:createHash('sha256').update(JSON.stringify(entailmentCases)).digest('hex'),humanReview:'pending'
     },null,2));
     assert.equal(report.complete,true);
@@ -421,7 +423,7 @@ if(!process.env.TEST_DATABASE_URL){
     assert.ok(client,'External AI authorization is required');
     const report=await benchmarkConfigurationEntailment(client);
     writeFileSync(process.env.ENTAILMENT_CONFIG_REPORT_PATH||'entailment-configuration-report.json',JSON.stringify({
-      ...report,commit:process.env.EVALUATION_COMMIT||null,model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',
+      ...report,commit:process.env.EVALUATION_COMMIT||null,model:configuredChatModel(),promptContract:PROMPT_CONTRACT_IDENTITY,
       caseHash:createHash('sha256').update(JSON.stringify(configurationEntailmentCases)).digest('hex'),humanReview:'pending'
     },null,2));
     assert.equal(report.complete,true);
@@ -449,7 +451,7 @@ if(!process.env.TEST_DATABASE_URL){
       const supplementalFailures=()=>turns.flatMap((turn,i)=>supplementalEpisodeChecks('phone-no-password-v2',i+1,turn.answer,turn.capture?.agentMetrics.supportPreference).map(check=>'phone:'+(i+1)+':'+check));
 
       const behaviorFailures=()=>turns.flatMap((turn,i)=>supportBehaviorChecks('phone-no-password-v2',i+1,turn.answer,turn.states[0]?.persistedProgress,turn.capture).map(check=>'phone:'+(i+1)+':'+check));
-      const writeReport=()=>writeFileSync(process.env.EPISODE_REPORT_PATH||'episode-real-report.json',JSON.stringify({mode:'real-http',architecture:'evidence_plan_v2',fixtureVersion,model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',embeddingModel:process.env.OPENAI_EMBED_MODEL||'text-embedding-3-small',temperature:AGENT_GENERATION_TEMPERATURE,limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(article).digest('hex'),commit:process.env.EVALUATION_COMMIT||null,ranking,turns,qualityContract:PHONE_POLICY_QUALITY_CONTRACT,supplementalFailures:supplementalFailures(),behaviorContract:BEHAVIOR_CONTRACT,behaviorFailures:behaviorFailures(),expectedTurnCount:5,complete:turns.length===5,humanReview:'pending'},null,2));
+      const writeReport=()=>writeFileSync(process.env.EPISODE_REPORT_PATH||'episode-real-report.json',JSON.stringify({mode:'real-http',architecture:'evidence_plan_v2',fixtureVersion,model:configuredChatModel(),promptContract:PROMPT_CONTRACT_IDENTITY,embeddingModel:configuredEmbeddingModel(),temperature:AGENT_GENERATION_TEMPERATURE,limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(article).digest('hex'),commit:process.env.EVALUATION_COMMIT||null,ranking,turns,qualityContract:PHONE_POLICY_QUALITY_CONTRACT,supplementalFailures:supplementalFailures(),behaviorContract:BEHAVIOR_CONTRACT,behaviorFailures:behaviorFailures(),expectedTurnCount:5,complete:turns.length===5,humanReview:'pending'},null,2));
       const previous:string[]=[];
       for(const message of messages){
         const response=await postTurn(app,headers,conversation,message);
@@ -559,10 +561,11 @@ if(!process.env.TEST_DATABASE_URL){
         await query('DELETE FROM users WHERE id=$1',[actor.id]);
         writeFileSync(reportPath,JSON.stringify({
           mode,commit:process.env.EVALUATION_COMMIT||null,
-          model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',embeddingModel:process.env.OPENAI_EMBED_MODEL||'text-embedding-3-small',
+          model:configuredChatModel(),promptContract:PROMPT_CONTRACT_IDENTITY,embeddingModel:configuredEmbeddingModel(),
           temperature:AGENT_GENERATION_TEMPERATURE,limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(JSON.stringify(evaluationCorpus)).digest('hex'),
           baseMatrixHash:createHash('sha256').update(JSON.stringify(expandedEpisodes)).digest('hex'),
           architecture:'evidence_plan_v2',
+          ...(mode==='real-http-targeted'?{fullValidation:false,selectedEpisodeIds:evaluationCorpus.map(e=>e.id)}:{}),
           episodes,failures,markerContract:MARKER_CONTRACT,qualityContract:SUPPLEMENTAL_QUALITY_CONTRACT,supplementalFailures,behaviorContract:BEHAVIOR_CONTRACT,behaviorFailures,expectedEpisodeCount:evaluationCorpus.length,expectedTurnCount:evaluationCorpus.reduce((sum,e)=>sum+e.turns.length,0),
           complete:episodes.length===evaluationCorpus.length&&episodes.every((e,i)=>e.turns.length===evaluationCorpus[i].turns.length),humanReview:'pending'},null,2));
       }
@@ -580,6 +583,14 @@ if(!process.env.TEST_DATABASE_URL){
   test('independent real configuration and short procedure matrix',{skip:process.env.RUN_REAL_EPISODES!=='1',timeout:360000},async()=>{
     await runSupportMatrix(configurationSupportEpisodes,process.env.CONFIGURATION_EPISODE_REPORT_PATH||'episode-configuration-report.json','real-http-configuration-v1');
   });
+
+  if(process.env.EVAL_TARGET_MATRIX){
+    test(TARGET_MATRIX_TEST,{skip:process.env.RUN_REAL_EPISODES!=='1',timeout:900000},async()=>{
+      const corpus=selectedMatrix(process.env.EVAL_TARGET_MATRIX??'');
+      assert.ok(process.env.TARGET_MATRIX_REPORT_PATH,'Targeted run requires a distinct report path');
+      await runSupportMatrix(corpus,process.env.TARGET_MATRIX_REPORT_PATH,'real-http-targeted');
+    });
+  }
 
   test('approved guided steps and negative results persist through the real HTTP route with authorized sources',async()=>{
     const {actor,headers}=await createSession();

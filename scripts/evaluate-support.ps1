@@ -12,11 +12,17 @@ param(
     [switch]$DatabaseSmoke,
     [switch]$ConversationOnly,
     [string]$BaselineReport,
-    [string]$ChatModel = ''
+    [string]$ChatModel = '',
+    [string]$TargetEpisodes = '',
+    [ValidateRange(1,3)][int]$Rounds = 1
 )
 $ErrorActionPreference = 'Stop'
 # Native nonzero exit codes are handled explicitly, including on PowerShell 7.
 $PSNativeCommandUseErrorActionPreference = $false
+if (($TargetEpisodes -and ($DatabaseSmoke -or $ConversationOnly -or $BaselineReport)) -or (-not $TargetEpisodes -and $Rounds -ne 1)) {
+    Write-Host 'Use -TargetEpisodes com -ApproveExternalAI, sem -ConversationOnly, -DatabaseSmoke ou -BaselineReport. -Rounds (1 a 3) e exclusivo do modo direcionado.'
+    exit 2
+}
 if ($DatabaseSmoke -and ($ApproveExternalAI -or $ConversationOnly)) {
     Write-Host 'Escolha -ApproveExternalAI para avaliacao real ou -DatabaseSmoke para preparar bancos sem IA.'
     exit 2
@@ -34,7 +40,7 @@ $dbPassword = $null
 $savedEnv = @{}
 $summary = [ordered]@{
     schemaVersion = 1
-    mode = $(if ($DatabaseSmoke) { 'database_smoke' } elseif ($ConversationOnly) { 'conversations_only' } else { 'real' })
+    mode = $(if ($DatabaseSmoke) { 'database_smoke' } elseif ($TargetEpisodes) { 'targeted' } elseif ($ConversationOnly) { 'conversations_only' } else { 'real' })
     commit = $null
     chatModel = $(if ($ChatModel) { $ChatModel } elseif ($env:OPENAI_CHAT_MODEL) { $env:OPENAI_CHAT_MODEL } else { 'gpt-6-luna' })
     embeddingModel = 'text-embedding-3-small'
@@ -186,6 +192,19 @@ try {
         $summary.stages.install = 'skipped_by_request'
     }
 
+    $targetSelection = $null
+    if ($TargetEpisodes) {
+        $selectionJson = & node --import tsx (Join-Path $root 'apps/api/src/episode-selection.ts') $TargetEpisodes
+        if ($LASTEXITCODE -ne 0) { throw 'Selecao de episodios invalida. Nenhuma avaliacao faturavel executada.' }
+        $targetSelection = ($selectionJson -join "`n") | ConvertFrom-Json
+        $summary.targetSelection = $targetSelection
+        $summary.requestedRounds = $Rounds
+        $summary.targetRounds = @()
+        $summary.fullValidation = $false
+        # Shared per-turn agent step ceiling; does not count embeddings or independent challenges.
+        $summary.maxReservedConversationModelSteps = $targetSelection.expectedTurns * $Rounds * 8
+    }
+
     # Create our own fresh PostgreSQL instance. Never reuse the Compose DB,
     # an inherited DATABASE_URL, a production host, or an existing container.
     Write-Host '2/5 - Preparando PostgreSQL/pgvector descartavel...'
@@ -224,6 +243,8 @@ try {
         AGENT_COMPLETION_TOKEN_BUDGET = '9000'
         AGENT_TOTAL_TOKEN_BUDGET = '40000'
         EVALUATION_COMMIT = $commit
+        EVAL_TARGET_MATRIX = ''
+        TARGET_MATRIX_REPORT_PATH = ''
         DATABASE_URL = "$baseUrl/suportai_eval"
         TEST_DATABASE_URL = "$baseUrl/suportai_eval"
         EPISODE_REPORT_PATH = (Join-Path $reportDir 'phone-report.json')
@@ -254,6 +275,46 @@ try {
         $summary.status = 'database_smoke_passed'
         $exitCode = 0
         Write-Host 'Preparacao dos dois bancos aprovada. Nenhuma avaliacao de IA executada.'
+    } elseif ($TargetEpisodes) {
+        # Run only the explicitly selected tests. Whole episodes preserve context.
+        # A targeted report never satisfies the full runner's release gate.
+        $summary.stages.rag = 'skipped_targeted'
+        $summary.stages.comparison = 'skipped_targeted'
+        $allTargetedPassed = $true
+        for ($round = 1; $round -le $Rounds; $round++) {
+            $roundDir = Join-Path $reportDir ('round-' + $round)
+            New-Item -ItemType Directory -Path $roundDir | Out-Null
+            $matrixPath = Join-Path $roundDir 'target-matrix.json'
+            $phonePath = Join-Path $roundDir 'phone-report.json'
+            $entailmentPath = Join-Path $roundDir 'entailment-report.json'
+            $configurationPath = Join-Path $roundDir 'entailment-configuration-report.json'
+            Set-EvalEnv 'EVAL_TARGET_MATRIX' ($targetSelection.matrixIds -join ',')
+            Set-EvalEnv 'TARGET_MATRIX_REPORT_PATH' $matrixPath
+            Set-EvalEnv 'EPISODE_REPORT_PATH' $phonePath
+            Set-EvalEnv 'ENTAILMENT_REPORT_PATH' $entailmentPath
+            Set-EvalEnv 'ENTAILMENT_CONFIG_REPORT_PATH' $configurationPath
+            Push-Location (Join-Path $root 'apps/api')
+            try {
+                $code = Invoke-Logged 'node' @('--import','tsx','--test',('--test-name-pattern=' + $targetSelection.testNamePattern),'src/investigation-chat.test.ts') ('target-round-' + $round + '.log')
+            } finally { Pop-Location }
+            $reports = @()
+            if (@($targetSelection.matrixIds).Count -gt 0) { $reports += $matrixPath }
+            if ($targetSelection.runPhone) { $reports += $phonePath }
+            if ($targetSelection.runEntailment) { $reports += $entailmentPath }
+            if ($targetSelection.runConfigurationEntailment) { $reports += $configurationPath }
+            $complete = $true
+            foreach ($path in $reports) {
+                if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $complete = $false; continue }
+                $result = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+                if ($result.complete -ne $true -or $result.commit -ne $commit -or $result.model -ne $summary.chatModel -or -not $result.promptContract.sha256) { $complete = $false }
+                if ($path -eq $matrixPath -and ($result.mode -ne 'real-http-targeted' -or $result.fullValidation -ne $false -or $result.expectedTurnCount -ne $targetSelection.matrixTurns -or @($result.episodes).Count -ne @($targetSelection.matrixIds).Count)) { $complete = $false }
+            }
+            $summary.targetRounds += [ordered]@{round=$round;exitCode=$code;complete=$complete;expectedTurns=$targetSelection.expectedTurns}
+            if ($code -ne 0 -or -not $complete) { $allTargetedPassed = $false }
+        }
+        $summary.targetedChecksPassed = $allTargetedPassed
+        $summary.status = $(if ($allTargetedPassed) { 'targeted_checks_passed_full_validation_pending' } else { 'targeted_evaluation_requires_review' })
+        if ($allTargetedPassed) { $exitCode = 0 }
     } else {
         Write-Host '3/5 - Avaliando os episodios HTTP com o modelo real...'
         Push-Location (Join-Path $root 'apps/api')

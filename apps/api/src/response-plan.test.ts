@@ -308,11 +308,12 @@ test('a truncated configuration line cannot be rendered as a complete literal',(
 
 
 test('LUNA-07: mixed catalog constrains access-only references to server-rendered values',()=>{
- const access:Source={documentId:'00000000-0000-4000-8000-000000000001',versionId:'00000000-0000-4000-8000-000000000002',versionNumber:1,ordinal:0,title:'Painel fictício',content:'IP: 192.0.2.53\nUsuário: operador\nSenha: sintética',score:1};
+ const access:Source={documentId:'00000000-0000-4000-8000-000000000001',versionId:'00000000-0000-4000-8000-000000000002',versionNumber:1,ordinal:0,title:'Painel fictício',content:'IP: 192.0.2.53 login: conta-fixture senha: valor-fixture',score:1};
  const procedure:Source={...access,documentId:'00000000-0000-4000-8000-000000000003',versionId:'00000000-0000-4000-8000-000000000004',title:'Inspeção',content:'Confira a luz indicadora.'};
  const snapshot=new TurnEvidenceIndex().snapshot([access,procedure]);
  const entry=snapshot.catalog.find(e=>e.accessOnly);
- assert.ok(entry?.spans.length);
+ assert.ok(entry);
+ assert.ok(entry.spans.length);
  const addressId=entry.spans[0].id;
  const tool=composeGroundedAnswerToolFor(snapshot) as any;
  const branches=tool.function.parameters.properties.units.items.anyOf;

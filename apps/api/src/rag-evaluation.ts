@@ -473,7 +473,7 @@ export interface RealEvaluationRecord{
   latencyMs:number;
   promptTokens:number;
   completionTokens:number;
-  estimatedCostUsd:number;
+  estimatedCostUsd:number|null;
   toolsUsed:string[];
   sourcesReturned:string[];
   stopReason:string;
@@ -491,6 +491,11 @@ export interface RealEvaluationOptions{
   includeDetails?:boolean;
 }
 
+/** Historical pricing is an estimate only for the model it described.
+ * Unknown model tariffs must never appear as zero or legacy-model charges. */
+export function estimateEvaluationCost(model:string,promptTokens:number,completionTokens:number):number|null{
+ return model==='gpt-4.1-mini'?(promptTokens*0.00000015)+(completionTokens*0.0000006):null;
+}
 export async function executeSyntheticEvaluation(provider:OpenAI){
   const records=[];
   for(const item of syntheticCases){
@@ -527,7 +532,7 @@ export async function executeRealEvaluation(provider:OpenAI,options:RealEvaluati
     const evaluation=gradeEvaluation(item,result.answer,result.sources.map(x=>x.versionId),result.pendingActions.length);
     const promptTokens=result.metrics?.promptTokens??0;
     const completionTokens=result.metrics?.completionTokens??0;
-    const estimatedCostUsd=(promptTokens*0.00000015)+(completionTokens*0.0000006);
+    const estimatedCostUsd=estimateEvaluationCost(configuredChatModel(),promptTokens,completionTokens);
     totalPromptTokens+=promptTokens;
     totalCompletionTokens+=completionTokens;
 
@@ -580,7 +585,7 @@ export async function executeRealEvaluation(provider:OpenAI,options:RealEvaluati
     avgLatencyMs:records.reduce((s,r)=>s+r.latencyMs,0)/cases.length,
     totalPromptTokens,
     totalCompletionTokens,
-    totalEstimatedCostUsd:(totalPromptTokens*0.00000015)+(totalCompletionTokens*0.0000006),
+    totalEstimatedCostUsd:estimateEvaluationCost(configuredChatModel(),totalPromptTokens,totalCompletionTokens),
     byExpectation:{} as Record<string,{total:number;passed:number}>,
     bySplit:{} as Record<string,{total:number;passed:number}>,
     byTag:{} as Record<string,{total:number;passed:number}>,
