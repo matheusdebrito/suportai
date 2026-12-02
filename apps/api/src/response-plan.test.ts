@@ -357,7 +357,7 @@ test('LUNA-12/15: strict coverage contract distinguishes turn sufficiency and fu
 });
 test('LUNA-12: omitted action or condition requires a current exact reference, including unindexed full text',()=>{
  const a=source('Rotina de testes','Abra o painel.\nOK\nFeche a proteção somente se a luz estiver acesa.',true);
- const old={...a,versionId:randomUUID(),versionNumber:2,historical:true};
+ const old:Source={...a,versionId:randomUUID(),versionNumber:2,historical:true};
  const access=source('Ficha','IP: 192.0.2.53');
  const index=new TurnEvidenceIndex(),snap=index.snapshot([a,old,access]),id=snap.catalog[0].spans.at(-1)!.id;
  const gap=(ref:string|null,passage:number|null=null,quote:string|null=null)=>({status:'documented_omission',gaps:[{kind:'condition',ref,passage,quote}]});
