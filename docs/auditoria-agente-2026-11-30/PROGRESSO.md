@@ -399,3 +399,17 @@ Estado consolidado: 9 rodadas pagas, custo reconciliado US$ 0,539181, comprometi
 - Tentativa adicional de resolver o documento integral pelo `documentId` (para quando a citação é do índice e não da passagem integral) não passou na própria regressão e foi descartada antes do commit; a árvore permanece no estado medido `cce9662`.
 
 Financeiro: reconciliado US$ 0,552221; comprometido US$ 0,582225; saldo US$ 0,217775; 2.824 chamadas. Sem merge.
+
+## Resolução do documento integral por identidade e preservação do passo pendente (SHAs 00b6806, f4d73e9)
+
+- `00b6806`: a prova de cobertura literal e a reconstrução do conjunto completo passaram a resolver a **passagem integral pelo `documentId`**, em vez de exigir que a passagem citada (índice) fosse o documento completo. Regressão unitária cobre a resolução por identidade.
+- `f4d73e9`: um plano que não propõe próximo passo nem relata resultado **não apaga** a pergunta pendente já entregue; novo passo ou relato continua substituindo. Regressão cobre a preservação após resposta factual não relacionada.
+- Medições: conjunto direcionado (impressora + RIS/ERP) **exit 0** em `f4d73e9` (`support-eval-20261202-034458-f4d73e9-46a2b424`), com zero falhas primárias, comportamentais e suplementares.
+
+## Validação integral 9 e 10 (SHA f4d73e9)
+
+- Rodada 9 (`support-eval-20261202-034815-f4d73e9-b434ebfe`): **0 primárias, 0 suplementares**, RAG 90,83%/92,50%, segurança 20/20, desafios 10/10 e 12/12; restou **1 falha comportamental** (`focused-scanner-and-mode:3`, `invalid_question` duas vezes) e configuração não aprovada por `structured-configuration:2:investigation_changed`.
+- Rodada 10 (`support-eval-20261202-035539-f4d73e9-d42b90e6`): 5 primárias, 0 comportamentais, 5 suplementares, configuração aprovada — as falhas migraram para impressora 4 e RIS 5/6.
+- Custo das duas: US$ 0,075722. Acumulado US$ 0,683514; saldo US$ 0,116486.
+
+Conclusão: a rodada 9 é a mais próxima do gate (sem falha primária nem suplementar); o que resta é um turno comportamental e um roteamento, ambos intermitentes. O resíduo continua sendo variância, agora com o conjunto direcionado integralmente verde.
