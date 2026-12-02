@@ -341,3 +341,22 @@ Execução `test-results/support-eval-20261202-022538-8bfcca2-0caa5621`, mesmo p
 - Custo US$ 0,041478; acumulado US$ 0,394531; saldo US$ 0,405469.
 
 Leitura técnica: as correções determinísticas eliminaram classes inteiras de falha (fechamento guiado, vínculo de progresso, literalidade, incerteza por unidade, ordem/conectivo), mas o resultado por episódio continua oscilando entre rodadas e o **modo completo** permanece sem convergência (abstenção `model_uncertain`/`model_rejected` e marcadores documentados ausentes). O gate integral não está satisfeito; não houve merge.
+
+### Prova de cobertura literal no modo completo e apêndice de ação omitida (SHAs 86494af e c6dbcad)
+
+- `86494af`: quando o servidor prova que todas as sentenças do documento integral vigente lido e citado estão na proposta, em ordem, e cada unidade é literal das suas citações, uma incerteza do revisor em pedido integral não retém o procedimento (`completeLiteralCoverage`); escopo, segurança e auditoria de texto não literal permanecem. Resultado integral: **behavior 0**, 3 primárias e 3 suplementares, todas em `informal-intent-and-context-switch:3` e `structured-configuration:2`.
+- `c6dbcad`: quando o revisor aponta omissão documentada com referência rastreável, o servidor **anexa a ação omitida** como nova unidade literal (ordem preservada, pergunta final mantida) e submete o plano reconstruído a nova revisão. Regressão cobre o apêndice e a resposta revisada.
+
+### Evidência de variância amostral (5 rodadas integrais, mesmo protocolo)
+
+| SHA | Primárias | Comportamentais | Suplementares | Episódios afetados |
+|---|---|---|---|---|
+| `7fbd151` | 3 | 3 | 0 | impressora, Nimbo |
+| `7be66d9` | 2 | 4 | 4 | impressora, RIS |
+| `8bfcca2` | 4 | 2 | 9 | impressora, RIS |
+| `86494af` | 3 | 0 | 3 | Nimbo, configuração |
+| `c6dbcad` | 7 | 3 | 4 | RIS, Nimbo, scanner, revogado |
+
+O conjunto de falhas **muda de episódio entre rodadas** com o mesmo código de verificação e falhas determinísticas já corrigidas. A leitura é que o resíduo é dominado por variância do gerador (temperatura 0,2, 31 turnos), não por uma classe determinística remanescente: corrigir um turno desloca a falha para outro. Com ~90–95% de acerto por turno, a probabilidade de uma rodada integral 100% verde é baixa — o gate de "uma rodada tudo verde" pode ser estatisticamente inalcançável sem mudar o critério para rodadas comparáveis com limiar (previsto no §19) ou reduzir a variância (mudança de produto).
+
+Custo acumulado US$ 0,475137; saldo US$ 0,324863; nenhuma reserva em voo.
