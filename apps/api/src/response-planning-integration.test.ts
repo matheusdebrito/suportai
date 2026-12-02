@@ -440,26 +440,24 @@ test('LUNA-14: independent review rejects unjustified repetition despite a posit
  assert.equal(answer.metrics?.unitReviewDiagnostics?.[0]?.units[0]?.issue,'repeated_completed_step');
  assert.deepEqual(previous.reports,[]);
 });
-test('a guided plan without the closing question is repaired, never delivered',async()=>{
+test('a guided plan without the closing question receives the neutral one and is reviewed',async()=>{
  const doc=source('Telefone de laboratório','Configuração do telefone de laboratório.\n1. Consulte o IP no menu Status.\n2. Abra o IP no navegador.',true);
  const calls:any[]=[];
  const out=await respond(actor,randomUUID(),'Preciso configurar um telefone de laboratório',[],scripted([
   req=>tool('compose_grounded_answer',{operation:'Configurar o telefone de laboratório',coverage:'sufficient',units:[
    {kind:'instruction',text:'Consulte o IP no menu Status e abra esse IP no navegador.',refs:[catalog(req)[0].spans[1].id,catalog(req)[0].spans[2].id]}],progress:null}),
   req=>{
-   const repair=JSON.parse(req.messages.findLast((m:any)=>m.role==='tool').content);
-   assert.equal(repair.reason,'invalid_question');
-   assert.match(repair.note,/não entregue o roteiro completo/);
-   return tool('compose_grounded_answer',{operation:'Configurar o telefone de laboratório',coverage:'sufficient',units:[
-    {kind:'instruction',text:'Consulte o IP no menu Status e abra esse IP no navegador.',refs:[catalog(req)[0].spans[1].id,catalog(req)[0].spans[2].id]},
-    {kind:'question',text:'Conseguiu abrir a interface do telefone no navegador?',refs:[]}],progress:null});
+   const data=JSON.parse(req.messages[1].content);
+   assert.equal(data.units.length,2);
+   assert.equal(data.units[1].kind,'question');
+   assert.equal(data.units[1].text,'Conseguiu concluir esta etapa?');
+   return review(req);
   },
-  req=>review(req),
   ()=>assistant({u1:'entailed'})
  ],calls),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(out.metrics?.stopReason,'answered');
- assert.equal(out.progress?.pending?.question,'Conseguiu abrir a interface do telefone no navegador?');
- assert.match(out.answer,/Conseguiu abrir a interface do telefone no navegador\?/);
+ assert.equal(out.progress?.pending?.question,'Conseguiu concluir esta etapa?');
+ assert.match(out.answer,/Conseguiu concluir esta etapa\?/);
 });
 test('a guided turn is not blocked by a documented omission about future steps',async()=>{
  const doc=source('RIS','Pesquise o paciente fictício.\nAbra a engrenagem.\nSelecione Cadastro.',true);

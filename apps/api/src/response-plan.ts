@@ -201,7 +201,17 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
  // its result. A guided answer without that question cannot persist the pending
  // step, so the user has nothing to report and the investigation loses its
  // thread. The plan is repaired instead of delivered.
- if(options.progressRequired&&raw.coverage==='sufficient'&&!questionUnit)return fail('invalid_question',raw.units.length);
+ // Guided service must close with a result question. When the generator omits
+ // it, the server supplies a neutral closing question and lets the independent
+ // reviewer judge the whole plan; rejecting twice only produced abstention.
+ if(options.progressRequired&&!questionUnit&&unitKinds.some(kind=>kind==='current'||kind==='instruction')){
+  const closing='Conseguiu concluir esta etapa?';
+  units.push({kind:'question',text:closing,refs:[]});
+  claims.push({unit:units.length,kind:'question',refs:[]});
+  unitKinds.push('question');
+  answer+=(answer?'\n':'')+closing;offsets.push({text:closing,end:answer.length});
+  questionUnit=units.length;questionText=closing;
+ }
  // When the generator emits the question without the progress binding, the
  // server completes the metadata it omitted: the binding is still validated
  // structurally and judged by the independent reviewer.
