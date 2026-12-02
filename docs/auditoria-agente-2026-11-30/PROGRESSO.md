@@ -382,3 +382,11 @@ Consolidado de oito rodadas integrais (mesmo protocolo, código de verificação
 Nenhuma rodada reproduz o conjunto de falhas da anterior; os turnos que falham mudam mesmo com as classes determinísticas já fechadas (fechamento guiado, vínculo de progresso, literalidade, incerteza por unidade, ordem/conectivo, omissão documentada, relato curto). O resíduo é variância do gerador em 31 turnos. Enquanto o critério de gate exigir uma rodada única 100% verde, a probabilidade de aprovação é baixa (~0,9^31). O critério previsto no §19 (três rodadas comparáveis com limiar) ou a redução de variância são as saídas; ambas exigem decisão do responsável.
 
 Financeiro final desta etapa: reconciliado US$ 0,525709; pré-missão US$ 0,030000; comprometido **US$ 0,555713**; saldo **US$ 0,244287**; 2.714 chamadas; 1 reserva não reconciliada de US$ 0,0000032. Sem merge e sem deploy.
+
+## Reconstrução literal em rejeição global (SHA 41eb646)
+
+- Quando o revisor reprova globalmente (`model_rejected`) ou fica incerto sem apontar unidade, e a unidade **parafraseia** a citação, o servidor reconstrói a unidade com as citações literais dos seus próprios spans e submete o plano a nova revisão. A reconstrução não dispara para unidade já literal, não aprova nada por si e mantém a auditoria para texto não literal.
+- Regressão: paráfrase reprovada é reconstruída para a sentença documentada e a etapa guiada é persistida. Typecheck, **147 testes focados** e `investigation-chat.test.ts` (14/0/6) aprovados; CI verde em `41eb646`.
+- Medição direcionada (`support-eval-20261202-032321-41eb646-d64bcfc3`): **falhas comportamentais 0** nos dois episódios (impressora turnos 1–2 persistindo etapa e relato); restaram turnos completos (impressora 4, RIS 2/5/6) com marcadores e retomada. Custo US$ 0,013471.
+
+Estado consolidado: 9 rodadas pagas, custo reconciliado US$ 0,539181, comprometido US$ 0,569184, saldo US$ 0,230816. As falhas remanescentes são de modo completo/retomada e variam entre rodadas; o critério de gate continua pendente de decisão (rodadas comparáveis com limiar ou redução de variância).
