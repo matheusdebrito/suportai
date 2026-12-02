@@ -269,3 +269,16 @@ Implementação: `resolveResponsePlanDetailed` agora exige que um plano com obje
 Regressões: `response-plan.test.ts` (plano guiado sem pergunta rejeitado; mesmo plano sem `progressRequired` aceito) e `response-planning-integration.test.ts` (reparo com a nota correta e etapa guiada persistida; turno guiado não bloqueado por omissão de etapas futuras; normalização de veredito parcial). Typecheck e 124 testes focados aprovados.
 
 Medição direcionada (`test-results/support-eval-20261202-012346-7be66d9-9325acea`): `printer-negative-progress` e `informal-intent-and-context-switch` **sem falhas primárias, suplementares ou comportamentais**, exit 0. Custo US$ 0,010300; acumulado US$ 0,212984; saldo US$ 0,587016.
+
+## Validação integral 2 com fechamento guiado (SHA 7be66d9)
+
+Execução `test-results/support-eval-20261202-012641-7be66d9-b2e1ab74`, mesmo protocolo da rodada anterior (31 turnos, 9 episódios, calibração, desafios 10/10 e 12/12, corpus RAG 120 casos).
+
+- RAG mantido: recall@5 90,83% (pilot) e 92,50% (holdout); 0 de 20 casos de segurança retornando conteúdo não autorizado.
+- Falhas primárias caíram para 2 (`printer-negative-progress:1`), comportamentais para 2 (turnos 1–2 da impressora) e suplementares para 4 (`ris-erp-switch-resume:2`).
+- Custo US$ 0,042075; acumulado US$ 0,255060; saldo US$ 0,544940.
+- O episódio da impressora permanece instável: na mesma execução o revisor devolveu `model_rejected` e a auditoria `entailment_rejected` para a etapa de confirmação de pré-condição; a pergunta composta também foi recusada como `invalid_question`.
+
+Tentativa adicional `69d57a9` (pergunta de fechamento com uma única verificação) mediu piora no episódio isolado da impressora (5 falhas) e foi revertida em `c42a9e2`, mantendo o candidato funcionalmente idêntico ao SHA medido (`git diff 7be66d9 HEAD -- apps scripts` mostra apenas o fixture de teste corrigido). CI verde em `c42a9e2`.
+
+Estado do gate: **bloqueado** pelas falhas da impressora. Acumulado final US$ 0,262644; saldo US$ 0,537356; 1.206 chamadas reconciliadas. Sem merge, sem deploy, sem novo ledger.
