@@ -144,3 +144,5 @@ Evidência: ZIP sintético `support-eval-20261201-211525-4abb66b-2761de4f.zip`, 
 | LUNA-11 | Preparação | Registro de prompt identity e fixture na baseline, modelo efetivo, comparação histórica mantida; baseline Luna completa requer rodada autorizada e revisão humana. |
 
 Commit de correção de contratos: `4ab196e7fa658f8583d77d89f7cfe5e1f61dd28a`. Complemento de harness/testes/documentação na sequência da mesma branch. Nenhuma chamada paga, instalação, migration nova, alteração de embedding/threshold/ACL, merge ou deploy. Sem checkout local disponível; CI do HEAD cumulativo é gate determinístico. Gates SA/produção seguem pendentes conforme tabela vigente. Não declarar melhoria semântica até nova rodada comparável.
+
+Complemento LUNA-06: o reparo anterior descartava `previousResult` antes de determinar se o erro estava somente em `next`. O novo preparador isola ambas as relações; conserva apenas a parte estruturalmente válida para a revisão independente, sem confirmar automaticamente o relato. Testes de regressão cobrem relação futura inválida e relato fabricado. Sem alterações em persistência/autorização; avaliação real continua pendente.

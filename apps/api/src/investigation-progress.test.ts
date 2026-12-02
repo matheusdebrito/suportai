@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import type {Source} from './retrieval.js';
 import {TurnEvidenceIndex,resolveResponsePlan} from './response-plan.js';
-import {proposedProgress,validInvestigationProgress,progressSourceVersions,pendingMatchesReply} from './investigation-progress.js';
+import {proposedProgress,prepareProgressForReview,validInvestigationProgress,progressSourceVersions,pendingMatchesReply} from './investigation-progress.js';
 const doc:Source={documentId:randomUUID(),versionId:randomUUID(),versionNumber:1,title:'Rotina',content:'Confira a proteção.\nAbra o painel.',ordinal:0,score:1};
 const snapshot=new TurnEvidenceIndex().snapshot([doc]);
 const units=[{kind:'current',text:'Confira a proteção.',refs:[snapshot.catalog[0].spans[0].id]},{kind:'question',text:'A proteção está fechada?',refs:[]}];
@@ -82,4 +82,32 @@ test('only explicitly linked current units become a single pending step',()=>{
   const result=proposedProgress(candidate,snap,'Me ajude');
   assert.ok(!result.valid||!result.state?.pending);
  }
+});
+
+
+test('LUNA-06: an invalid next relation cannot erase a valid previous report before review',()=>{
+ const previous=proposedProgress(recommendation(),snapshot,'Me ajude').state!;
+ const candidate=resolve({previousResult:{outcome:'reported_failure',quote:'Não fechou'},next:{instructionUnits:[1],questionUnit:3}});
+ assert.equal(proposedProgress(candidate,snapshot,'Não fechou',previous).valid,false);
+ const prepared=prepareProgressForReview(candidate,snapshot,'Não fechou',previous);
+ assert.equal(prepared.discarded,true);
+ assert.deepEqual(prepared.resolved.plan.progress,{previousResult:{outcome:'reported_failure',quote:'Não fechou'},next:null});
+ assert.equal(prepared.progress.valid,true);
+ assert.equal(prepared.progress.state?.pending,null);
+ assert.equal(prepared.progress.state?.reports[0].outcome,'reported_failure');
+ assert.deepEqual(previous.reports,[]);
+ assert.equal(candidate.plan.progress?.next?.questionUnit,3);
+});
+test('LUNA-06: a fabricated prior report cannot erase a valid new recommendation',()=>{
+ const previous=proposedProgress(recommendation(),snapshot,'Me ajude').state!;
+ const candidate=resolve({previousResult:{outcome:'reported_success',quote:'inventado'},next});
+ const prepared=prepareProgressForReview(candidate,snapshot,'Não fechou',previous);
+ assert.equal(prepared.discarded,true);
+ assert.equal(prepared.resolved.plan.progress?.previousResult,null);
+ assert.equal(prepared.progress.valid,true);
+ assert.deepEqual(prepared.progress.state?.reports,[]);
+ assert.ok(prepared.progress.state?.pending);
+ const withoutPending=prepareProgressForReview(resolve({previousResult:{outcome:'reported_success',quote:'Sim'},next:null},false),snapshot,'Sim',{...previous,pending:null});
+ assert.equal(withoutPending.discarded,true);
+ assert.deepEqual(withoutPending.progress.state?.reports,[]);
 });

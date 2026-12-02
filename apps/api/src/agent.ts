@@ -23,7 +23,7 @@ import {boundedRead,isDeadlineError,ReadDeadlineError} from './agent-deadline.js
 import {InvestigationPlan,type InvestigationMetrics} from './agent-investigation-plan.js';
 import {investigationContextMessage,investigationContextData} from './investigation-dialogue.js';
 import type {InvestigationDraft} from './investigation-state.js';
-import {proposedProgress,pendingMatchesReply,type InvestigationProgress} from './investigation-progress.js';
+import {prepareProgressForReview,pendingMatchesReply,type InvestigationProgress} from './investigation-progress.js';
 import {knowledgeSelectionTool,parseKnowledgeSelection,type KnowledgeSelection} from './knowledge-selection.js';
 import {semanticContext,semanticDecisionData,semanticPreference,responseGoalOf,type SemanticTurn,type SemanticTurnResult} from './semantic-turn.js';
 import {reviewDialogueReply,neutralQuestionCandidate} from './dialogue-review.js';
@@ -462,21 +462,10 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
             literalDiagnostic=local.literalDiagnostic;
             if(literalDiagnostic)failedUnit=literalDiagnostic.unit;
            let memoryIssue:EvaluationPlan['memoryIssue']=resolution.ok?resolution.memoryIssue:undefined;
-           let progress=proposedProgress(proposed,reviewSnapshot,userMessage,previousProgress);
-           if(!progress.valid){
-             // Invalid auxiliary metadata is not a technical claim. Discard it
-             // before review; never persist the invalid state or skip review.
-             memoryIssue='invalid_progress_relation';
-             const next=proposed.plan.progress?.next;
-             // A stale/invalid report must not confirm a step, but need not
-             // erase an independently valid new recommendation.
-             proposed={...proposed,plan:{...proposed.plan,progress:next?{previousResult:null,next}:null}};
-             progress=proposedProgress(proposed,reviewSnapshot,userMessage,previousProgress);
-             if(!progress.valid){
-               proposed={...proposed,plan:{...proposed.plan,progress:null}};
-               progress=proposedProgress(proposed,reviewSnapshot,userMessage,previousProgress);
-             }
-           }
+           const preparedProgress=prepareProgressForReview(proposed,reviewSnapshot,userMessage,previousProgress);
+           proposed=preparedProgress.resolved;
+           const progress=preparedProgress.progress;
+           if(preparedProgress.discarded)memoryIssue='invalid_progress_relation';
            if(memoryIssue){memoryProposalsDiscarded++;memoryRepair=memoryIssue;}
            let review:GroundingResult=local.result;
            const fingerprint=JSON.stringify({plan:proposed.plan,evidence:reviewSnapshot.catalog});

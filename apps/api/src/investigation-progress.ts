@@ -94,3 +94,19 @@ export function proposedProgress(resolved:ResolvedResponsePlan,snapshot:Evidence
  const state={pending,reports};
  return validInvestigationProgress(state)?{valid:true,state}:{valid:false};
 }
+
+
+/** Quarantine each invalid relation separately before independent review.
+ * A structurally valid user report is not an approval; the reviewer must
+ * still judge the literal report and its pending-step association. */
+export function prepareProgressForReview(resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot,message:string,previous?:InvestigationProgress){
+ const initial=proposedProgress(resolved,snapshot,message,previous);
+ if(initial.valid)return {resolved,progress:initial,discarded:false};
+ const proposal=resolved.plan.progress;
+ if(!proposal)return {resolved,progress:initial,discarded:true};
+ const withProgress=(progress:ProgressProposal|null):ResolvedResponsePlan=>({...resolved,plan:{...resolved.plan,progress}});
+ const previousResult=proposal.previousResult&&proposedProgress(withProgress({previousResult:proposal.previousResult,next:null}),snapshot,message,previous).valid?proposal.previousResult:null;
+ const next=proposal.next&&proposedProgress(withProgress({previousResult:null,next:proposal.next}),snapshot,message,previous).valid?proposal.next:null;
+ const repaired=withProgress(previousResult||next?{previousResult,next}:null);
+ return {resolved:repaired,progress:proposedProgress(repaired,snapshot,message,previous),discarded:true};
+}
