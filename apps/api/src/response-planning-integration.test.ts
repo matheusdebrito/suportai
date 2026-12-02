@@ -438,6 +438,22 @@ test('LUNA-14: independent review rejects unjustified repetition despite a posit
  assert.equal(answer.metrics?.unitReviewDiagnostics?.[0]?.units[0]?.issue,'repeated_completed_step');
  assert.deepEqual(previous.reports,[]);
 });
+test('a guided turn is not blocked by a documented omission about future steps',async()=>{
+ const doc=source('RIS','Pesquise o paciente fictício.\nAbra a engrenagem.\nSelecione Cadastro.',true);
+ const calls:any[]=[];
+ const out=await respond(actor,randomUUID(),'Preciso configurar o RIS',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Habilitar alteração de guia',coverage:'partial',units:[
+   {kind:'instruction',text:'Pesquise o paciente fictício.',refs:[catalog(req)[0].spans[0].id]},
+   {kind:'question',text:'Conseguiu localizar o paciente fictício?',refs:[]}],progress:null}),
+  req=>assistant({coverageReview:{status:'documented_omission',gaps:[{kind:'action',ref:catalog(req)[0].spans[1].id,passage:null,quote:null}]},
+   applicability:'applicable',scope:'matched',decision:'missing_coverage',unitReviews:{u1:'relevant',u2:'relevant'}}),
+  ()=>assistant({u1:'entailed'})
+ ],calls),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.match(out.answer,/Pesquise o paciente fictício/);
+ assert.match(out.answer,/parte documentada/);
+ assert.equal(out.progress?.pending?.question,'Conseguiu localizar o paciente fictício?');
+});
 test('a guided result question persists the pending step even when the plan omits progress',async()=>{
  const doc=source('Telefone de laboratório','Configuração do telefone de laboratório.\n1. Consulte o IP no menu Status.\n2. Abra o IP no navegador.\n3. Autentique-se com suas credenciais autorizadas.\n4. Ative Account Active: YES.',true);
  const calls:any[]=[];

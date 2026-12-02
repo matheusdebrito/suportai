@@ -18,7 +18,7 @@ export type GroundingResult={verdict:'supported';answer:string;sources:Source[];
  {verdict:'unsupported'|'uncertain'|'conflict';reason:GroundingFailure;issue?:GroundingReviewIssue};
 export type LiteralIssue='unsupported_ip'|'unsupported_url'|'unsupported_number'|'unsupported_configuration_field'|'access_note_action_or_value'|'unsafe_source';
 export type LiteralDiagnostic={unit:number;issue:LiteralIssue};
-export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;coverageParseFailure?:string;coverageLocallyComplete?:boolean;coverageNormalized?:boolean;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
+export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;coverageParseFailure?:string;coverageLocallyComplete?:boolean;coverageNormalized?:boolean;guidedOmissionDowngraded?:boolean;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
 const rejected=(reason:GroundingFailure,verdict:'unsupported'|'uncertain'|'conflict'='unsupported',issue?:GroundingReviewIssue):GroundingResult=>({verdict,reason,...(issue&&issue!=='none'?{issue}:{})});
 type Passage={source:Source;text:string};
 const segmenter=new Intl.Segmenter('pt-BR',{granularity:'sentence'});
@@ -381,11 +381,25 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   let raw:unknown;
   try{raw=JSON.parse(choice?.message?.content??'');}catch{return rejected('invalid_json','uncertain');}
   let coverageParseFailure:string|undefined;
+  // A documented omission means "documented content was left out", which only
+  // makes sense for a complete request. In guided service, future documented
+  // steps are not a gap: deliver the reviewed next step as a partial answer,
+  // with the server's limitation, instead of abstaining.
+  let guidedOmissionDowngraded=false;
+  if(!requireComplete&&raw&&typeof raw==='object'){
+   const candidate=raw as {decision?:unknown;coverageReview?:{status?:unknown}};
+   if(candidate.coverageReview?.status==='documented_omission'&&
+      (candidate.decision==='missing_coverage'||candidate.decision==='accepted_partial')){
+    raw={...(candidate as Record<string,unknown>),decision:'accepted_partial',coverageReview:{status:'knowledge_gap',gaps:[]}};
+    guidedOmissionDowngraded=true;
+   }
+  }
   const parsed=parsePlannedCoverageReview(raw,resolved.plan.units.length,snapshot,requireComplete,fullEvidence,reason=>{coverageParseFailure=reason;},{tolerateModeCoverage:true});
   if(!parsed){onTrace?.({localFailure:'schema_invalid',...(coverageParseFailure?{coverageParseFailure}:{})});return rejected('schema_invalid','uncertain');}
   const {review,diagnostics}=parsed;
   let coverage=parsed.coverage;
   let coverageLocallyComplete=false;
+  if(guidedOmissionDowngraded)onTrace?.({guidedOmissionDowngraded:true});
   // A documented omission is a claim about content the answer left out. When the
   // server can prove that every sentence of the fully read and cited current
   // document is literally present in the proposal, nothing documented is

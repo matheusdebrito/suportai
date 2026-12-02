@@ -216,3 +216,14 @@ Custo somado das rodadas 3–8: US$ 0,052441; todas com `complete: true` nos tr�
 | 8 | `d3ee413` | Validação final da normalização e do preenchimento de progresso | — |
 
 Correções implementadas no período: `resolveResponsePlanDetailed` preenche `progress.next` em modo guiado quando a pergunta final é de resultado e o gerador omitiu o vínculo; `parseCoverageReview` mantém o contrato estrito e o runtime opta explicitamente por tolerar `accepted_partial` com status coerente ao modo; `documentedContentFullyPresent` refuta omissão já presente na proposta; testes determinísticos cobrem cada regra (`response-plan.test.ts`, `response-planning-integration.test.ts`, `agent-coverage-proof.test.ts`).
+
+## Etapa 1 aprovada — conjunto direcionado (SHA 35fcdf6)
+
+Relatório `test-results/support-eval-20261202-004533-35fcdf6-064c4b5d`, exit code 0, status `targeted_checks_passed_full_validation_pending`, 7 turnos + 12 desafios, `complete: true` nos três relatórios.
+
+- Telefone 5/5 sem falhas primárias, suplementares ou comportamentais, com recusa de senha preservada.
+- Procedimento curto 2/2 sem falhas; implicação de configuração 12/12 com zero falso aceite e zero falso bloqueio.
+- Causa da última falha (turno 1 do telefone): unidade acrescentava local/ambiente ("no menu Status do telefone") ausente do span citado e a auditoria independente rejeitava corretamente como `unsupported_scope`; o reparo instruído a remover o escopo não citado manteve a ação documentada e preservou o vínculo de progresso.
+- Financeiro: rodada US$ 0,008018; acumulado US$ 0,117952; reservas pendentes US$ 0,0000032; saldo US$ 0,682048; 47 chamadas nesta rodada.
+- Comentário técnico publicado no PR #85 (issuecomment-7334267938) com matriz, correções, riscos e demonstrativo financeiro.
+- Homologação humana: pendente — autorizada para execução pós-merge.
