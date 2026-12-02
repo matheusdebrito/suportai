@@ -188,7 +188,7 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
  // server completes the metadata it omitted: the binding is still validated
  // structurally and judged by the independent reviewer.
  let progressValue=parsedProgress??null;
- if(options.guided&&questionUnit&&facts>0&&!progressValue?.next&&safeProgressQuestion(questionText)){
+ if(options.guided&&questionUnit&&facts>0&&!progressValue?.next){
   const instructionUnits=unitKinds.map((kind,index)=>['current','instruction'].includes(kind)?index+1:0).filter(index=>index>0);
   if(instructionUnits.length)progressValue={previousResult:progressValue?.previousResult??null,next:{instructionUnits,questionUnit:questionUnit}};
  }

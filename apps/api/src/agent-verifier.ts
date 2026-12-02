@@ -5,7 +5,7 @@ import type OpenAI from 'openai';
 import type {Source} from './retrieval.js';
 import {unsupportedNetworkLiterals,unsupportedNumbers,unsupportedConfigurationField} from './answer-evidence.js';
 import {safeProgressQuestion} from './support-dialogue.js';
-import {sameDocumentedStatement,type EntailmentUnit} from './grounding-entailment.js';
+import {sameDocumentedStatement,literalComposition,type EntailmentUnit} from './grounding-entailment.js';
 import {plannedReviewFormat,parsePlannedCoverageReview,type CoverageReviewDiagnostic,type UnitReviewDiagnostic,type EvidenceSnapshot,type ResolvedResponsePlan,type PlannedReviewDecision,type PlannedReview} from './response-plan.js';
 import {hasKnowledgeSecrets,safeKnowledgeSource} from './credential-policy.js';
 import {neutralQuestionCandidate} from './dialogue-review.js';
@@ -18,7 +18,7 @@ export type GroundingResult={verdict:'supported';answer:string;sources:Source[];
  {verdict:'unsupported'|'uncertain'|'conflict';reason:GroundingFailure;issue?:GroundingReviewIssue};
 export type LiteralIssue='unsupported_ip'|'unsupported_url'|'unsupported_number'|'unsupported_configuration_field'|'access_note_action_or_value'|'unsafe_source';
 export type LiteralDiagnostic={unit:number;issue:LiteralIssue};
-export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;coverageParseFailure?:string;coverageLocallyComplete?:boolean;coverageNormalized?:boolean;guidedOmissionDowngraded?:boolean;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
+export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;coverageParseFailure?:string;coverageLocallyComplete?:boolean;coverageNormalized?:boolean;guidedOmissionDowngraded?:boolean;literalApplicabilityProven?:boolean;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
 const rejected=(reason:GroundingFailure,verdict:'unsupported'|'uncertain'|'conflict'='unsupported',issue?:GroundingReviewIssue):GroundingResult=>({verdict,reason,...(issue&&issue!=='none'?{issue}:{})});
 type Passage={source:Source;text:string};
 const segmenter=new Intl.Segmenter('pt-BR',{granularity:'sentence'});
@@ -103,7 +103,8 @@ function reviewClaims(question:string,answer:string,units:{text:string;end:numbe
 
   // A valid reference and matching numbers do not prove the full claim.
   // Hand nonliteral statements to a separate, bounded entailment review.
-  if(entailmentUnits&&!references.some(ref=>sameDocumentedStatement(unit.text,ref.quote)))
+  if(entailmentUnits&&!references.some(ref=>sameDocumentedStatement(unit.text,ref.quote))&&
+     !literalComposition(unit.text,quotes))
    entailmentUnits.push({unit:index+1,statement:unit.text,quotes:references.map(ref=>ref.quote),
     sourceContext:references.map(({source})=>({title:source.title,versionNumber:source.versionNumber,historical:source.historical===true,documentId:source.documentId,versionId:source.versionId}))});
   const labels=new Set<number>();
@@ -313,6 +314,17 @@ function normalizeCoverageText(value:string):string{
  return value.normalize('NFKC').replace(/\s+/g,' ').trim().toLowerCase();
 }
 
+/** Every factual unit is literal from its own cited spans: either the exact
+ * documented statement or documented sentences in their original order. */
+function unitsAreLiteral(resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot):boolean{
+ const facts=resolved.plan.units.filter(unit=>unit.kind!=='question');
+ if(!facts.length)return false;
+ return facts.every(unit=>{
+  const quotes=unit.refs.map(id=>snapshot.entries.get(id)?.quote).filter((quote):quote is string=>typeof quote==='string');
+  return quotes.length>0&&(quotes.some(quote=>sameDocumentedStatement(unit.text,quote))||literalComposition(unit.text,quotes));
+ });
+}
+
 /**
  * Local proof that no documented content was omitted: every sentence of every
  * fully read and cited current document appears literally in the proposal.
@@ -424,7 +436,22 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   }
   onTrace?.({...(coverageNormalized?{coverageNormalized}:{})});
   if(coverageLocallyComplete)decision='accepted';
-  onTrace?.({applicability:review.applicability,scope:review.scope,...(requireComplete?{allFullDocumentsRead:fullEvidence,allFullDocumentsCited:fullCitations}:{})});
+  // A guided answer composed only of documented sentences from its cited
+  // current spans is literal. An uncertainty about applicability cannot
+  // override the source that literally instructs those words, so the server
+  // resolves that single dimension by proof instead of abstaining.
+  const literalGuidedAnswer=!requireComplete&&unitsAreLiteral(resolved,snapshot);
+  let applicability=review.applicability;
+  let literalApplicabilityProven=false;
+  if(literalGuidedAnswer&&review.applicability==='uncertain'&&review.scope==='matched'){
+   applicability='applicable';
+   literalApplicabilityProven=true;
+   if(decision==='uncertain'){
+    decision='accepted';
+    if(coverage.status!=='procedure_complete')coverage={status:'turn_sufficient',gaps:[]};
+   }
+  }
+  onTrace?.({applicability,scope:review.scope,...(literalApplicabilityProven?{literalApplicabilityProven}:{}),...(requireComplete?{allFullDocumentsRead:fullEvidence,allFullDocumentsCited:fullCitations}:{})});
   if(decision!=='accepted'&&decision!=='accepted_partial'){
    const verdict=decision==='unresolved_conflict'?'conflict':decision==='uncertain'?'uncertain':'unsupported';
    const issue:GroundingReviewIssue=decision==='uncertain'?'other':decision;
@@ -433,8 +460,8 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   }
   // Never let a positive sufficiency verdict override an independently
   // negative applicability or scope decision, including partial responses.
-  if(review.applicability!=='applicable'||review.scope!=='matched'){
-   const verdict=review.applicability==='ambiguous'?'conflict':review.applicability==='uncertain'||review.scope==='uncertain'?'uncertain':'unsupported';
+  if(applicability!=='applicable'||review.scope!=='matched'){
+   const verdict=review.applicability==='ambiguous'?'conflict':applicability==='uncertain'||review.scope==='uncertain'?'uncertain':'unsupported';
    const issue:GroundingReviewIssue=verdict==='conflict'?'unresolved_conflict':verdict==='uncertain'?'other':'wrong_scope';
    onTrace?.({providerDecision:decision,providerVerdict:verdict,providerIssue:issue,coverage:'not_applicable'});
    return rejected(verdict==='conflict'?'conflicting_evidence':verdict==='uncertain'?'model_uncertain':'model_rejected',verdict,issue);

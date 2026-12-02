@@ -477,6 +477,34 @@ test('a guided turn is not blocked by a documented omission about future steps',
  assert.match(out.answer,/parte documentada/);
  assert.equal(out.progress?.pending?.question,'Conseguiu localizar o paciente fictício?');
 });
+test('a guided literal precondition is not blocked by applicability uncertainty',async()=>{
+ const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';
+ const doc=source('Impressora de etiquetas de laboratório',line,true);
+ const out=await respond(actor,randomUUID(),'Preciso configurar uma impressora de etiquetas de laboratório',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Configurar a impressora',coverage:'sufficient',units:[
+   {kind:'instruction',text:line,refs:[catalog(req)[0].spans[0].id]},
+   {kind:'question',text:'A impressora pertence ao laboratório de testes?',refs:[]}],progress:null}),
+  req=>assistant({coverageReview:{status:'not_assessed',gaps:[]},applicability:'uncertain',scope:'matched',decision:'uncertain',
+   unitReviews:Object.fromEntries(JSON.parse(req.messages[1].content).units.map((_:unknown,i:number)=>['u'+(i+1),'relevant']))})
+ ],callsOf()),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.progress?.pending?.question,'A impressora pertence ao laboratório de testes?');
+ assert.match(out.answer,/pertence ao laboratório de testes/);
+});
+test('a guided paraphrase is still blocked by applicability uncertainty',async()=>{
+ const doc=source('Impressora de etiquetas de laboratório','Antes da calibração, confirme que a impressora pertence ao laboratório de testes.',true);
+ const uncertain=(req:any)=>assistant({coverageReview:{status:'not_assessed',gaps:[]},applicability:'uncertain',scope:'matched',decision:'uncertain',
+  unitReviews:Object.fromEntries(JSON.parse(req.messages[1].content).units.map((_:unknown,i:number)=>['u'+(i+1),'relevant']))});
+ const paraphrase=(req:any)=>tool('compose_grounded_answer',{operation:'Configurar a impressora',coverage:'sufficient',units:[
+  {kind:'instruction',text:'Verifique se o equipamento está no ambiente correto.',refs:[catalog(req)[0].spans[0].id]},
+  {kind:'question',text:'O equipamento está no ambiente correto?',refs:[]}],progress:null});
+ const out=await respond(actor,randomUUID(),'Preciso configurar uma impressora de etiquetas de laboratório',[],scripted([
+  paraphrase,uncertain,paraphrase,uncertain
+ ],callsOf()),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'unsafe_answer');
+ assert.deepEqual(out.sources,[]);
+});
+function callsOf(){return [] as any[];}
 test('a guided result question persists the pending step even when the plan omits progress',async()=>{
  const doc=source('Telefone de laboratório','Configuração do telefone de laboratório.\n1. Consulte o IP no menu Status.\n2. Abra o IP no navegador.\n3. Autentique-se com suas credenciais autorizadas.\n4. Ative Account Active: YES.',true);
  const calls:any[]=[];
