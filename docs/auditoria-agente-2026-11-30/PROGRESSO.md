@@ -425,3 +425,14 @@ Conclusão: a rodada 9 é a mais próxima do gate (sem falha primária nem suple
 `test-results/support-eval-20261202-041155-670adf5-db92c7a2`: 3 primárias (impressora 1, Nimbo 1), 2 comportamentais (impressora 1–2), **0 suplementares**, configuração não aprovada por `structured-configuration:2:investigation_changed`. RAG e desafios aprovados. Custo US$ 0,038925.
 
 Acumulado: US$ 0,733400 de US$ 0,800 → **saldo US$ 0,066600**, insuficiente para nova rodada integral com margem (custo medido ~US$ 0,039). Conforme o §7.9, as chamadas pagas são interrompidas; nenhum merge é feito com o gate aberto.
+
+## Validação integral 12 e esgotamento do orçamento (SHA e16afcf)
+
+Última rodada paga autorizada pelo saldo: `test-results/support-eval-20261202-042005-e16afcf-29ad45d8`.
+
+- Resultado: 2 primárias (`printer-negative-progress:2 investigation_changed`, `printer-negative-progress:3 missing_expected_source`), 1 comportamental (`printer:2 missing_persisted_reported_outcome`), **0 suplementares**; configuração não aprovada por `structured-configuration:2:investigation_changed` (roteamento). RAG 90,83%/92,50%, segurança 20/20, desafios 10/10 e 12/12, implicação de configuração aprovada.
+- Custo US$ 0,039948. Acumulado **US$ 0,776232**; saldo **US$ 0,023768**.
+
+**Bloqueio registrado (orçamento esgotado):** o saldo restante é inferior ao custo medido de uma rodada integral (US$ 0,036–0,044). Conforme §7.9, nenhuma nova chamada paga será feita, o teto não será aumentado, o ledger não será reiniciado e não haverá merge com o gate aberto. O resíduo são falhas intermitentes de roteamento em três turnos; todas as classes determinísticas identificadas ao longo da missão estão fechadas com regressão.
+
+Saldo final: US$ 0,023768 de US$ 0,80 (97,0% do teto comprometido com 12 rodadas integrais e 9 direcionadas).
