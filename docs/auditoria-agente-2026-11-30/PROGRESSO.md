@@ -251,3 +251,13 @@ Execução `test-results/support-eval-20261202-005848-7fbd151-58bf7949` (ZIP hom
 - Financeiro: rodada US$ 0,044057; acumulado US$ 0,192425; reservas não reconciliadas US$ 0,0000032; saldo US$ 0,607575; 838 chamadas reconciliadas na rodada.
 
 Revisão técnica desta rodada: RAG, segurança de recuperação, desafios independentes e episódios de configuração estão aprovados; permanecem duas falhas comportamentais localizadas (persistência guiada na impressora e seleção de fonte/valor no turno 2 do Nimbo). Como o gate exige ausência de falhas comportamentais abertas, **o merge do PR #85 não foi autorizado nesta sessão**. Homologação humana continua pendente e adiada para pós-merge.
+
+## Experimento de calibração de aplicabilidade e bloqueio registrado
+
+Hipótese testada em `9671859`: uma condição documentada que o próprio usuário deve verificar é a etapa aplicável, e não um pré-requisito não estabelecido. Medição direcionada (`test-results/support-eval-20261202-010936-9671859-763fef2c`): a impressora passou a responder no turno 1 (antes abstenção por `model_uncertain` duas vezes), mas deixou de persistir a pergunta guiada e o conjunto Nimbo passou a abster por `entailment_rejected` em todos os turnos. Custo US$ 0,010256.
+
+Conclusão: a formulação de prompt desloca a falha entre episódios em vez de convergir; a causa estrutural é a ausência de uma regra determinística que obrigue o plano guiado a terminar em pergunta de progresso com vínculo persistido. O experimento foi revertido (`2c0e1f9`) para manter o candidato exatamente no SHA medido pela validação integral (`7fbd151`); nenhuma evidência foi descartada.
+
+Estado do gate: **bloqueado por falhas comportamentais abertas** em dois episódios (`printer-negative-progress`, `informal-intent-and-context-switch`). O orçamento permanece dentro do teto (acumulado US$ 0,202685; saldo US$ 0,597315). Não houve merge, deploy, alteração de produção, enfraquecimento de teste ou novo ledger.
+
+Próximo passo recomendado (fora desta sessão): definir em contrato a regra determinística de fechamento guiado — todo plano guiado deve terminar em pergunta de progresso vinculada ou ser reparado com uma única instrução de ação, sem entregar o roteiro completo — com regressões nos episódios de impressora e Nimbo antes de nova rodada paga.
