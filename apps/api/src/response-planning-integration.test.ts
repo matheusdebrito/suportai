@@ -513,6 +513,52 @@ test('a guided literal precondition is not blocked by applicability uncertainty'
  assert.equal(out.progress?.pending?.question,'A impressora pertence ao laboratório de testes?');
  assert.match(out.answer,/pertence ao laboratório de testes/);
 });
+test('guided literal units are not blocked by per-unit reviewer uncertainty',async()=>{
+ const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';
+ const doc=source('Impressora de etiquetas de laboratório',line,true);
+ const uncertain=(req:any)=>assistant({coverageReview:{status:'not_assessed',gaps:[]},applicability:'applicable',scope:'matched',decision:'uncertain',
+  unitReviews:Object.fromEntries(JSON.parse(req.messages[1].content).units.map((_:unknown,i:number)=>['u'+(i+1),'uncertain']))});
+ const out=await respond(actor,randomUUID(),'Preciso configurar uma impressora de etiquetas de laboratório',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Configurar a impressora',coverage:'sufficient',units:[
+   {kind:'instruction',text:line,refs:[catalog(req)[0].spans[0].id]},
+   {kind:'question',text:'Ela pertence ao laboratório de testes?',refs:[]}],progress:null}),
+  uncertain
+ ],callsOf()),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.progress?.pending?.question,'Ela pertence ao laboratório de testes?');
+ assert.match(out.answer,/pertence ao laboratório de testes/);
+});
+test('a guided paraphrase still loses to per-unit reviewer uncertainty',async()=>{
+ const doc=source('Impressora de etiquetas de laboratório','Antes da calibração, confirme que a impressora pertence ao laboratório de testes.',true);
+ const paraphrase=(req:any)=>tool('compose_grounded_answer',{operation:'Configurar a impressora',coverage:'sufficient',units:[
+  {kind:'instruction',text:'Verifique se o equipamento está no ambiente correto.',refs:[catalog(req)[0].spans[0].id]},
+  {kind:'question',text:'O equipamento está no ambiente correto?',refs:[]}],progress:null});
+ const uncertain=(req:any)=>assistant({coverageReview:{status:'not_assessed',gaps:[]},applicability:'applicable',scope:'matched',decision:'uncertain',
+  unitReviews:Object.fromEntries(JSON.parse(req.messages[1].content).units.map((_:unknown,i:number)=>['u'+(i+1),'uncertain']))});
+ const out=await respond(actor,randomUUID(),'Preciso configurar uma impressora de etiquetas de laboratório',[],scripted([
+  paraphrase,uncertain,paraphrase,uncertain
+ ],callsOf()),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'unsafe_answer');
+ assert.deepEqual(out.sources,[]);
+});
+test('the printer guided turns persist the step and the reported failure',async()=>{
+ const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';
+ const doc=source('Impressora de etiquetas de laboratório',line,true);
+ const pending={operation:'Configurar a impressora',instruction:line,question:'A impressora pertence ao laboratório de testes?',versionIds:[doc.versionId]};
+ const investigation={topic:'Configuração de impressora de etiquetas de laboratório',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],
+  sourceVersionIds:[doc.versionId],supportPreference:'guided' as const,progress:{pending,reports:[]}};
+ const out=await respond(actor,randomUUID(),'não consegui',[{role:'assistant',content:line+'\nA impressora pertence ao laboratório de testes?'}],
+  scripted([
+   req=>tool('compose_grounded_answer',{operation:'Configurar a impressora',coverage:'sufficient',units:[
+    {kind:'instruction',text:line,refs:[catalog(req)[0].spans[0].id]},
+    {kind:'question',text:'Confira o alinhamento da etiqueta, conseguiu?',refs:[]}],
+    progress:{previousResult:{outcome:'reported_failure',quote:'não consegui'},next:{instructionUnits:[1],questionUnit:2}}}),
+   req=>review(req)
+  ],callsOf()),async()=>[doc],{semantic:decision({mode:'inherit'}),investigation,continuesActiveSubject:true,executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.progress?.reports[0]?.outcome,'reported_failure');
+ assert.equal(out.progress?.pending?.question,'Confira o alinhamento da etiqueta, conseguiu?');
+});
 test('a guided paraphrase is still blocked by applicability uncertainty',async()=>{
  const doc=source('Impressora de etiquetas de laboratório','Antes da calibração, confirme que a impressora pertence ao laboratório de testes.',true);
  const uncertain=(req:any)=>assistant({coverageReview:{status:'not_assessed',gaps:[]},applicability:'uncertain',scope:'matched',decision:'uncertain',

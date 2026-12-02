@@ -6,7 +6,7 @@ import type {Source} from './retrieval.js';
 import {unsupportedNetworkLiterals,unsupportedNumbers,unsupportedConfigurationField} from './answer-evidence.js';
 import {safeProgressQuestion} from './support-dialogue.js';
 import {sameDocumentedStatement,literalComposition,type EntailmentUnit} from './grounding-entailment.js';
-import {plannedReviewFormat,parsePlannedCoverageReview,type CoverageReviewDiagnostic,type UnitReviewDiagnostic,type EvidenceSnapshot,type ResolvedResponsePlan,type PlannedReviewDecision,type PlannedReview} from './response-plan.js';
+import {plannedReviewFormat,parsePlannedCoverageReview,type CoverageReviewDiagnostic,type UnitReviewDiagnostic,type EvidenceSnapshot,type ResolvedResponsePlan,type PlannedReviewDecision,type PlannedReview,type PlannedUnit} from './response-plan.js';
 import {hasKnowledgeSecrets,safeKnowledgeSource} from './credential-policy.js';
 import {neutralQuestionCandidate} from './dialogue-review.js';
 import {orderKnowledgeEvidence,type KnowledgeSelection} from './knowledge-selection.js';
@@ -18,7 +18,7 @@ export type GroundingResult={verdict:'supported';answer:string;sources:Source[];
  {verdict:'unsupported'|'uncertain'|'conflict';reason:GroundingFailure;issue?:GroundingReviewIssue};
 export type LiteralIssue='unsupported_ip'|'unsupported_url'|'unsupported_number'|'unsupported_configuration_field'|'access_note_action_or_value'|'unsafe_source';
 export type LiteralDiagnostic={unit:number;issue:LiteralIssue};
-export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;coverageParseFailure?:string;coverageLocallyComplete?:boolean;coverageNormalized?:boolean;guidedOmissionDowngraded?:boolean;literalApplicabilityProven?:boolean;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
+export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;coverageParseFailure?:string;coverageLocallyComplete?:boolean;coverageNormalized?:boolean;guidedOmissionDowngraded?:boolean;literalApplicabilityProven?:boolean;literalUncertaintyProven?:boolean;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
 const rejected=(reason:GroundingFailure,verdict:'unsupported'|'uncertain'|'conflict'='unsupported',issue?:GroundingReviewIssue):GroundingResult=>({verdict,reason,...(issue&&issue!=='none'?{issue}:{})});
 type Passage={source:Source;text:string};
 const segmenter=new Intl.Segmenter('pt-BR',{granularity:'sentence'});
@@ -319,10 +319,21 @@ function normalizeCoverageText(value:string):string{
 function unitsAreLiteral(resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot):boolean{
  const facts=resolved.plan.units.filter(unit=>unit.kind!=='question');
  if(!facts.length)return false;
- return facts.every(unit=>{
-  const quotes=unit.refs.map(id=>snapshot.entries.get(id)?.quote).filter((quote):quote is string=>typeof quote==='string');
-  return quotes.length>0&&(quotes.some(quote=>sameDocumentedStatement(unit.text,quote))||literalComposition(unit.text,quotes));
- });
+ return facts.every(unit=>unitIsLiteral(unit,snapshot));
+}
+
+function unitIsLiteral(unit:PlannedUnit,snapshot:EvidenceSnapshot):boolean{
+ const quotes=unit.refs.map(id=>snapshot.entries.get(id)?.quote).filter((quote):quote is string=>typeof quote==='string');
+ return quotes.length>0&&(quotes.some(quote=>sameDocumentedStatement(unit.text,quote))||literalComposition(unit.text,quotes));
+}
+
+/** 1-based indexes of the factual units whose text is literal from their own
+ * cited spans, in guided service. */
+function literalUnitNumbers(resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot):number[]{
+ return resolved.plan.units
+  .map((unit,index)=>({unit,index}))
+  .filter(({unit})=>unit.kind!=='question'&&unitIsLiteral(unit,snapshot))
+  .map(({index})=>index+1);
 }
 
 /**
@@ -440,7 +451,8 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   // current spans is literal. An uncertainty about applicability cannot
   // override the source that literally instructs those words, so the server
   // resolves that single dimension by proof instead of abstaining.
-  const literalGuidedAnswer=!requireComplete&&unitsAreLiteral(resolved,snapshot);
+  const guidedService=reviewContext?.mode==='guided';
+  const literalGuidedAnswer=guidedService&&unitsAreLiteral(resolved,snapshot);
   let applicability=review.applicability;
   let literalApplicabilityProven=false;
   if(literalGuidedAnswer&&review.applicability==='uncertain'&&review.scope==='matched'){
@@ -451,7 +463,26 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
     if(coverage.status!=='procedure_complete')coverage={status:'turn_sufficient',gaps:[]};
    }
   }
-  onTrace?.({applicability,scope:review.scope,...(literalApplicabilityProven?{literalApplicabilityProven}:{}),...(requireComplete?{allFullDocumentsRead:fullEvidence,allFullDocumentsCited:fullCitations}:{})});
+  // Per-unit uncertainty about a verbatim documented sentence is resolved by
+  // the same literal proof. Other per-unit issues keep blocking, and a unit
+  // that paraphrases its citation still needs the independent reviewer.
+  const literalUnits=literalUnitNumbers(resolved,snapshot);
+  const closingQuestion=resolved.plan.units.length>0&&resolved.plan.units[resolved.plan.units.length-1]?.kind==='question'&&
+   !!resolved.plan.progress?.next?resolved.plan.units.length:0;
+  const resolvedUncertainty=guidedService&&(literalUnits.length>0||closingQuestion>0);
+  let literalUncertaintyProven=false;
+  if(resolvedUncertainty){
+   const ignorable=(unit:number)=>literalUnits.includes(unit)||unit===closingQuestion;
+   const unresolved=diagnostics.filter(diagnostic=>!(diagnostic.issue==='uncertain'&&ignorable(diagnostic.unit)));
+   if(unresolved.length===0&&diagnostics.length>0){
+    literalUncertaintyProven=true;
+    if(decision==='uncertain'&&applicability!=='inapplicable'&&review.scope==='matched'){
+     decision='accepted';
+     if(coverage.status!=='procedure_complete')coverage={status:'turn_sufficient',gaps:[]};
+    }
+   }
+  }
+  onTrace?.({applicability,scope:review.scope,...(literalApplicabilityProven?{literalApplicabilityProven}:{}),...(literalUncertaintyProven?{literalUncertaintyProven}:{}),...(requireComplete?{allFullDocumentsRead:fullEvidence,allFullDocumentsCited:fullCitations}:{})});
   if(decision!=='accepted'&&decision!=='accepted_partial'){
    const verdict=decision==='unresolved_conflict'?'conflict':decision==='uncertain'?'uncertain':'unsupported';
    const issue:GroundingReviewIssue=decision==='uncertain'?'other':decision;
@@ -471,9 +502,10 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   // An explicit complete request must restate every documented step, including
   // a step already reported in a guided turn; that repetition is justified and
   // is not a blocking unit review issue.
-  const blockingDiagnostics=requireComplete
-   ?diagnostics.filter(diagnostic=>diagnostic.issue!=='repeated_completed_step')
-   :diagnostics;
+  const blockingDiagnostics=diagnostics.filter(diagnostic=>
+   !(requireComplete&&diagnostic.issue==='repeated_completed_step')&&
+   !(guidedService&&diagnostic.issue==='uncertain'&&
+     (literalUnits.includes(diagnostic.unit)||diagnostic.unit===closingQuestion)));
   if(blockingDiagnostics.length){
    const issue=blockingDiagnostics.some(d=>d.issue==='invalid_question'||d.issue==='untracked_progress')?'invalid_question':blockingDiagnostics.some(d=>d.issue==='uncertain')?'model_uncertain':'model_rejected';
    const verdict=issue==='model_uncertain'?'uncertain':'unsupported';
