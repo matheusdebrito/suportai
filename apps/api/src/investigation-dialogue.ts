@@ -27,6 +27,22 @@ export function selectActiveInvestigation(messages:{role:string;content:string;i
  return null;
 }
 
+/** A short parameter/detail follow-up about the active system keeps the same
+ * investigation even when the semantic interpreter proposes a new topic. Only
+ * the explicit conjunction frame and a shared equipment/system name qualify;
+ * incidents, switch markers and a different system stay new. */
+export function continuesActiveSubjectFrame(subject:InvestigationSubject|undefined,message:string,topic:string|null):boolean{
+ if(!subject||!topic)return false;
+ if(!/^\s*e\b/i.test(message))return false;
+ if(switchSubject.test(message)||resumeSubject.test(message))return false;
+ if(/\b(?:não|nao|falhou|parou|erro|problema|defeito|travou|caiu|saiu|branco|quebrou|incidente|falha)\b/i.test(message))return false;
+ const normalized=normalize(topic);
+ return [subject.equipmentOrSystem,subject.topic].some(name=>{
+  const value=normalize(name??'');
+  return value.length>=3&&normalized.includes(value);
+ });
+}
+
 export function routeInvestigation(userMessage:string,subjects:InvestigationSubject[],activeId:string|null,lastAssistant?:string):Route|null{
   if(/(?:^|\n)\s*%PDF-/.test(userMessage))return null;
   const switching=switchSubject.exec(userMessage);
