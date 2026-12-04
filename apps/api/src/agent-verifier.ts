@@ -18,7 +18,7 @@ export type GroundingResult={verdict:'supported';answer:string;sources:Source[];
  {verdict:'unsupported'|'uncertain'|'conflict';reason:GroundingFailure;issue?:GroundingReviewIssue};
 export type LiteralIssue='unsupported_ip'|'unsupported_url'|'unsupported_number'|'unsupported_configuration_field'|'access_note_action_or_value'|'unsafe_source';
 export type LiteralDiagnostic={unit:number;issue:LiteralIssue};
-export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;coverageParseFailure?:string;literalDocumentCoverage?:boolean;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
+export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;coverageParseFailure?:string;coverageRetry?:'omission_already_present'|'guided_future_step_omission';literalDocumentCoverage?:boolean;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
 const rejected=(reason:GroundingFailure,verdict:'unsupported'|'uncertain'|'conflict'='unsupported',issue?:GroundingReviewIssue):GroundingResult=>({verdict,reason,...(issue&&issue!=='none'?{issue}:{})});
 type Passage={source:Source;text:string};
 const segmenter=new Intl.Segmenter('pt-BR',{granularity:'sentence'});
@@ -354,6 +354,23 @@ export function documentedContentFullyPresent(resolved:ResolvedResponsePlan,snap
   [...groups.values()].every(({content,units})=>normalizeCoverageText(content)===normalizeCoverageText(units.join('\n')));
 }
 
+/** A guided review cannot treat a later documented step as an omission of the
+ * current stage. Only a gap that is materially after every proposed instruction
+ * qualifies for the retry note; the reviewer still decides the new verdict. */
+function guidedFutureOmission(resolved:ResolvedResponsePlan,coverage:CoverageReviewDiagnostic,snapshot:EvidenceSnapshot):boolean{
+ if(coverage.status!=='documented_omission'||!coverage.gaps.length)return false;
+ const position=(ref:string)=>{
+  const entry=snapshot.entries.get(ref);if(!entry)return null;
+  const index=snapshot.catalog[entry.passage-1]?.spans.findIndex(span=>span.id===ref)??-1;
+  return index<0?null:{passage:entry.passage,index};
+ };
+ const proposed=resolved.plan.units.filter(unit=>unit.kind!=='question').flatMap(unit=>unit.refs.map(position).filter((item):item is NonNullable<typeof item>=>item!==null));
+ if(!proposed.length)return false;
+ const last=proposed.reduce((best,item)=>item.passage>best.passage||(item.passage===best.passage&&item.index>best.index)?item:best);
+ const gaps=coverage.gaps.map(gap=>gap.ref?position(gap.ref):null);
+ return gaps.length>0&&gaps.every(gap=>gap!==null&&(gap.passage>last.passage||(gap.passage===last.passage&&gap.index>last.index)));
+}
+
 export async function verifyPlannedGrounding(provider:OpenAI,question:string,resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot,
  local:ReturnType<typeof validatePlannedGrounding>,timeoutMs:number,maxTokens:number,
  onUsage:(usage:{prompt_tokens?:number|null;completion_tokens?:number|null}|undefined)=>void,context:string,requireComplete:boolean,onTrace?:(trace:VerificationTrace)=>void,previousProgress?:import('./investigation-progress.js').InvestigationProgress,nextProgress?:import('./investigation-progress.js').InvestigationProgress,reviewContext?:{mode:'direct'|'guided'|'adaptive'|'complete';repairReportedResult?:NonNullable<import('./investigation-progress.js').ProgressProposal['previousResult']>}):Promise<GroundingResult>{
@@ -371,23 +388,42 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
  // Include short lines omitted by indexing for full-document review.
  const evidence=snapshot.catalog.map((entry,index)=>entry.completeDocument?
   {...entry,passage:index+1,fullText:snapshot.passages[index].text}:{...entry,passage:index+1});
- const data=JSON.stringify({question,context:context.slice(0,9000),requireComplete,responseDepth:requireComplete?'complete':reviewContext?.mode??'adaptive',operation:resolved.plan.operation,proposedCoverage:resolved.plan.coverage,
-  citedVersionIds:resolved.versionIds,...(requireComplete?{allFullDocumentsRead:fullEvidence,allFullDocumentsCited:fullCitations}:{}),
+ const literalFullDocumentCoverage=requireComplete&&fullEvidence&&fullCitations&&documentedContentFullyPresent(resolved,snapshot);
+ const payloadBase={question,context:context.slice(0,9000),requireComplete,responseDepth:requireComplete?'complete':reviewContext?.mode??'adaptive',operation:resolved.plan.operation,proposedCoverage:resolved.plan.coverage,
+  citedVersionIds:resolved.versionIds,...(requireComplete?{allFullDocumentsRead:fullEvidence,allFullDocumentsCited:fullCitations,literalFullDocumentCoverage}:{}),
   units:resolved.plan.units,progress:resolved.plan.progress,previousProgress:previousProgress??null,nextProgress:nextProgress??null,
-  repairReportedResult:reviewContext?.repairReportedResult??null,evidence});
+  repairReportedResult:reviewContext?.repairReportedResult??null,evidence};
+ const reviewPayload=(note?:string)=>JSON.stringify({...payloadBase,...(note?{reviewNote:note}:{})});
  try{
-  const response=await provider.chat.completions.create({...chatModelParameters(configuredChatModel(),Math.min(maxTokens,480+8*resolved.plan.units.length),0),
-   response_format:format,messages:[{role:'system',content:system},{role:'user',content:data}]},
-   {...evalCall({timeout:timeoutMs,maxRetries:0,signal:AbortSignal.timeout(timeoutMs),evalOperation:'independent_review'})});
-  onUsage(response.usage);
-  const choice=response.choices[0];
-  if(choice?.message?.refusal)return rejected('model_refusal','uncertain');
-  if(choice?.finish_reason==='length'||choice?.finish_reason==='content_filter')return rejected('model_interrupted','uncertain');
-  let raw:unknown;
-  try{raw=JSON.parse(choice?.message?.content??'');}catch{return rejected('invalid_json','uncertain');}
-  let coverageParseFailure:string|undefined;
-  const parsed=parsePlannedCoverageReview(raw,resolved.plan.units.length,snapshot,requireComplete,fullEvidence,reason=>{coverageParseFailure=reason;});
-  if(!parsed){onTrace?.({localFailure:'schema_invalid',...(coverageParseFailure?{coverageParseFailure}:{})});return rejected('schema_invalid','uncertain');}
+  let parsed:NonNullable<ReturnType<typeof parsePlannedCoverageReview>>|null=null;
+  let retryNote:string|undefined;
+  for(let attempt=0;attempt<2;attempt++){
+   const response=await provider.chat.completions.create({...chatModelParameters(configuredChatModel(),Math.min(maxTokens,480+8*resolved.plan.units.length),0),
+    response_format:format,messages:[{role:'system',content:system},{role:'user',content:reviewPayload(retryNote)}]},
+    {...evalCall({timeout:timeoutMs,maxRetries:0,signal:AbortSignal.timeout(timeoutMs),evalOperation:'independent_review'})});
+   onUsage(response.usage);
+   const choice=response.choices[0];
+   if(choice?.message?.refusal)return rejected('model_refusal','uncertain');
+   if(choice?.finish_reason==='length'||choice?.finish_reason==='content_filter')return rejected('model_interrupted','uncertain');
+   let raw:unknown;
+   try{raw=JSON.parse(choice?.message?.content??'');}catch{return rejected('invalid_json','uncertain');}
+   let coverageParseFailure:string|undefined;
+   parsed=parsePlannedCoverageReview(raw,resolved.plan.units.length,snapshot,requireComplete,fullEvidence,reason=>{coverageParseFailure=reason;});
+   if(!parsed){onTrace?.({localFailure:'schema_invalid',...(coverageParseFailure?{coverageParseFailure}:{})});return rejected('schema_invalid','uncertain');}
+   const coverage=parsed.coverage;
+   const retryKind=attempt===0&&coverage?.status==='documented_omission'
+    ?(requireComplete&&literalFullDocumentCoverage?'omission_already_present'
+      :!requireComplete&&guidedFutureOmission(resolved,coverage,snapshot)?'guided_future_step_omission':null)
+    :null;
+   if(!retryKind)break;
+   // The review contradicts its own contract. Ask once more with the
+   // contradiction spelled out; never accept or relax the verdict locally.
+   onTrace?.({coverageRetry:retryKind});
+   retryNote=retryKind==='omission_already_present'
+    ?'A proposta reproduz literalmente todo o conteúdo do documento integral lido e citado. Não marque documented_omission para trecho já presente nem para etapa futura; se não houver conteúdo material ausente, reavalie como procedure_complete quando a solicitação for integral.'
+    :'Este é um atendimento guiado: etapas futuras não são lacuna. Avalie apenas a próxima ação e a pergunta efetivamente entregues; se estiverem suportadas, use turn_sufficient.';
+  }
+  if(!parsed)return rejected('schema_invalid','uncertain');
   const {review,diagnostics,coverage}=parsed;
   // A literal match is useful diagnostic evidence about textual coverage,
   // never authority to override a negative or uncertain semantic review.

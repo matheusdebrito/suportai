@@ -147,6 +147,55 @@ test('a guided multi-span rejection keeps the stage and preserves the reported r
  assert.match(out.answer,/Conseguiu concluir esta etapa\?/);
 });
 
+test('a complete review that omits already-present content is retried with the contradiction',async()=>{
+ const line='No portal Magnólia, abra o menu Registro e escolha a categoria Jade.';
+ const doc=source('Cadastro de categoria - portal Magnólia',line,true);
+ const calls:any[]=[];
+ const out=await respond(actor,randomUUID(),'Como cadastro a categoria no portal Magnólia? Me dê o procedimento inteiro.',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Cadastrar uma categoria no portal Magnólia',coverage:'sufficient',units:[
+   {kind:'instruction',text:line,refs:[catalog(req)[0].spans[0].id]}],progress:null}),
+  req=>assistant({coverageReview:{status:'documented_omission',gaps:[{kind:'action',ref:catalog(req)[0].spans[0].id,passage:null,quote:null}]},
+   applicability:'applicable',scope:'matched',decision:'missing_coverage',unitReviews:{u1:'relevant'}}),
+  req=>{
+   const data=JSON.parse(req.messages[1].content);
+   assert.match(String(data.reviewNote),/já presente|documento integral/i);
+   assert.equal(data.literalFullDocumentCoverage,true);
+   return review(req);
+  },
+  ()=>assistant({u1:'entailed'})
+ ],calls),async()=>[doc],{semantic:decision({mode:'complete'}),executeInterpretedLookup:true,budget:interpretedBudget(10),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.metrics?.completeProcedureVerified,true);
+ assert.match(out.answer,/Registro/);
+ assert.match(out.answer,/Jade/);
+});
+
+test('a guided review that treats a future step as an omission is retried with the guided contract',async()=>{
+ const doc=source('Telefone de laboratório','1. Consulte o IP no menu Status.\n2. Abra o IP no navegador.\n3. Autentique-se com suas credenciais autorizadas.\n4. Ative Account Active: YES.');
+ const question='Conseguiu localizar o IP no menu Status?';
+ const pending={operation:'Configurar o telefone',instruction:'Consulte o IP no menu Status.',question,versionIds:[doc.versionId]};
+ const investigation={topic:'Configuração de telefone de laboratório',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],
+  sourceVersionIds:[doc.versionId],supportPreference:'guided' as const,progress:{pending,reports:[]}};
+ const out=await respond(actor,randomUUID(),'sim',[{role:'assistant',content:question}],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Configurar o telefone',coverage:'sufficient',progress:{previousResult:{outcome:'reported_success',quote:'sim'},next:{instructionUnits:[1],questionUnit:2}},units:[
+   {kind:'instruction',text:'Abra o IP no navegador.',refs:[catalog(req)[0].spans[1].id]},
+   {kind:'question',text:'Conseguiu abrir a página do telefone no navegador?',refs:[]}]}),
+  req=>assistant({coverageReview:{status:'documented_omission',gaps:[{kind:'action',ref:catalog(req)[0].spans[2].id,passage:null,quote:null}]},
+   applicability:'applicable',scope:'matched',decision:'missing_coverage',unitReviews:{u1:'relevant',u2:'relevant'}}),
+  req=>{
+   const data=JSON.parse(req.messages[1].content);
+   assert.match(String(data.reviewNote),/guiado|etapas futuras/i);
+   return review(req);
+  },
+  ()=>assistant({u1:'entailed'})
+ ],[]),async()=>[doc],{semantic:decision({route:'existing',investigationId:randomUUID(),mode:'inherit',query:'configurar telefone de laboratório; abrir a página'}),
+  investigation,continuesActiveSubject:true,executeInterpretedLookup:true,budget:interpretedBudget(10),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.progress?.reports[0]?.outcome,'reported_success');
+ assert.equal(out.progress?.reports[0]?.quote,'sim');
+ assert.equal(out.progress?.reports[0]?.step.question,question);
+});
+
 test('complementary sources can be selected in a single proposal without guessing from rank',async()=>{
  const a=source('Preparação','Desligue o painel.'),b=source('Inspeção','Confira o indicador.');
  const model=scripted([req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',progress:null,units:[
@@ -492,7 +541,7 @@ test('a guided plan without the closing question receives the neutral one and is
  assert.equal(out.progress?.pending?.question,'Conseguiu concluir esta etapa?');
  assert.match(out.answer,/Conseguiu concluir esta etapa\?/);
 });
-test('LUNA-20: guided repair obtains an explicit sufficient review instead of downgrading a documented omission',async()=>{
+test('LUNA-20: a guided future-step omission is retried with the guided contract and explicitly accepted',async()=>{
  const doc=source('RIS','Pesquise o paciente fictício.\nAbra a engrenagem.\nSelecione Cadastro.',true);
  const calls:any[]=[];
  const out=await respond(actor,randomUUID(),'Preciso configurar o RIS',[],scripted([
@@ -502,17 +551,16 @@ test('LUNA-20: guided repair obtains an explicit sufficient review instead of do
   req=>assistant({coverageReview:{status:'documented_omission',gaps:[{kind:'action',ref:catalog(req)[0].spans[1].id,passage:null,quote:null}]},
    applicability:'applicable',scope:'matched',decision:'missing_coverage',unitReviews:{u1:'relevant',u2:'relevant'}}),
   req=>{
-   assert.match(JSON.stringify(req.messages),/documented_omission/);
-   return tool('compose_grounded_answer',{operation:'Habilitar alteração de guia',coverage:'sufficient',units:[
-    {kind:'instruction',text:'Pesquise o paciente fictício.',refs:['e1s1']},
-    {kind:'question',text:'Conseguiu localizar o paciente fictício?',refs:[]}],progress:null});
+   const data=JSON.parse(req.messages[1].content);
+   assert.match(String(data.reviewNote),/guiado|etapas futuras/i);
+   return review(req);
   },
-  req=>review(req)
+  ()=>assistant({u1:'entailed'})
  ],calls),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(out.metrics?.stopReason,'answered');
  assert.match(out.answer,/Pesquise o paciente fictício/);
  assert.doesNotMatch(out.answer,/parte documentada|Abra a engrenagem/);
- assert.equal(out.metrics?.plannedResponseRejections,1);
+ assert.equal(out.metrics?.plannedResponseRejections,0);
  assert.equal(out.progress?.pending?.question,'Conseguiu localizar o paciente fictício?');
 });
 test('an order rejection is rebuilt from the literal documented sentences and reviewed again',async()=>{
