@@ -77,6 +77,7 @@ function literalUnitRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceSnaps
  options:{guided?:boolean;previousResult?:NonNullable<import('./investigation-progress.js').ProgressProposal['previousResult']>|null}={}):
  {operation:string;coverage:ResponsePlan['coverage'];units:PlannedUnit[];progress:import('./investigation-progress.js').ProgressProposal|null}|null{
  const rebuildable=new Set(['invented_order','unsupported','unsupported_scope','insufficient_reference','uncertain']);
+ const prerequisite=/^(?:antes de|antes da|antes do|somente|apenas se|caso|se)\b/i;
  const located=(ref:string)=>{
   const entry=snapshot.entries.get(ref);if(!entry)return null;
   const catalog=snapshot.catalog[entry.passage-1];
@@ -88,6 +89,7 @@ function literalUnitRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceSnaps
  const strip=(value:string)=>value.replace(/^(?:\d+[.)]|[-*+])\s+/,'').replace(/^\[[ xX]\]\s+/,'').trim();
  let changed=false;
  let multiStep=false;
+ let conditionPrepended=false;
  const units:PlannedUnit[]=[];
  resolved.plan.units.forEach((unit,index)=>{
   const diagnostic=diagnostics.find(d=>d.unit===index+1);
@@ -98,6 +100,22 @@ function literalUnitRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceSnaps
   const spans=ordered.filter((item):item is NonNullable<typeof item>=>item!==null);
   if(spans.length!==unit.refs.length||spans.some(item=>item.historical)){units.push(unit);return;}
   spans.sort((a,b)=>a.passage-b.passage||a.index-b.index);
+  if(options.guided&&!conditionPrepended&&index===0&&!options.previousResult){
+   // A guided first stage must not skip a documented precondition. If the
+   // rejected proposal starts after a prerequisite in the same passage, put
+   // the literal condition before the actions and close with a neutral
+   // question; the new plan is still independently reviewed.
+   const catalog=snapshot.catalog[spans[0].passage-1];
+   const condition=catalog?.spans.slice(0,spans[0].index).reverse()
+    .find(span=>prerequisite.test(span.text.trim())&&!resolved.plan.units.some(unit=>unit.refs.includes(span.id)));
+   if(condition){
+    const conditionText=strip(condition.text);
+    if(conditionText&&conditionText.length<=700&&!/[\r\n]/.test(conditionText)){
+     units.push({kind:'instruction',text:conditionText,refs:[condition.id]});
+     conditionPrepended=true;
+    }
+   }
+  }
   if(options.guided&&spans.length>1){
    // A guided stage may legitimately contain two documented actions. If the
    // user is reporting the previous stage, the closing question must cover the
@@ -111,7 +129,7 @@ function literalUnitRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceSnaps
   units.push({kind:unit.kind,text,refs:spans.map(item=>snapshot.catalog[item.passage-1].spans[item.index].id)});
  });
  if(!changed)return null;
- if(multiStep&&options.guided&&options.previousResult){
+ if((multiStep&&options.guided&&options.previousResult)||conditionPrepended){
   const last=units[units.length-1];
   if(last?.kind==='question')units[units.length-1]={...last,text:'Conseguiu concluir esta etapa?'};
  }

@@ -217,6 +217,31 @@ test('an invalid coverage contract is retried once with the exact schema instead
  assert.match(out.answer,/Consulte o IP do telefone no menu Status/);
 });
 
+test('a guided rebuild prepends a documented precondition instead of skipping it',async()=>{
+ const article='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.\n# Etapa inicial\n1. Confira o alinhamento da etiqueta.\n2. Feche a tampa.\n# Calibração\n3. Pressione Feed.\n4. Confirme se a etiqueta avançou.';
+ const doc=source('Impressora de etiquetas de laboratório',article);
+ const out=await respond(actor,randomUUID(),'Preciso configurar uma impressora de etiquetas de laboratório',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Configurar a impressora',coverage:'partial',units:[
+   {kind:'instruction',text:'Confira o alinhamento da etiqueta e feche a tampa.',refs:[catalog(req)[0].spans[2].id,catalog(req)[0].spans[3].id]},
+   {kind:'question',text:'A etiqueta está alinhada e a tampa está fechada?',refs:[]}],
+   progress:{previousResult:null,next:{instructionUnits:[1],questionUnit:2}}}),
+  req=>assistant({coverageReview:{status:'not_assessed',gaps:[]},applicability:'uncertain',scope:'matched',
+   decision:'uncertain',unitReviews:{u1:'uncertain',u2:'uncertain'}}),
+  req=>{
+   const units=JSON.parse(req.messages[1].content).units as {kind:string;text:string}[];
+   assert.ok(units.some(unit=>unit.text.includes('Antes da calibração')));
+   assert.ok(units.some(unit=>unit.text.includes('Confira o alinhamento')));
+   assert.equal(units.at(-1)?.text,'Conseguiu concluir esta etapa?');
+   return review(req);
+  },
+  ()=>assistant({u1:'entailed',u2:'entailed',u3:'entailed'})
+ ],[]),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(10),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.ok(out.progress?.pending);
+ assert.match(out.answer,/Antes da calibração/);
+ assert.match(out.answer,/Conseguiu concluir esta etapa\?/);
+});
+
 test('complementary sources can be selected in a single proposal without guessing from rank',async()=>{
  const a=source('Preparação','Desligue o painel.'),b=source('Inspeção','Confira o indicador.');
  const model=scripted([req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',progress:null,units:[
