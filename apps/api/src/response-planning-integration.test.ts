@@ -243,6 +243,31 @@ test('a guided rebuild prepends a documented precondition instead of skipping it
  assert.match(out.answer,/Conseguiu concluir esta etapa\?/);
 });
 
+test('a guided condition gap is repaired by asking only the condition',async()=>{
+ const article='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.\n# Etapa inicial\n1. Confira o alinhamento da etiqueta.\n2. Feche a tampa.\n# Calibração\n3. Pressione Feed.\n4. Confirme se a etiqueta avançou.';
+ const doc=source('Impressora de etiquetas de laboratório',article);
+ const out=await respond(actor,randomUUID(),'Preciso configurar uma impressora de etiquetas de laboratório',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Configurar a impressora',coverage:'sufficient',units:[
+   {kind:'instruction',text:'Confira o alinhamento da etiqueta e feche a tampa.',refs:[catalog(req)[0].spans[2].id,catalog(req)[0].spans[3].id]},
+   {kind:'question',text:'Conseguiu conferir o alinhamento e fechar a tampa?',refs:[]}],
+   progress:{previousResult:null,next:{instructionUnits:[1],questionUnit:2}}}),
+  req=>assistant({coverageReview:{status:'documented_omission',gaps:[{kind:'condition',ref:catalog(req)[0].spans[0].id,passage:null,quote:null}]},
+   applicability:'uncertain',scope:'matched',decision:'missing_coverage',unitReviews:{u1:'relevant',u2:'relevant'}}),
+  req=>{
+   const units=JSON.parse(req.messages[1].content).units as {kind:string;text:string}[];
+   assert.equal(units.length,2);
+   assert.match(units[0].text,/Antes da calibração/);
+   assert.equal(units.at(-1)?.text,'Conseguiu concluir esta etapa?');
+   return review(req);
+  },
+  ()=>assistant({u1:'entailed'})
+ ],[]),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(10),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.ok(out.progress?.pending);
+ assert.match(out.answer,/Antes da calibração/);
+ assert.doesNotMatch(out.answer,/Confira o alinhamento/);
+});
+
 test('complementary sources can be selected in a single proposal without guessing from rank',async()=>{
  const a=source('Preparação','Desligue o painel.'),b=source('Inspeção','Confira o indicador.');
  const model=scripted([req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',progress:null,units:[

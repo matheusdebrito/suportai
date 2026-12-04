@@ -704,6 +704,21 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
              const rebuilt=literalGapCompletion(proposed!,reviewSnapshot,reviewDimensions.coverageReview.gaps??[]);
              if(rebuilt){literalRebuildAttempted=true;literalRebuild=rebuilt;rejectedPlanFingerprint=undefined;}
             }
+            if(!requireComplete&&preference==='guided'&&failure==='incomplete_procedure'&&!literalRebuildAttempted&&
+               reviewDimensions?.coverageReview?.status==='documented_omission'){
+             // The reviewer identified a condition the guided stage skipped. Ask
+             // only that condition; do not let the generator expand the whole
+             // procedure into the same turn.
+             const gap=(reviewDimensions.coverageReview.gaps??[]).find(item=>item.ref&&['condition','prerequisite'].includes(item.kind));
+             const entry=gap?.ref?reviewSnapshot.entries.get(gap.ref):undefined;
+             const text=entry?entry.quote.replace(/^(?:\d+[.)]|[-*+])\s+/,'').replace(/^\[[ xX]\]\s+/,'').trim():'';
+             if(gap?.ref&&entry&&text&&text.length<=700&&!/[\r\n]/.test(text)){
+              literalRebuildAttempted=true;rejectedPlanFingerprint=undefined;
+              literalRebuild={operation:proposed!.plan.operation,coverage:'sufficient',units:[
+               {kind:'instruction',text,refs:[gap.ref]},
+               {kind:'question',text:'Conseguiu concluir esta etapa?',refs:[]}],progress:null};
+             }
+            }
             const rejectionDiagnostics=[...lastEntailmentDiagnostics,...unitReviewRepair];
             const globalLiteralRebuild=(failure==='model_rejected'||failure==='model_uncertain')&&!rejectionDiagnostics.length;
             const rebuildInput=globalLiteralRebuild?proposed!.plan.units.map((unit,index)=>({unit:index+1,issue:'uncertain'}))
