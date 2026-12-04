@@ -229,16 +229,17 @@ test('a guided rebuild prepends a documented precondition instead of skipping it
    decision:'uncertain',unitReviews:{u1:'uncertain',u2:'uncertain'}}),
   req=>{
    const units=JSON.parse(req.messages[1].content).units as {kind:string;text:string}[];
-   assert.ok(units.some(unit=>unit.text.includes('Antes da calibração')));
-   assert.ok(units.some(unit=>unit.text.includes('Confira o alinhamento')));
+   assert.equal(units.length,2);
+   assert.match(units[0].text,/Antes da calibração/);
    assert.equal(units.at(-1)?.text,'Conseguiu concluir esta etapa?');
    return review(req);
   },
-  ()=>assistant({u1:'entailed',u2:'entailed',u3:'entailed'})
+  ()=>assistant({u1:'entailed'})
  ],[]),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(10),verifyEvidence:true});
  assert.equal(out.metrics?.stopReason,'answered');
  assert.ok(out.progress?.pending);
  assert.match(out.answer,/Antes da calibração/);
+ assert.doesNotMatch(out.answer,/Confira o alinhamento/);
  assert.match(out.answer,/Conseguiu concluir esta etapa\?/);
 });
 
