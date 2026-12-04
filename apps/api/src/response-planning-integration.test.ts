@@ -826,7 +826,7 @@ test('a short negative reply may be a question-only guided turn and still persis
  assert.equal(out.metrics?.stopReason,'answered');
  assert.equal(out.progress?.reports[0]?.outcome,'reported_failure');
  assert.equal(out.progress?.reports[0]?.quote,'não consegui');
- assert.equal(out.progress?.pending ?? null,null);
+ assert.ok(out.progress?.pending);
 });
 test('a rejected paraphrase is rebuilt from its cited span in guided service',async()=>{
  const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';
