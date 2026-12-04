@@ -206,7 +206,7 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
   units.push(unit);unitKinds.push(kind);claims.push({unit:i+1,kind:literal||kind==='instruction'?'current':kind,refs});
   answer+=(i?'\n':'')+unit.text;offsets.push({text:unit.text,end:answer.length});
  }
- if(!facts)return fail('no_supported_claim');
+ if(!facts&&!(options.guided&&questionUnit&&parsedProgress?.previousResult))return fail('no_supported_claim');
  // Guided service ends with the next action and one concrete question about
  // its result. A guided answer without that question cannot persist the pending
  // step, so the user has nothing to report and the investigation loses its

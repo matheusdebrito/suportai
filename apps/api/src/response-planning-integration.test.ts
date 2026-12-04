@@ -171,7 +171,7 @@ test('a guided multi-span rejection keeps the stage and preserves the reported r
   req=>review(req),
   ()=>assistant({u1:'unsupported'}),
   req=>{
-   const units=JSON.parse(req.messages[1].content).units as {kind:string;text:string}[];
+   const units=JSON.parse(req.messages[1].content).units as {kind:string;text:string;condition?:boolean}[];
    assert.ok(units.some(unit=>unit.text.includes('Autentique-se com suas credenciais autorizadas.')));
    assert.ok(units.some(unit=>unit.text.includes('Ative Account Active: YES.')));
    assert.equal(units.at(-1)?.kind,'question');
@@ -271,7 +271,7 @@ test('a guided rebuild prepends a documented precondition instead of skipping it
   req=>assistant({coverageReview:{status:'not_assessed',gaps:[]},applicability:'uncertain',scope:'matched',
    decision:'uncertain',unitReviews:{u1:'uncertain',u2:'uncertain'}}),
   req=>{
-   const units=JSON.parse(req.messages[1].content).units as {kind:string;text:string}[];
+   const units=JSON.parse(req.messages[1].content).units as {kind:string;text:string;condition?:boolean}[];
    assert.equal(units.length,2);
    assert.match(units[0].text,/Antes da calibração/);
    assert.equal(units[0].condition,true);
@@ -298,7 +298,7 @@ test('a guided condition gap is repaired by asking only the condition',async()=>
   req=>assistant({coverageReview:{status:'documented_omission',gaps:[{kind:'condition',ref:catalog(req)[0].spans[0].id,passage:null,quote:null}]},
    applicability:'uncertain',scope:'matched',decision:'missing_coverage',unitReviews:{u1:'relevant',u2:'relevant'}}),
   req=>{
-   const units=JSON.parse(req.messages[1].content).units as {kind:string;text:string}[];
+   const units=JSON.parse(req.messages[1].content).units as {kind:string;text:string;condition?:boolean}[];
    assert.equal(units.length,2);
    assert.match(units[0].text,/Antes da calibração/);
    assert.equal(units[0].condition,true);
@@ -787,6 +787,25 @@ test('a short negative reply is bound to the pending step even without a model r
  assert.equal(out.metrics?.stopReason,'answered');
  assert.equal(out.progress?.reports[0]?.outcome,'reported_failure');
  assert.equal(out.progress?.reports[0]?.quote,'não consegui');
+});
+test('a short negative reply may be a question-only guided turn and still persist the report',async()=>{
+ const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';
+ const doc=source('Impressora de etiquetas de laboratório',line,true);
+ const pending={operation:'Configurar a impressora',instruction:line,question:'A impressora pertence ao laboratório de testes?',versionIds:[doc.versionId]};
+ const investigation={topic:'Configuração de impressora de etiquetas de laboratório',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],
+  sourceVersionIds:[doc.versionId],supportPreference:'guided' as const,progress:{pending,reports:[]}};
+ const out=await respond(actor,randomUUID(),'não consegui',[{role:'assistant',content:line+'\nA impressora pertence ao laboratório de testes?'}],
+  scripted([
+   req=>tool('compose_grounded_answer',{operation:'Configurar a impressora',coverage:'sufficient',units:[
+    {kind:'question',text:'O que aconteceu ao conferir a impressora?',refs:[]}],
+    progress:{previousResult:{outcome:'reported_failure',quote:'não consegui'},next:null}}),
+   req=>review(req),
+   ()=>assistant({u1:'entailed'})
+  ],[]),async()=>[doc],{semantic:decision({mode:'inherit'}),investigation,continuesActiveSubject:true,executeInterpretedLookup:true,budget:interpretedBudget(10),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.progress?.reports[0]?.outcome,'reported_failure');
+ assert.equal(out.progress?.reports[0]?.quote,'não consegui');
+ assert.equal(out.progress?.pending ?? null,null);
 });
 test('a rejected paraphrase is rebuilt from its cited span in guided service',async()=>{
  const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';
