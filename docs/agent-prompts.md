@@ -48,3 +48,7 @@ O contrato fixo passa a `suportai-prompts-v3`; continuam 12 templates. A composi
 ## Revisão v6 — condição prévia como etapa guiada
 
 `suportai-prompts-v6` mantém o contrato de revisão `planned_grounding_review_v5` e acrescenta ao revisor uma regra de progresso: quando a próxima etapa documentada é a confirmação de uma condição/pré-requisito, ela é a etapa atual — `applicability: applicable` e a pergunta sobre ela é progresso válido; não marcar `untracked_progress` nem exigir a ação dependente no mesmo turno. A decisão continua independente; o servidor apenas deixa de tratar a condição como pergunta não rastreada. Relatórios v5 permanecem históricos e não são comparáveis como v6.
+
+## Revisão v7 — condição da etapa atual versus etapa posterior
+
+`suportai-prompts-v7` corrige o escopo temporal da regra anterior: uma condição que nomeia uma etapa posterior (“antes da calibração”, “ao final”, “depois de”) pertence àquela etapa, não à etapa inicial. O revisor não deve exigir essa condição nem marcar a etapa inicial como incerta por causa dela. A mudança é geral, baseada no texto documental, e não em equipamento ou fixture.
