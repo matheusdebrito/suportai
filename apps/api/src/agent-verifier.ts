@@ -319,11 +319,9 @@ export function validatePlannedGrounding(resolved:ResolvedResponsePlan,snapshot:
  // classifies it as a clarification; the independent reviewer still must judge
  // the report and the question, so do not reject it before that review.
  const progressOnly=resolved.plan.units.length>0&&resolved.plan.units.every(unit=>unit.kind==='question')&&Boolean(resolved.plan.progress?.previousResult);
- if(result.verdict!=='supported'){
-  if(progressOnly&&result.clarification)return {result:{verdict:'supported',answer:resolved.answer,sources:[]},entailmentUnits:[]};
-  return {result,entailmentUnits:[],...(literalDiagnostic?{literalDiagnostic}:{})};
- }
- if(!progressOnly&&(result.unsupportedUnits||result.clarification))return fail('model_rejected');
+ if(result.verdict!=='supported')return {result,entailmentUnits:[],...(literalDiagnostic?{literalDiagnostic}:{})};
+ if(progressOnly&&!result.unsupportedUnits)return {result,entailmentUnits};
+ if(result.unsupportedUnits||result.clarification)return fail('model_rejected');
  // Applicability and sufficiency are semantic decisions. Full-document
  // provenance is checked only when the independent review approves a complete procedure.
  return {result,entailmentUnits};
