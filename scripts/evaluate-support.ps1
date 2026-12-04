@@ -15,11 +15,31 @@ param(
     [string]$ChatModel = '',
     [string]$TargetEpisodes = '',
     [ValidateRange(1,3)][int]$Rounds = 1,
-    [switch]$Deterministic
+    [switch]$Deterministic,
+    [double]$MaxBudgetUsd = 1.00,
+    [string]$CycleId = ''
 )
 $ErrorActionPreference = 'Stop'
 # Native nonzero exit codes are handled explicitly, including on PowerShell 7.
 $PSNativeCommandUseErrorActionPreference = $false
+# Financial model: each evaluation cycle has its own explicit ceiling. The
+# historical mission ledger is not read, extended or summed into this budget.
+if (-not ($MaxBudgetUsd -gt 0) -or $MaxBudgetUsd -gt 1.10) {
+    Write-Host 'Orcamento invalido. Use -MaxBudgetUsd entre 0.000001 e 1.10 (teto do ciclo).'
+    exit 2
+}
+$budgetNanoUsd = [int64][math]::Round([decimal]$MaxBudgetUsd * 1000000000)
+if ($budgetNanoUsd -lt 1 -or $budgetNanoUsd -gt 1100000000) {
+    Write-Host 'Orcamento invalido em nanodolares.'
+    exit 2
+}
+if ($CycleId -and $CycleId -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$') {
+    Write-Host 'CycleId invalido. Use 3 a 80 caracteres alfanumericos, ponto, hifen ou sublinhado.'
+    exit 2
+}
+if (-not $CycleId) {
+    $CycleId = 'cycle-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8)
+}
 if (($TargetEpisodes -and ($DatabaseSmoke -or $ConversationOnly -or $BaselineReport)) -or (-not $TargetEpisodes -and $Rounds -ne 1)) {
     Write-Host 'Use -TargetEpisodes com -ApproveExternalAI, sem -ConversationOnly, -DatabaseSmoke ou -BaselineReport. -Rounds (1 a 3) e exclusivo do modo direcionado.'
     exit 2
@@ -36,6 +56,8 @@ if (-not $ApproveExternalAI -and -not $DatabaseSmoke) {
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $containerId = $null
 $reportDir = $null
+$ledgerPath = $null
+$cycleDir = $null
 $apiKey = $null
 $dbPassword = $null
 $savedEnv = @{}
@@ -45,6 +67,8 @@ $summary = [ordered]@{
     commit = $null
     chatModel = $(if ($ChatModel) { $ChatModel } elseif ($env:OPENAI_CHAT_MODEL) { $env:OPENAI_CHAT_MODEL } else { 'gpt-6-luna' })
     embeddingModel = 'text-embedding-3-small'
+    budgetCycleId = $CycleId
+    maxBudgetNanoUsd = $budgetNanoUsd
     stages = [ordered]@{}
     coverage = $null
     rag = $null
@@ -201,10 +225,27 @@ try {
     $reportDir = Join-Path (Join-Path $root 'test-results') "$reportPrefix-$runId"
     New-Item -ItemType Directory -Path $reportDir | Out-Null
     $containerName = "suportai-eval-$runId"
-    # The mission ledger lives outside the repository and is independent from
-    # the branch, the session and the process that created it.
-    $ledgerDir = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'suportai-eval' } else { Join-Path $HOME '.suportai-eval' }
-    $ledgerPath = Join-Path $ledgerDir 'eval-spend-ledger.json'
+    # The budget belongs to the evaluation cycle, not to the repository, the
+    # branch or a historical mission. It is created explicitly, reused only
+    # when the same -CycleId is supplied, and archived with the final reports.
+    $cycleDir = Join-Path (Join-Path $root 'test-results') "eval-cycle-$CycleId"
+    $ledgerPath = Join-Path $cycleDir 'eval-spend-ledger.json'
+    $cycleMissionId = "suportai-eval-$CycleId"
+    if (-not $DatabaseSmoke) {
+        New-Item -ItemType Directory -Path $cycleDir -Force | Out-Null
+        $summary.financial = [ordered]@{
+            scope = 'cycle'
+            cycleId = $CycleId
+            missionId = $cycleMissionId
+            budgetUsd = $MaxBudgetUsd
+            ledger = ("test-results/eval-cycle-{0}/eval-spend-ledger.json" -f $CycleId)
+            maxBudgetNanoUsd = $budgetNanoUsd
+            minimumReserveNanoUsd = $null
+            statusAtStart = $null
+            statusAtEnd = $null
+            archivedLedger = $null
+        }
+    }
 
     if (-not $SkipInstall) {
         Write-Host '1/5 - Instalando dependencias do lockfile...'
@@ -283,7 +324,8 @@ try {
         RAG_RERANK_LEXICAL_MINIMUM = '0'
         EVAL_SPEND_GUARD = 'true'
         EVAL_SPEND_LEDGER = $ledgerPath
-        EVAL_SPEND_MISSION_ID = 'suportai-estabilizacao-luna-2026-12'
+        EVAL_SPEND_MISSION_ID = $cycleMissionId
+        EVAL_SPEND_LIMIT_NANO_USD = "$budgetNanoUsd"
         EVAL_CALL_SHA = $commit
         EVAL_CALL_SCENARIO = $summary.mode
         EVAL_GENERATION_TEMPERATURE = $(if ($Deterministic) { '0' } else { '' })
@@ -298,24 +340,31 @@ try {
     Set-EvalEnv 'TEST_DATABASE_URL' "$baseUrl/suportai_eval"
 
     if (-not $DatabaseSmoke) {
+        # The cycle ledger is explicit and disposable. It starts empty for a new
+        # -CycleId and is reused only when the same identifier is supplied.
+        $statusAtStartPath = Join-Path $reportDir 'ledger-status-start.json'
+        if (-not (Test-Path -LiteralPath $ledgerPath -PathType Leaf)) {
+            $init = Invoke-EvalBudget @('--init-mission', '--status-file', $statusAtStartPath) 'budget-init.log'
+            if ($init.Code -ne 0) {
+                throw "Nao foi possivel criar o orcamento do ciclo (codigo $($init.Code)). Nenhuma chamada paga foi executada; consulte budget-init.log."
+            }
+        }
         # Refuse to start a paid stage when the remaining balance cannot cover a
         # conservative reserve for the whole mode. Per-call reservations still
         # apply to every physical request during the run.
         $minReserve = if ($TargetEpisodes) { 20000000 } elseif ($ConversationOnly) { 60000000 } else { 60000000 }
         if ($env:EVAL_MIN_RESERVE_NANO_USD -match '^[0-9]+$') { $minReserve = [int64]$env:EVAL_MIN_RESERVE_NANO_USD }
-        $statusAtStartPath = Join-Path $reportDir 'ledger-status-start.json'
         $budget = Invoke-EvalBudget @('--assert-reserve', "$minReserve", '--status-file', $statusAtStartPath) 'budget-preflight.log'
         if ($budget.Code -ne 0) {
             throw "Controle financeiro bloqueou a avaliacao (codigo $($budget.Code)). Nenhuma chamada paga foi executada; consulte budget-preflight.log."
         }
-        $statusAtStart = if (Test-Path -LiteralPath $statusAtStartPath -PathType Leaf) { Get-Content -LiteralPath $statusAtStartPath -Raw | ConvertFrom-Json } else { $null }
-        $summary.financial = [ordered]@{
-            ledger = 'eval-spend-ledger.json (estado local privado, fora do repositorio)'
-            minimumReserveNanoUsd = $minReserve
-            statusAtStart = $statusAtStart
-            statusAtEnd = $null
+        if (-not (Test-Path -LiteralPath $statusAtStartPath -PathType Leaf)) {
+            throw 'O controle financeiro nao gravou o status inicial do ciclo.'
         }
-        Write-Host ("Controle financeiro: saldo disponivel {0:N6} USD; reserva minima {1:N6} USD." -f (([double]$statusAtStart.availableNanoUsd) / 1000000000), ($minReserve / 1000000000))
+        $statusAtStart = Get-Content -LiteralPath $statusAtStartPath -Raw | ConvertFrom-Json
+        $summary.financial.minimumReserveNanoUsd = $minReserve
+        $summary.financial.statusAtStart = $statusAtStart
+        Write-Host ("Controle financeiro do ciclo {0}: teto {1:N6} USD; saldo disponivel {2:N6} USD; reserva minima {3:N6} USD." -f $CycleId, ($budgetNanoUsd / 1000000000), (([double]$statusAtStart.availableNanoUsd) / 1000000000), ($minReserve / 1000000000))
     }
 
     if ($DatabaseSmoke) {
@@ -504,6 +553,26 @@ try {
             $exitCode = 1
         }
     }
+    # The cycle status and its archive must be captured while the evaluation
+    # environment is still active; restoring process variables first would make
+    # the CLI point at the wrong (or a default) ledger.
+    if ($reportDir -and (Test-Path -LiteralPath $reportDir -PathType Container) -and $null -ne $summary.financial) {
+        $statusAtEndPath = Join-Path $reportDir 'ledger-status-end.json'
+        $finalBudget = Invoke-EvalBudget @('--status', '--status-file', $statusAtEndPath) 'budget-final.log'
+        if ($finalBudget.Code -eq 0 -and (Test-Path -LiteralPath $statusAtEndPath -PathType Leaf)) {
+            $summary.financial.statusAtEnd = (Get-Content -LiteralPath $statusAtEndPath -Raw | ConvertFrom-Json)
+        } else {
+            $summary.financial.statusAtEnd = 'unavailable'
+        }
+        if ($ledgerPath -and (Test-Path -LiteralPath $ledgerPath -PathType Leaf)) {
+            $archivedLedger = Join-Path $reportDir 'cycle-eval-spend-ledger.json'
+            Copy-Item -LiteralPath $ledgerPath -Destination $archivedLedger -Force
+            $summary.financial.archivedLedger = 'cycle-eval-spend-ledger.json'
+            if (Test-Path -LiteralPath ($ledgerPath + '.anchor') -PathType Leaf) {
+                Copy-Item -LiteralPath ($ledgerPath + '.anchor') -Destination (Join-Path $reportDir 'cycle-eval-spend-ledger.json.anchor') -Force
+            }
+        }
+    }
     foreach ($name in $savedEnv.Keys) {
         [Environment]::SetEnvironmentVariable($name, $savedEnv[$name], 'Process')
     }
@@ -511,15 +580,6 @@ try {
     $dbPassword = $null
     Pop-Location
     if ($reportDir -and (Test-Path -LiteralPath $reportDir -PathType Container)) {
-        if ($null -ne $summary.financial) {
-            $statusAtEndPath = Join-Path $reportDir 'ledger-status-end.json'
-            $finalBudget = Invoke-EvalBudget @('--status', '--status-file', $statusAtEndPath) 'budget-final.log'
-            if ($finalBudget.Code -eq 0 -and (Test-Path -LiteralPath $statusAtEndPath -PathType Leaf)) {
-                $summary.financial.statusAtEnd = (Get-Content -LiteralPath $statusAtEndPath -Raw | ConvertFrom-Json)
-            } else {
-                $summary.financial.statusAtEnd = 'unavailable'
-            }
-        }
         $summary.finishedAtUtc = [DateTime]::UtcNow.ToString('o')
         $summary | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $reportDir 'summary.json') -Encoding UTF8
         try {

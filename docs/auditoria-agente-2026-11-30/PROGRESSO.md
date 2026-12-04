@@ -487,3 +487,17 @@ Commits de correção: `de680e87507aceda7ca5ed9b411de41b2c613baa` e `b8961eb68b5
 2. Aplicar uma única vez `node --import tsx apps/api/src/eval-spend-cli.ts --expand-limit <authorizationId>` com o arquivo original; conferir status, revisão, checksum e a concessão na âncora.
 3. Confirmar saldo de até US$ 0,323768 (sujeito ao ledger) e executar as etapas direcionadas e integrais autorizadas, três rodadas comparáveis no candidato congelado.
 4. Somente então avaliar os merges #85 e #84. Homologação humana: pendente — autorizada para pós-merge.
+
+## 04/12/2026 — Substituição do orçamento global por orçamento de ciclo
+
+O responsável declarou que o ledger e a âncora originais **não estão disponíveis**, que o projeto não precisa de orçamento global e que cada ciclo de testes terá orçamento próprio. Esta decisão **substitui o próximo passo anterior** (recuperar o ledger) para as rodadas novas. Decisões registradas:
+
+- O ledger histórico é tratado como **registro morto**: não é lido, ampliado, somado nem recriado.
+- O ciclo atual tem teto explícito de **US$ 1,00** para todas as rodadas (direcionadas, integrais e correções).
+- A autorização de merge autônomo **permanece**, condicionada aos critérios técnicos e semânticos e ao CI verde.
+- O runner passou a aceitar `-MaxBudgetUsd` (padrão 1.00, máximo 1.10) e `-CycleId`; cada ciclo usa um ledger efêmero em `test-results/eval-cycle-<CycleId>/`, arquivado no relatório final.
+- O mesmo `-CycleId` reutiliza o saldo do ciclo; um identificador novo inicia um ciclo novo. `%LOCALAPPDATA%` não é tocado.
+- O runner agora captura `ledger-status-end.json` antes de restaurar o ambiente e arquiva o ledger/âncora do ciclo no ZIP.
+- Validações gratuitas do novo modelo: parâmetro inválido (acima de 1.10, zero ou negativo) e `CycleId` inválido são rejeitados com código 2; CI cobre os três casos.
+
+Próximo passo: validar gratuitamente (typecheck, testes, build, DatabaseSmoke), publicar o CI e executar a rodada direcionada inicial com o ciclo `luna-20261204-01`, mantendo o teto de US$ 1,00.
