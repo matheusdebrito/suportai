@@ -9,6 +9,7 @@ import {
   EVAL_RATE_CARDS,
   EVAL_SPEND_LIMIT_NANO_USD,
   EVAL_SPEND_MISSION_ID,
+  EVAL_SPEND_PREVIOUS_LIMIT_NANO_USD,
   EvalSpendError,
   EvalSpendLedger,
   computeStatus,
@@ -66,10 +67,10 @@ test('guard is disabled by default so CI and production keep current behavior',(
 test('a call inside the balance is authorized and reconciled with observed usage',async()=>{
  const ledgerFile=tempLedger();
  try{
-  const ledger=new EvalSpendLedger({path:ledgerFile.path});
+  const ledger=new EvalSpendLedger({path:ledgerFile.path,createIfMissing:true});
   const {client,calls}=fakeProvider();
   const guarded=withEvalSpendGuard(client,{
-   ledgerPath:ledgerFile.path,missionId:EVAL_SPEND_MISSION_ID,limitNanoUsd:EVAL_SPEND_LIMIT_NANO_USD,sha:'abc123',scenario:'unit'
+   ledgerPath:ledgerFile.path,missionId:EVAL_SPEND_MISSION_ID,limitNanoUsd:EVAL_SPEND_LIMIT_NANO_USD,sha:'abc123',scenario:'unit',createIfMissing:true
   });
   await guarded.chat.completions.create(chatParams(),evalCall({timeout:1000,maxRetries:0,evalOperation:'independent_review'}));
   assert.equal(calls.length,1);
@@ -99,11 +100,11 @@ test('a call above the available balance is blocked before reaching the provider
  const ledgerFile=tempLedger(1000);
  try{
   const guarded=withEvalSpendGuard(fakeProvider().client,{
-   ledgerPath:ledgerFile.path,missionId:EVAL_SPEND_MISSION_ID,limitNanoUsd:1000,sha:null,scenario:null
+   ledgerPath:ledgerFile.path,missionId:EVAL_SPEND_MISSION_ID,limitNanoUsd:1000,sha:null,scenario:null,createIfMissing:true
   });
   const {client:client2,calls}=fakeProvider();
   const guarded2=withEvalSpendGuard(client2,{
-   ledgerPath:ledgerFile.path,missionId:EVAL_SPEND_MISSION_ID,limitNanoUsd:1000,sha:null,scenario:null
+   ledgerPath:ledgerFile.path,missionId:EVAL_SPEND_MISSION_ID,limitNanoUsd:1000,sha:null,scenario:null,createIfMissing:true
   });
   assert.ok(guarded);
   await assert.rejects(
@@ -111,7 +112,7 @@ test('a call above the available balance is blocked before reaching the provider
    (error:unknown)=>error instanceof EvalSpendError&&error.code==='budget_exhausted'
   );
   assert.equal(calls.length,0);
-  const status=new EvalSpendLedger({path:ledgerFile.path,limitNanoUsd:1000}).status();
+  const status=new EvalSpendLedger({path:ledgerFile.path,limitNanoUsd:1000,createIfMissing:true}).status();
   assert.equal(status.pendingNanoUsd,0);
   assert.equal(status.settledNanoUsd,0);
  }finally{ledgerFile.cleanup();}
@@ -122,7 +123,7 @@ test('embeddings, reviews, audits and classifications are recorded separately',a
  try{
   const {client}=fakeProvider();
   const guarded=withEvalSpendGuard(client,{
-   ledgerPath:ledgerFile.path,missionId:EVAL_SPEND_MISSION_ID,limitNanoUsd:EVAL_SPEND_LIMIT_NANO_USD,sha:null,scenario:null
+   ledgerPath:ledgerFile.path,missionId:EVAL_SPEND_MISSION_ID,limitNanoUsd:EVAL_SPEND_LIMIT_NANO_USD,sha:null,scenario:null,createIfMissing:true
   });
   await guarded.embeddings.create({model:'text-embedding-3-small',input:['texto sintético'],dimensions:1536});
   await guarded.chat.completions.create(chatParams(),evalCall({timeout:1,maxRetries:0,evalOperation:'independent_review'}));
@@ -138,7 +139,7 @@ test('embeddings, reviews, audits and classifications are recorded separately',a
   assert.equal(embedding?.settledNanoUsd,100*20);
   // Embedding usage has no completion tokens; that must not be reported as an
   // unreconciled charge.
-  const status=new EvalSpendLedger({path:ledgerFile.path}).status();
+  const status=new EvalSpendLedger({path:ledgerFile.path,createIfMissing:true}).status();
   assert.equal(status.unreconciledCount,0);
   assert.equal(status.pendingNanoUsd,0);
   assert.equal(status.settledCount,4);
@@ -148,10 +149,10 @@ test('embeddings, reviews, audits and classifications are recorded separately',a
 test('a failed call keeps its reservation and a retry needs its own reservation',async()=>{
  const ledgerFile=tempLedger();
  try{
-  const ledger=new EvalSpendLedger({path:ledgerFile.path});
+  const ledger=new EvalSpendLedger({path:ledgerFile.path,createIfMissing:true});
   const failing=fakeProvider('throw');
   const guarded=withEvalSpendGuard(failing.client,{
-   ledgerPath:ledgerFile.path,missionId:EVAL_SPEND_MISSION_ID,limitNanoUsd:EVAL_SPEND_LIMIT_NANO_USD,sha:null,scenario:null
+   ledgerPath:ledgerFile.path,missionId:EVAL_SPEND_MISSION_ID,limitNanoUsd:EVAL_SPEND_LIMIT_NANO_USD,sha:null,scenario:null,createIfMissing:true
   });
   await assert.rejects(guarded.chat.completions.create(chatParams(),evalCall({timeout:1,maxRetries:0})));
   const afterFailure=ledger.status();
@@ -161,7 +162,7 @@ test('a failed call keeps its reservation and a retry needs its own reservation'
 
   const working=fakeProvider();
   const guardedRetry=withEvalSpendGuard(working.client,{
-   ledgerPath:ledgerFile.path,missionId:EVAL_SPEND_MISSION_ID,limitNanoUsd:EVAL_SPEND_LIMIT_NANO_USD,sha:null,scenario:null
+   ledgerPath:ledgerFile.path,missionId:EVAL_SPEND_MISSION_ID,limitNanoUsd:EVAL_SPEND_LIMIT_NANO_USD,sha:null,scenario:null,createIfMissing:true
   });
   await guardedRetry.chat.completions.create(chatParams(),evalCall({timeout:1,maxRetries:0}));
   const afterRetry=ledger.status();
@@ -177,7 +178,7 @@ test('a failed call keeps its reservation and a retry needs its own reservation'
 test('a failure without usage data never releases the reservation',()=>{
  const ledgerFile=tempLedger();
  try{
-  const ledger=new EvalSpendLedger({path:ledgerFile.path});
+  const ledger=new EvalSpendLedger({path:ledgerFile.path,createIfMissing:true});
   const reservation=ledger.reserve({operation:'generation',model:'gpt-6-luna',inputTokensUpperBound:1000,outputTokensUpperBound:100});
   ledger.settle(reservation.id,{inputTokens:null,outputTokens:null});
   const status=ledger.status();
@@ -190,7 +191,7 @@ test('a failure without usage data never releases the reservation',()=>{
 test('budget exhaustion blocks further reservations and preserves the ledger',()=>{
  const ledgerFile=tempLedger();
  try{
-  const ledger=new EvalSpendLedger({path:ledgerFile.path,limitNanoUsd:200_000});
+  const ledger=new EvalSpendLedger({path:ledgerFile.path,limitNanoUsd:200_000,createIfMissing:true});
   ledger.reserve({operation:'generation',model:'gpt-6-luna',inputTokensUpperBound:1000,outputTokensUpperBound:100});
   assert.throws(()=>ledger.reserve({operation:'generation',model:'gpt-6-luna',inputTokensUpperBound:1000,outputTokensUpperBound:100}),
    (error:unknown)=>error instanceof EvalSpendError&&error.code==='budget_exhausted');
@@ -201,10 +202,10 @@ test('budget exhaustion blocks further reservations and preserves the ledger',()
 test('persisted ledger survives restart and is shared by later sessions',()=>{
  const ledgerFile=tempLedger();
  try{
-  const first=new EvalSpendLedger({path:ledgerFile.path});
+  const first=new EvalSpendLedger({path:ledgerFile.path,createIfMissing:true});
   const reservation=first.reserve({operation:'generation',model:'gpt-6-luna',inputTokensUpperBound:500,outputTokensUpperBound:50});
   first.settle(reservation.id,{inputTokens:400,outputTokens:40});
-  const reopened=new EvalSpendLedger({path:ledgerFile.path});
+  const reopened=new EvalSpendLedger({path:ledgerFile.path,createIfMissing:true});
   const status=reopened.status();
   assert.equal(status.settledCount,1);
   assert.equal(status.settledNanoUsd,400*100+40*500);
@@ -223,7 +224,7 @@ test('ledger path comes from the environment, independent from the branch workin
   assert.equal(config?.missionId,EVAL_SPEND_MISSION_ID);
   assert.equal(config?.limitNanoUsd,EVAL_SPEND_LIMIT_NANO_USD);
   assert.equal(config?.sha,'sha-fixo');
-  const ledger=new EvalSpendLedger({path:config!.ledgerPath,missionId:config!.missionId,limitNanoUsd:config!.limitNanoUsd});
+  const ledger=new EvalSpendLedger({path:config!.ledgerPath,missionId:config!.missionId,limitNanoUsd:config!.limitNanoUsd,createIfMissing:true});
   ledger.reserve({operation:'generation',model:'gpt-6-luna',inputTokensUpperBound:10,outputTokensUpperBound:10});
   assert.ok(fs.existsSync(ledgerFile.path));
  }finally{ledgerFile.cleanup();}
@@ -234,7 +235,7 @@ test('unknown tariff, unbounded output, unbounded reasoning and excessive limits
  try{
   const {client,calls}=fakeProvider();
   const guarded=withEvalSpendGuard(client,{
-   ledgerPath:ledgerFile.path,missionId:EVAL_SPEND_MISSION_ID,limitNanoUsd:EVAL_SPEND_LIMIT_NANO_USD,sha:null,scenario:null
+   ledgerPath:ledgerFile.path,missionId:EVAL_SPEND_MISSION_ID,limitNanoUsd:EVAL_SPEND_LIMIT_NANO_USD,sha:null,scenario:null,createIfMissing:true
   });
   await assert.rejects(guarded.chat.completions.create(chatParams({model:'gpt-modelo-sem-tarifa'}),evalCall({timeout:1,maxRetries:0})),
    (error:unknown)=>error instanceof EvalSpendError&&error.code==='rate_unknown');
@@ -263,7 +264,7 @@ test('corrupted, tampered or missing ledgers block every paid call',async()=>{
 
  const tamperedFile=tempLedger();
  try{
-  const ledger=new EvalSpendLedger({path:tamperedFile.path});
+  const ledger=new EvalSpendLedger({path:tamperedFile.path,createIfMissing:true});
   const reservation=ledger.reserve({operation:'generation',model:'gpt-6-luna',inputTokensUpperBound:10,outputTokensUpperBound:10});
   ledger.settle(reservation.id,{inputTokens:5,outputTokens:5});
   const tampered=JSON.parse(fs.readFileSync(tamperedFile.path,'utf8')) as {entries:{settledNanoUsd:number}[]};
@@ -276,7 +277,7 @@ test('corrupted, tampered or missing ledgers block every paid call',async()=>{
  // A deleted ledger must not silently restart the budget.
  const clean=tempLedger();
  try{
-  const created=new EvalSpendLedger({path:clean.path});
+  const created=new EvalSpendLedger({path:clean.path,createIfMissing:true});
   created.reserve({operation:'generation',model:'gpt-6-luna',inputTokensUpperBound:10,outputTokensUpperBound:10});
   fs.rmSync(clean.path);
   assert.throws(()=>new EvalSpendLedger({path:clean.path}).status(),
@@ -287,7 +288,7 @@ test('corrupted, tampered or missing ledgers block every paid call',async()=>{
 test('a ledger from another mission is rejected',()=>{
  const ledgerFile=tempLedger();
  try{
-  new EvalSpendLedger({path:ledgerFile.path}).status();
+  new EvalSpendLedger({path:ledgerFile.path,createIfMissing:true}).status();
   assert.throws(()=>new EvalSpendLedger({path:ledgerFile.path,missionId:'outra-missao'}).status(),
    (error:unknown)=>error instanceof EvalSpendError&&error.code==='mission_mismatch');
  }finally{ledgerFile.cleanup();}
@@ -322,7 +323,7 @@ test('concurrent processes cannot lose or duplicate reservations',async()=>{
   const scriptPath=path.join(path.dirname(ledgerFile.path),'worker.mjs');
   fs.writeFileSync(scriptPath,[
    `import {EvalSpendLedger} from ${JSON.stringify(pathToFileURL(source).href)};`,
-   `const ledger=new EvalSpendLedger({path:${JSON.stringify(ledgerFile.path)}});`,
+   `const ledger=new EvalSpendLedger({path:${JSON.stringify(ledgerFile.path)},createIfMissing:true});`,
    `const reservation=ledger.reserve({operation:'generation',model:'gpt-6-luna',inputTokensUpperBound:1000,outputTokensUpperBound:100});`,
    `await new Promise(resolve=>setTimeout(resolve,50));`,
    `ledger.settle(reservation.id,{inputTokens:900,outputTokens:90});`
@@ -335,9 +336,184 @@ test('concurrent processes cannot lose or duplicate reservations',async()=>{
    child.on('exit',code=>code===0?resolve():reject(new Error('worker failed: '+stderr.slice(0,300))));
   });
   await Promise.all([run(),run(),run(),run()]);
-  const status=new EvalSpendLedger({path:ledgerFile.path}).status();
+  const status=new EvalSpendLedger({path:ledgerFile.path,createIfMissing:true}).status();
   assert.equal(status.settledCount,4);
   assert.equal(status.settledNanoUsd,4*(900*100+90*500));
   assert.equal(status.revision,8);
+ }finally{ledgerFile.cleanup();}
+});
+
+test('the authorized extension is applied once and preserves history and pending reservations',()=>{
+ const ledgerFile=tempLedger();
+ try{
+  const legacy=new EvalSpendLedger({path:ledgerFile.path,limitNanoUsd:EVAL_SPEND_PREVIOUS_LIMIT_NANO_USD,createIfMissing:true});
+  legacy.seedPreMission(30_000_000,'historical evaluation consumption');
+  // Simulate the anchor produced before the extension existed (no grants field).
+  const anchorPath=ledgerFile.path+'.anchor';
+  const legacyAnchor=JSON.parse(fs.readFileSync(anchorPath,'utf8')) as {createdAt:string;grants?:unknown};
+  const anchorCreatedAt=legacyAnchor.createdAt;
+  delete legacyAnchor.grants;
+  fs.writeFileSync(anchorPath,JSON.stringify(legacyAnchor));
+  const settled=legacy.reserve({operation:'generation',model:'gpt-6-luna',inputTokensUpperBound:1000,outputTokensUpperBound:100});
+  legacy.settle(settled.id,{inputTokens:900,outputTokens:90});
+  const pending=legacy.reserve({operation:'independent_review',model:'gpt-6-luna',inputTokensUpperBound:1000,outputTokensUpperBound:100});
+  const before=legacy.status();
+  assert.equal(before.limitNanoUsd,EVAL_SPEND_PREVIOUS_LIMIT_NANO_USD);
+  assert.equal(before.settledCount,1);
+  assert.equal(before.reservedCount,1);
+
+  // Reading the pre-extension ledger is allowed; a paid call is not.
+  const reading=new EvalSpendLedger({path:ledgerFile.path});
+  assert.equal(reading.status().availableNanoUsd,before.availableNanoUsd);
+  assert.throws(()=>reading.reserve({operation:'generation',model:'gpt-6-luna',inputTokensUpperBound:10,outputTokensUpperBound:10}),
+   (error:unknown)=>error instanceof EvalSpendError&&error.code==='limit_expansion_required');
+
+  const expanded=new EvalSpendLedger({path:ledgerFile.path}).expandLimit({authorizationId:'extension-030-authorized'});
+  assert.equal(expanded.limitNanoUsd,EVAL_SPEND_LIMIT_NANO_USD);
+  assert.equal(expanded.preMissionNanoUsd,30_000_000);
+  assert.equal(expanded.settledNanoUsd,before.settledNanoUsd);
+  assert.equal(expanded.pendingNanoUsd,pending.reservedNanoUsd);
+  assert.equal(expanded.committedNanoUsd,before.committedNanoUsd);
+  assert.equal(expanded.availableNanoUsd,EVAL_SPEND_LIMIT_NANO_USD-before.committedNanoUsd);
+  assert.equal(expanded.settledCount,1);
+  assert.equal(expanded.reservedCount,1);
+
+  const anchor=JSON.parse(fs.readFileSync(ledgerFile.path+'.anchor','utf8')) as {limitNanoUsd:number;createdAt:string;grants:{authorizationId:string;fromNanoUsd:number;toNanoUsd:number}[]};
+  assert.equal(anchor.limitNanoUsd,EVAL_SPEND_LIMIT_NANO_USD);
+  assert.equal(anchor.createdAt,anchorCreatedAt);
+  assert.equal(anchor.grants.length,1);
+  assert.equal(anchor.grants[0].authorizationId,'extension-030-authorized');
+  assert.equal(anchor.grants[0].fromNanoUsd,EVAL_SPEND_PREVIOUS_LIMIT_NANO_USD);
+  assert.equal(anchor.grants[0].toNanoUsd,EVAL_SPEND_LIMIT_NANO_USD);
+
+  // The extension survives a restart and a further call is reconciled normally.
+  const reopened=new EvalSpendLedger({path:ledgerFile.path});
+  assert.equal(reopened.status().limitNanoUsd,EVAL_SPEND_LIMIT_NANO_USD);
+  const next=reopened.reserve({operation:'generation',model:'gpt-6-luna',inputTokensUpperBound:100,outputTokensUpperBound:10});
+  reopened.settle(next.id,{inputTokens:80,outputTokens:8});
+  assert.equal(reopened.status().settledCount,2);
+  assert.equal(reopened.status().limitNanoUsd,EVAL_SPEND_LIMIT_NANO_USD);
+
+  // A second extension is rejected and changes nothing.
+  assert.throws(()=>reopened.expandLimit({authorizationId:'extension-030-authorized'}),
+   (error:unknown)=>error instanceof EvalSpendError&&error.code==='limit_already_expanded');
+  assert.throws(()=>reopened.expandLimit({authorizationId:'another-authorization'}),
+   (error:unknown)=>error instanceof EvalSpendError&&error.code==='limit_already_expanded');
+  const after=reopened.status();
+  assert.equal(after.limitNanoUsd,EVAL_SPEND_LIMIT_NANO_USD);
+  assert.equal(after.settledCount,2);
+ }finally{ledgerFile.cleanup();}
+});
+
+test('the extension never bootstraps, never accepts a corrupt ledger and blocks above the ceiling',()=>{
+ const missing=tempLedger();
+ try{
+  assert.throws(()=>new EvalSpendLedger({path:missing.path}).expandLimit({authorizationId:'extension-030-authorized'}),
+   (error:unknown)=>error instanceof EvalSpendError&&error.code==='ledger_missing');
+  assert.equal(fs.existsSync(missing.path),false);
+  assert.equal(fs.existsSync(missing.path+'.anchor'),false);
+  // Reading or reserving on another machine must not create a fresh budget.
+  assert.throws(()=>new EvalSpendLedger({path:missing.path}).status(),
+   (error:unknown)=>error instanceof EvalSpendError&&error.code==='ledger_missing');
+  assert.equal(fs.existsSync(missing.path),false);
+ }finally{missing.cleanup();}
+
+ const corrupt=tempLedger();
+ try{
+  fs.writeFileSync(corrupt.path,'{not json');
+  assert.throws(()=>new EvalSpendLedger({path:corrupt.path}).expandLimit({authorizationId:'extension-030-authorized'}),
+   (error:unknown)=>error instanceof EvalSpendError&&error.code==='ledger_invalid');
+ }finally{corrupt.cleanup();}
+
+ const deleted=tempLedger();
+ try{
+  new EvalSpendLedger({path:deleted.path,createIfMissing:true}).status();
+  fs.rmSync(deleted.path);
+  assert.throws(()=>new EvalSpendLedger({path:deleted.path,createIfMissing:true}).status(),
+   (error:unknown)=>error instanceof EvalSpendError&&error.code==='ledger_missing');
+ }finally{deleted.cleanup();}
+
+ const ledgerFile=tempLedger();
+ try{
+  new EvalSpendLedger({path:ledgerFile.path,limitNanoUsd:EVAL_SPEND_PREVIOUS_LIMIT_NANO_USD,createIfMissing:true}).status();
+  new EvalSpendLedger({path:ledgerFile.path}).expandLimit({authorizationId:'extension-030-authorized'});
+  const ledger=new EvalSpendLedger({path:ledgerFile.path});
+  const before=ledger.status().reservedCount;
+  assert.throws(()=>ledger.reserve({operation:'generation',model:'gpt-6-luna',inputTokensUpperBound:20_000_000,outputTokensUpperBound:0}),
+   (error:unknown)=>error instanceof EvalSpendError&&error.code==='budget_exhausted');
+  assert.equal(ledger.status().reservedCount,before);
+  assert.equal(ledger.status().limitNanoUsd,EVAL_SPEND_LIMIT_NANO_USD);
+ }finally{ledgerFile.cleanup();}
+});
+
+test('concurrent extension attempts apply exactly one grant',async()=>{
+ const ledgerFile=tempLedger();
+ try{
+  new EvalSpendLedger({path:ledgerFile.path,limitNanoUsd:EVAL_SPEND_PREVIOUS_LIMIT_NANO_USD,createIfMissing:true}).status();
+  const source=fileURLToPath(new URL('./eval-spend-ledger.ts',import.meta.url));
+  const scriptPath=path.join(path.dirname(ledgerFile.path),'expand.mjs');
+  fs.writeFileSync(scriptPath,[
+   `import {EvalSpendLedger} from ${JSON.stringify(pathToFileURL(source).href)};`,
+   `const ledger=new EvalSpendLedger({path:${JSON.stringify(ledgerFile.path)}});`,
+   `try{ledger.expandLimit({authorizationId:process.argv[2]});process.exit(0);}`,
+   `catch(error){process.stdout.write(String(error?.code??'error'));process.exit(2);}`
+  ].join('\n'));
+  const run=(authorizationId:string)=>new Promise<number>(resolve=>{
+   const child=spawn(process.execPath,['--import','tsx',scriptPath,authorizationId],{cwd:process.cwd(),stdio:'pipe'});
+   child.on('exit',code=>resolve(code??-1));
+  });
+  const codes=await Promise.all([run('extension-a'),run('extension-b'),run('extension-c'),run('extension-d')]);
+  assert.equal(codes.filter(code=>code===0).length,1);
+  assert.equal(codes.filter(code=>code===2).length,3);
+  const status=new EvalSpendLedger({path:ledgerFile.path}).status();
+  assert.equal(status.limitNanoUsd,EVAL_SPEND_LIMIT_NANO_USD);
+  assert.equal(status.revision,1);
+  const anchor=JSON.parse(fs.readFileSync(ledgerFile.path+'.anchor','utf8')) as {grants:unknown[]};
+  assert.equal(anchor.grants.length,1);
+ }finally{ledgerFile.cleanup();}
+});
+
+test('the CLI fails closed, initializes explicitly and applies the extension once',async()=>{
+ const ledgerFile=tempLedger();
+ const cli=fileURLToPath(new URL('./eval-spend-cli.ts',import.meta.url));
+ const run=(args:string[],limit:number)=>new Promise<{code:number;stdout:string;stderr:string}>((resolve,reject)=>{
+  const child=spawn(process.execPath,['--import','tsx',cli,...args],{
+   cwd:process.cwd(),
+   env:{...process.env,EVAL_SPEND_GUARD:'true',EVAL_SPEND_LEDGER:ledgerFile.path,
+    EVAL_SPEND_MISSION_ID:EVAL_SPEND_MISSION_ID,EVAL_SPEND_LIMIT_NANO_USD:String(limit)}
+  });
+  let stdout='',stderr='';
+  child.stdout.on('data',chunk=>{stdout+=String(chunk);});
+  child.stderr.on('data',chunk=>{stderr+=String(chunk);});
+  child.on('error',reject);
+  child.on('exit',code=>resolve({code:code??-1,stdout,stderr}));
+ });
+ try{
+  const blocked=await run(['--status'],EVAL_SPEND_LIMIT_NANO_USD);
+  assert.equal(blocked.code,2);
+  assert.match(blocked.stderr,/ledger_missing/);
+  assert.equal(fs.existsSync(ledgerFile.path),false);
+
+  const init=await run(['--init-mission','--seed-premission','30000000','--status'],EVAL_SPEND_PREVIOUS_LIMIT_NANO_USD);
+  assert.equal(init.code,0,init.stderr);
+  assert.equal(fs.existsSync(ledgerFile.path),true);
+
+  // The pre-extension ledger cannot assert a reserve for a paid stage.
+  const preflight=await run(['--assert-reserve','20000000'],EVAL_SPEND_LIMIT_NANO_USD);
+  assert.equal(preflight.code,2);
+  assert.match(preflight.stderr,/limit_expansion_required/);
+
+  const extended=await run(['--expand-limit','extension-030-authorized','--json'],EVAL_SPEND_LIMIT_NANO_USD);
+  assert.equal(extended.code,0,extended.stderr);
+  const status=JSON.parse(extended.stdout.split('\n')[0]) as {limitNanoUsd:number;preMissionNanoUsd:number};
+  assert.equal(status.limitNanoUsd,EVAL_SPEND_LIMIT_NANO_USD);
+  assert.equal(status.preMissionNanoUsd,30_000_000);
+
+  const again=await run(['--expand-limit','extension-030-authorized'],EVAL_SPEND_LIMIT_NANO_USD);
+  assert.equal(again.code,2);
+  assert.match(again.stderr,/limit_already_expanded/);
+
+  const assertReserve=await run(['--assert-reserve','20000000'],EVAL_SPEND_LIMIT_NANO_USD);
+  assert.equal(assertReserve.code,0,assertReserve.stderr);
  }finally{ledgerFile.cleanup();}
 });

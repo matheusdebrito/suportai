@@ -18,8 +18,15 @@ import path from 'node:path';
  */
 
 export const EVAL_SPEND_MISSION_ID = 'suportai-estabilizacao-luna-2026-12';
-/** Absolute ceiling authorized by the mission: US$ 0,80. */
-export const EVAL_SPEND_LIMIT_NANO_USD = 800_000_000;
+/**
+ * Absolute ceiling authorized for the mission: US$ 1,10 (US$ 0,80 original +
+ * US$ 0,30 explicitly authorized on 2026-12-04). The previous ceiling is kept
+ * separate because a mission ledger created before the extension must be
+ * upgraded explicitly, never silently reset.
+ */
+export const EVAL_SPEND_LIMIT_NANO_USD = 1_100_000_000;
+export const EVAL_SPEND_PREVIOUS_LIMIT_NANO_USD = 800_000_000;
+export const EVAL_SPEND_EXTENSION_NANO_USD = EVAL_SPEND_LIMIT_NANO_USD - EVAL_SPEND_PREVIOUS_LIMIT_NANO_USD;
 export const EVAL_SPEND_SCHEMA_VERSION = 1;
 const LOCK_TIMEOUT_MS = 10_000;
 const LOCK_STALE_MS = 30_000;
@@ -97,6 +104,8 @@ export type EvalSpendErrorCode =
   | 'ledger_missing'
   | 'mission_mismatch'
   | 'limit_mismatch'
+  | 'limit_expansion_required'
+  | 'limit_already_expanded'
   | 'rate_unknown'
   | 'output_unbounded'
   | 'reasoning_unbounded'
@@ -198,6 +207,27 @@ export function defaultLedgerPath(): string {
 function anchorPathFor(ledgerPath: string): string {
   return ledgerPath + '.anchor';
 }
+
+/**
+ * Non-authoritative companion of the ledger. It detects a deleted ledger and
+ * records the explicitly authorized ceiling extension. The ledger itself
+ * remains the only source of truth for balances.
+ */
+export type LedgerAnchor = {
+  schemaVersion: number;
+  missionId: string;
+  limitNanoUsd: number;
+  createdAt: string;
+  grants: LimitGrant[];
+};
+
+/** One explicitly authorized ceiling extension. Only one is allowed. */
+export type LimitGrant = {
+  authorizationId: string;
+  fromNanoUsd: number;
+  toNanoUsd: number;
+  grantedAt: string;
+};
 
 function sleepSync(ms: number): void {
   // Blocking sleep without timers; the ledger uses synchronous file I/O.
@@ -338,6 +368,12 @@ export type LedgerOptions = {
   limitNanoUsd?: number;
   sha?: string | null;
   scenario?: string | null;
+  /**
+   * Explicit authorization to create a brand-new mission ledger. Defaults to
+   * false so a missing ledger fails closed instead of silently resetting the
+   * cumulative mission budget on another machine.
+   */
+  createIfMissing?: boolean;
 };
 
 export class EvalSpendLedger {
@@ -346,6 +382,7 @@ export class EvalSpendLedger {
   readonly limitNanoUsd: number;
   private readonly sha: string | null;
   private readonly scenario: string | null;
+  private readonly createIfMissing: boolean;
 
   constructor(options: LedgerOptions = {}) {
     this.ledgerPath = options.path ?? defaultLedgerPath();
@@ -353,6 +390,7 @@ export class EvalSpendLedger {
     this.limitNanoUsd = options.limitNanoUsd ?? EVAL_SPEND_LIMIT_NANO_USD;
     this.sha = options.sha ?? null;
     this.scenario = options.scenario ?? null;
+    this.createIfMissing = options.createIfMissing === true;
     if (!Number.isSafeInteger(this.limitNanoUsd) || this.limitNanoUsd <= 0) {
       throw new EvalSpendError('guard_misconfigured', 'invalid ledger limit');
     }
@@ -365,6 +403,57 @@ export class EvalSpendLedger {
 
   status(): LedgerStatus {
     return computeStatus(this.readTransaction(doc => doc));
+  }
+
+  /**
+   * Applies the single explicitly authorized extension from US$ 0,80 to
+   * US$ 1,10. It never creates a ledger, preserves every entry and reservation,
+   * rejects a second extension and records the grant in the anchor.
+   */
+  expandLimit(params: {authorizationId: string}): LedgerStatus {
+    const authorizationId = params?.authorizationId?.trim();
+    if (!authorizationId || !/^[a-z0-9][a-z0-9._-]{2,120}$/i.test(authorizationId)) {
+      throw new EvalSpendError('guard_misconfigured', 'invalid extension authorization identifier');
+    }
+    if (this.limitNanoUsd !== EVAL_SPEND_LIMIT_NANO_USD) {
+      throw new EvalSpendError('guard_misconfigured', 'the extension must run with the authorized ceiling configured');
+    }
+    // The physical ledger must already exist: an extension is never a bootstrap.
+    if (!fs.existsSync(this.ledgerPath)) {
+      throw new EvalSpendError('ledger_missing', 'the mission ledger does not exist; an extension cannot create it');
+    }
+    return this.withLock(() => {
+      const doc = this.load();
+      if (doc.limitNanoUsd === EVAL_SPEND_LIMIT_NANO_USD) {
+        throw new EvalSpendError('limit_already_expanded', 'the mission limit was already extended');
+      }
+      if (doc.limitNanoUsd !== EVAL_SPEND_PREVIOUS_LIMIT_NANO_USD) {
+        throw new EvalSpendError('limit_mismatch', 'the ledger limit is not the pre-extension ceiling');
+      }
+      const anchor = this.readAnchor();
+      if (anchor?.grants.length) {
+        throw new EvalSpendError('limit_already_expanded', 'the anchor already records the authorized extension');
+      }
+      const stamp = nowIso();
+      const grant: LimitGrant = {
+        authorizationId,
+        fromNanoUsd: doc.limitNanoUsd,
+        toNanoUsd: EVAL_SPEND_LIMIT_NANO_USD,
+        grantedAt: stamp
+      };
+      doc.limitNanoUsd = EVAL_SPEND_LIMIT_NANO_USD;
+      doc.revision += 1;
+      doc.updatedAt = stamp;
+      this.persist(doc);
+      this.writeAnchor({
+        schemaVersion: EVAL_SPEND_SCHEMA_VERSION,
+        missionId: doc.missionId,
+        limitNanoUsd: doc.limitNanoUsd,
+        createdAt: anchor?.createdAt ?? doc.createdAt,
+        grants: [grant]
+      });
+      return computeStatus(doc);
+    });
   }
 
   reserve(request: ReserveRequest): Reservation {
@@ -384,6 +473,10 @@ export class EvalSpendLedger {
       throw new EvalSpendError('guard_misconfigured', 'reservation cost overflow');
     }
     return this.writeTransaction(doc => {
+      if (doc.limitNanoUsd !== this.limitNanoUsd) {
+        throw new EvalSpendError('limit_expansion_required',
+          'the mission limit extension must be applied before any paid call');
+      }
       const status = computeStatus(doc);
       if (reservedNanoUsd > status.availableNanoUsd) {
         throw new EvalSpendError('budget_exhausted',
@@ -511,7 +604,17 @@ export class EvalSpendLedger {
         fs.mkdirSync(lockPath);
         break;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'EEXIST') {
+          // Windows can transiently report EPERM/EACCES/ENOENT while another
+          // process removes the lock directory. Treat it as contention and
+          // retry within the same deadline instead of failing the reservation.
+          if ((code === 'EPERM' || code === 'EACCES' || code === 'ENOENT') && Date.now() <= deadline) {
+            sleepSync(20);
+            continue;
+          }
+          throw error;
+        }
         let stale = false;
         try {
           const stat = fs.statSync(lockPath);
@@ -520,7 +623,11 @@ export class EvalSpendLedger {
           stale = false;
         }
         if (stale) {
-          fs.rmSync(lockPath, {recursive: true, force: true});
+          try {
+            fs.rmSync(lockPath, {recursive: true, force: true});
+          } catch {
+            // Another process removed it first; retry the acquisition.
+          }
           continue;
         }
         if (Date.now() > deadline) {
@@ -532,7 +639,11 @@ export class EvalSpendLedger {
     try {
       return run();
     } finally {
-      fs.rmSync(lockPath, {recursive: true, force: true});
+      try {
+        fs.rmSync(lockPath, {recursive: true, force: true});
+      } catch {
+        // The lock is already gone; never mask the transaction result.
+      }
     }
   }
 
@@ -544,6 +655,11 @@ export class EvalSpendLedger {
         // The mission ledger was created before and has now disappeared. Never
         // silently start a second budget.
         throw new EvalSpendError('ledger_missing', 'the mission ledger is missing but its anchor exists');
+      }
+      if (!this.createIfMissing) {
+        // Another machine, another user or a deleted file must never recreate
+        // the mission budget at zero. Bootstrap requires explicit authorization.
+        throw new EvalSpendError('ledger_missing', 'the mission ledger does not exist and bootstrap is not authorized');
       }
       const createdAt = nowIso();
       const doc: LedgerDoc = {
@@ -558,12 +674,13 @@ export class EvalSpendLedger {
         checksum: ''
       };
       doc.checksum = checksumOf(doc);
-      fs.writeFileSync(anchorPath, JSON.stringify({
+      this.writeAnchor({
         schemaVersion: EVAL_SPEND_SCHEMA_VERSION,
         missionId: this.missionId,
         limitNanoUsd: this.limitNanoUsd,
-        createdAt
-      }) + '\n', {mode: 0o600});
+        createdAt,
+        grants: []
+      });
       this.writeDoc(doc);
       return doc;
     }
@@ -581,8 +698,13 @@ export class EvalSpendLedger {
     if (candidate.missionId !== this.missionId) {
       throw new EvalSpendError('mission_mismatch', 'the ledger belongs to another mission');
     }
-    if (candidate.limitNanoUsd !== this.limitNanoUsd) {
+    if (candidate.limitNanoUsd !== this.limitNanoUsd &&
+        !(this.limitNanoUsd === EVAL_SPEND_LIMIT_NANO_USD &&
+          candidate.limitNanoUsd === EVAL_SPEND_PREVIOUS_LIMIT_NANO_USD)) {
       throw new EvalSpendError('limit_mismatch', 'the ledger limit differs from the authorized ceiling');
+    }
+    if (!isNonNegativeInteger(candidate.limitNanoUsd) || candidate.limitNanoUsd <= 0) {
+      throw new EvalSpendError('ledger_invalid', 'invalid ledger limit');
     }
     if (!isNonNegativeInteger(candidate.revision) || !isNonNegativeInteger(candidate.preMissionNanoUsd)) {
       throw new EvalSpendError('ledger_invalid', 'invalid ledger counters');
@@ -600,7 +722,9 @@ export class EvalSpendLedger {
     const doc: LedgerDoc = {
       schemaVersion: EVAL_SPEND_SCHEMA_VERSION,
       missionId: this.missionId,
-      limitNanoUsd: this.limitNanoUsd,
+      // The ledger keeps the limit it was written with; the configured limit
+      // only authorizes the extension. This preserves the original checksum.
+      limitNanoUsd: candidate.limitNanoUsd as number,
       revision: candidate.revision,
       createdAt: candidate.createdAt,
       updatedAt: candidate.updatedAt,
@@ -620,6 +744,47 @@ export class EvalSpendLedger {
     this.writeDoc(next);
   }
 
+  private readAnchor(): LedgerAnchor | null {
+    const anchorPath = anchorPathFor(this.ledgerPath);
+    if (!fs.existsSync(anchorPath)) return null;
+    try {
+      const raw = JSON.parse(fs.readFileSync(anchorPath, 'utf8')) as Record<string, unknown>;
+      if (!raw || raw.missionId !== this.missionId || typeof raw.createdAt !== 'string') return null;
+      const rawGrants = raw.grants === undefined ? [] : raw.grants;
+      if (!Array.isArray(rawGrants)) return null;
+      const grants: LimitGrant[] = [];
+      for (const value of rawGrants) {
+        if (!value || typeof value !== 'object') return null;
+        const grant = value as Record<string, unknown>;
+        if (typeof grant.authorizationId !== 'string' || !grant.authorizationId ||
+            !isNonNegativeInteger(grant.fromNanoUsd) || !isNonNegativeInteger(grant.toNanoUsd) ||
+            typeof grant.grantedAt !== 'string') return null;
+        grants.push({
+          authorizationId: grant.authorizationId,
+          fromNanoUsd: grant.fromNanoUsd,
+          toNanoUsd: grant.toNanoUsd,
+          grantedAt: grant.grantedAt
+        });
+      }
+      return {
+        schemaVersion: EVAL_SPEND_SCHEMA_VERSION,
+        missionId: raw.missionId as string,
+        limitNanoUsd: isNonNegativeInteger(raw.limitNanoUsd) ? raw.limitNanoUsd : EVAL_SPEND_PREVIOUS_LIMIT_NANO_USD,
+        createdAt: raw.createdAt,
+        grants
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private writeAnchor(anchor: LedgerAnchor): void {
+    const anchorPath = anchorPathFor(this.ledgerPath);
+    const temp = anchorPath + '.' + process.pid + '.tmp';
+    fs.writeFileSync(temp, JSON.stringify(anchor) + '\n', {mode: 0o600});
+    fs.renameSync(temp, anchorPath);
+  }
+
   private writeDoc(doc: LedgerDoc): void {
     const temp = this.ledgerPath + '.' + process.pid + '.tmp';
     fs.writeFileSync(temp, JSON.stringify(doc, null, 2) + '\n', {mode: 0o600});
@@ -637,6 +802,8 @@ export type EvalGuardConfig = {
   limitNanoUsd: number;
   sha: string | null;
   scenario: string | null;
+  /** Only tests may authorize creating a brand-new ledger. */
+  createIfMissing?: boolean;
 };
 
 /** Enforcement is opt-in so production keeps its current behavior. */
@@ -656,7 +823,8 @@ export function evalGuardConfig(env: Record<string, string | undefined> = proces
     missionId: env.EVAL_SPEND_MISSION_ID?.trim() || EVAL_SPEND_MISSION_ID,
     limitNanoUsd,
     sha: env.EVAL_CALL_SHA?.trim() || null,
-    scenario: env.EVAL_CALL_SCENARIO?.trim() || null
+    scenario: env.EVAL_CALL_SCENARIO?.trim() || null,
+    createIfMissing: false
   };
 }
 
@@ -826,7 +994,8 @@ export function withEvalSpendGuard<T extends object>(client: T, config: EvalGuar
     missionId: config.missionId,
     limitNanoUsd: config.limitNanoUsd,
     sha: config.sha,
-    scenario: config.scenario
+    scenario: config.scenario,
+    createIfMissing: config.createIfMissing === true
   });
   return new Proxy(client, {
     get(object, property) {

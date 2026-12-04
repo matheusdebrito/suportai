@@ -452,3 +452,38 @@ Referência: HEAD `d7f4ba408309eebfc1816ea865291070a19b47db`, CI [46844670683](h
 | LUNA-23 | Bloqueada | Nova baseline técnica e três rodadas comparáveis exigem candidato congelado, aprovação dos checks e orçamento suficiente. Último saldo declarado US$ 0,023768. Não combinar rodadas de diferentes SHAs ou temperaturas; não ratificar limiares novos para aprovar falhas. |
 
 Commits de correção: `de680e87507aceda7ca5ed9b411de41b2c613baa` e `b8961eb68b52aaf4b7f5464008118999367eb8ac`. Nenhuma chamada paga, dependência, migration, mudança de modelo/embedding/threshold, merge ou deploy. Não existe checkout local disponível; CI cumulativo pendente. A homologação humana pré-merge foi dispensada pelo responsável; a aprovação técnica/semântica e autorização de deploy permanecem separadas. Próximo gate: revisar diff e CI do candidato, manter PRs abertos até critérios técnicos aplicáveis comprovados e orçamento autorizado para avaliações obrigatórias.
+
+## Validação final e ampliação controlada do teto — 04/12/2026
+
+**Branch:** `feat/gpt-6-luna` · **HEAD inicial:** `1d533576902ca49d8c67638344f8cd0a6e27c3a4` · **PR:** #85 (base `natural-support-responses`) · **PR #84:** aberto (`natural-support-responses` → `main`). CI de referência verde em `1d53357` (run 47336768572); PR #84 verde no HEAD `1daef95` (run 46735714578).
+
+### Bloqueio financeiro identificado
+
+- O ledger privado da missão (`%LOCALAPPDATA%\suportai-eval\eval-spend-ledger.json`) e sua âncora **não existem neste ambiente** (`C:\Users\matheus\...`). A busca no perfil local não encontrou o arquivo nem a âncora.
+- Sem o ledger original não é possível comprovar o comprometimento acumulado de US$ 0,776232 nem preservar as reservas pendentes. Conforme a autorização, **nenhuma chamada paga foi executada**, nenhum ledger vazio foi criado e a ampliação não foi aplicada a dados reais.
+- A ampliação de US$ 0,80 para US$ 1,10 foi implementada como operação controlada e testada em cópias descartáveis: `--expand-limit`, aplicação única, preservação de entradas/reservas, checksum recalculado, concessão registrada na âncora, rejeição de segunda ampliação, rejeição de ledger corrompido/ausente e trava entre processos.
+- Criação de ledger novo passou a exigir `--init-mission`. Sem essa autorização explícita, um ledger ausente falha com `ledger_missing` em vez de reiniciar o orçamento em zero. Um ledger ainda em US$ 0,80 permanece legível, mas bloqueia `reserve` com `limit_expansion_required` até a ampliação.
+
+### Validação gratuita executada
+
+- `npm run typecheck`: aprovado (API e web).
+- `npm run build`: aprovado (API e build de produção do frontend).
+- `npm test` com PostgreSQL/pgvector descartável e `DATABASE_URL=TEST_DATABASE_URL`: **594 testes, 578 aprovados, 10 falhas, 6 ignorados**. As 10 falhas são exclusivamente dependentes de Linux/Unix socket e Bash no Windows (3 de `ops-scripts`, 7 de transporte/socket do parser de PDF); os mesmos testes passam no CI Linux. As 2 falhas de agente observadas sem banco desapareceram com o banco isolado.
+- `eval-spend-ledger.test.ts`: **19/19 aprovados**, incluindo concorrência de reservas, concorrência de ampliação, persistência após reinício, corrupção, ausência, teto e CLI.
+- `npm run rag:evaluate -w @suportai/api` e `-- --grounding`: exit 0, `externalCalls: 0`.
+- `evaluate-support.ps1 -DatabaseSmoke -SkipInstall`: **database_smoke_passed** em PostgreSQL/pgvector descartável com porta dinâmica em `127.0.0.1`, dois bancos separados (conversacional e RAG), migrations aplicadas e repetidas de forma idempotente, remoção exclusiva do container criado e zero chamadas ao provedor (`support-eval-smoke-20261204-104043-7a5f323-c32aa385`).
+- Nenhuma chamada ao provedor de IA; `OPENAI_API_KEY` sintética e processamento externo desativado nos testes.
+
+### Demonstrativo financeiro desta etapa
+
+- Limite original: US$ 0,80; adicional autorizado: US$ 0,30; limite acumulado: US$ 1,10.
+- Consumo anterior registrado: US$ 0,776232. Consumo desta sessão: **US$ 0,000000** (0 chamadas pagas, 0 embeddings faturáveis, 0 retentativas pagas).
+- Acumulado registrado: **US$ 0,776232**. Reservas pendentes e saldo não puderam ser conferidos porque o ledger original não está neste ambiente.
+- Nenhuma avaliação direcionada ou integral foi executada. LUNA-17 a LUNA-21 permanecem com correções implementadas e cobertura determinística; LUNA-22 continua sem evidência real; LUNA-23 permanece bloqueada.
+
+### Próximo passo obrigatório
+
+1. Recuperar o ledger e a âncora originais da missão na máquina que os contém (não recriar).
+2. Aplicar uma única vez `node --import tsx apps/api/src/eval-spend-cli.ts --expand-limit <authorizationId>` com o arquivo original; conferir status, revisão, checksum e a concessão na âncora.
+3. Confirmar saldo de até US$ 0,323768 (sujeito ao ledger) e executar as etapas direcionadas e integrais autorizadas, três rodadas comparáveis no candidato congelado.
+4. Somente então avaliar os merges #85 e #84. Homologação humana: pendente — autorizada para pós-merge.

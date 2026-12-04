@@ -4,7 +4,14 @@
  * Usage:
  *   node --import tsx src/eval-spend-cli.ts [--status] [--json]
  *   node --import tsx src/eval-spend-cli.ts --assert-reserve <nanoUsd>
+ *   node --import tsx src/eval-spend-cli.ts --expand-limit <authorizationId>
+ *   node --import tsx src/eval-spend-cli.ts --init-mission
  *   node --import tsx src/eval-spend-cli.ts --seed-premission <nanoUsd> --note <text>
+ *
+ * `--init-mission` is the only way to create a brand-new ledger. Without it a
+ * missing ledger fails closed, so another machine cannot reset the budget.
+ * `--expand-limit` applies the single authorized US$ 0,30 extension to an
+ * existing US$ 0,80 mission ledger.
  *
  * Exit codes: 0 ok, 2 invalid/blocked, 3 insufficient balance.
  * Never prints keys, prompts or document content.
@@ -45,22 +52,31 @@ function printStatus(status: ReturnType<EvalSpendLedger['status']>, json: boolea
 }
 
 function ledgerFromEnv(): EvalSpendLedger {
+  const createIfMissing = process.argv.includes('--init-mission');
   const config = evalGuardConfig();
   if (!config) {
     // The CLI is also usable without the guard: it targets the default ledger.
-    return new EvalSpendLedger();
+    return new EvalSpendLedger({createIfMissing});
   }
   return new EvalSpendLedger({
     path: config.ledgerPath,
     missionId: config.missionId,
     limitNanoUsd: config.limitNanoUsd,
     sha: config.sha,
-    scenario: config.scenario
+    scenario: config.scenario,
+    createIfMissing
   });
 }
 
 try {
   const ledger = ledgerFromEnv();
+  const extend = argValue('--expand-limit');
+  if (extend !== null) {
+    const status = ledger.expandLimit({authorizationId: extend});
+    printStatus(status, process.argv.includes('--json'));
+    process.stdout.write('Limite estendido uma única vez para a missão.\n');
+    process.exit(0);
+  }
   const seed = argValue('--seed-premission');
   if (seed !== null) {
     if (!/^[0-9]+$/.test(seed)) throw new Error('--seed-premission requires integer nanodollars');
@@ -73,6 +89,10 @@ try {
     if (!/^[0-9]+$/.test(reserve)) throw new Error('--assert-reserve requires integer nanodollars');
     const required = Number(reserve);
     const status = ledger.status();
+    if (status.limitNanoUsd !== ledger.limitNanoUsd) {
+      throw new EvalSpendError('limit_expansion_required',
+        'apply the authorized limit extension with --expand-limit before any paid evaluation');
+    }
     if (status.availableNanoUsd < required) {
       process.stderr.write('Saldo insuficiente: disponível ' + microToDisplay(status.availableNanoUsd) +
         ', reserva necessária ' + microToDisplay(required) + ' nUSD\n');
