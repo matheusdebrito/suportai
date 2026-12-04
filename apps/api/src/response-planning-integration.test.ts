@@ -828,6 +828,24 @@ test('a short negative reply may be a question-only guided turn and still persis
  assert.equal(out.progress?.reports[0]?.quote,'não consegui');
  assert.ok(out.progress?.pending);
 });
+test('a complete request with no factual unit is rebuilt from the full authorized document',async()=>{
+ const article='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.\n# Etapa inicial\n1. Confira o alinhamento da etiqueta.\n2. Feche a tampa.\n# Calibração\n3. Pressione Feed.\n4. Confirme se a etiqueta avançou.';
+ const doc=source('Impressora de etiquetas de laboratório',article,true);
+ const out=await respond(actor,randomUUID(),'Me dê o passo a passo completo',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Configurar a impressora',coverage:'sufficient',units:[
+   {kind:'question',text:'Pode repetir o pedido?',refs:[]}],progress:null}),
+  req=>review(req),
+  ()=>assistant({u1:'entailed',u2:'entailed',u3:'entailed',u4:'entailed',u5:'entailed'})
+ ],[]),async()=>[doc],{semantic:decision({mode:'complete'}),executeInterpretedLookup:true,budget:interpretedBudget(10),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.metrics?.completeProcedureVerified,true);
+ assert.match(out.answer,/Antes da calibração/);
+ assert.match(out.answer,/Confira o alinhamento/);
+ assert.match(out.answer,/Feche a tampa/);
+ assert.match(out.answer,/Pressione Feed/);
+ assert.match(out.answer,/Confirme se a etiqueta avançou/);
+});
+
 test('a rejected paraphrase is rebuilt from its cited span in guided service',async()=>{
  const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';
  const doc=source('Impressora de etiquetas de laboratório',line,true);

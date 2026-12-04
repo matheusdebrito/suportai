@@ -637,12 +637,46 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
        let raw:unknown;
        try{raw=JSON.parse(proposedAnswer.function.arguments);}catch{failure='invalid_json';}
        let reviewSnapshot=snapshot;
+       const requireComplete=preference==='complete'&&!focused;
        const plannedRaw=preference==='guided'?groundGuidedQuestionOnlyPlan(raw,reviewSnapshot,contextualQuery,previousProgress):raw;
        let resolution:PlanResolution=resolveResponsePlanDetailed(plannedRaw,reviewSnapshot,{guided:preference==='guided',progressRequired:!!semantic&&responseGoalOf(semantic)==='guided'});
        let proposed=resolution.ok?resolution.value:null;
        if(!resolution.ok){failure=raw===undefined?'invalid_json':resolution.reason;failedUnit=resolution.unit;referenceIssue=resolution.referenceIssue;}
+       if(!resolution.ok&&requireComplete&&resolution.reason==='no_supported_claim'){
+         // A complete request whose proposal has no factual unit still has the
+         // authorized document. Read it in full and rebuild the documented
+         // procedure for independent review; never synthesize a step.
+         const selected=sources.find(source=>!source.historical);
+         if(selected){
+           try{
+             let full=fullDocumentPassage(reviewSnapshot,selected.documentId,selected.versionId);
+             if(!full&&plan.beginRead('document',selected.documentId)){
+               try{
+                 const doc=await readDocument(selected.documentId);
+                 if(doc&&doc.versionId===selected.versionId){
+                   const added=collect(sources,[documentToSource(doc)],budget.limits.maxSources);
+                   plan.recordRead(added?'evidence':'unchanged',added);
+                 }else plan.recordRead('inaccessible');
+               }catch(error){readFailure(error,true);}
+               reviewSnapshot=evidenceIndex.snapshot([...sources,...historicalSources]);
+               full=fullDocumentPassage(reviewSnapshot,selected.documentId,selected.versionId);
+             }
+             if(full){
+               const catalog=reviewSnapshot.catalog[full.index];
+               const first=catalog?.spans.find(span=>!/^#/.test(span.text.trim()));
+               const rawPlan=raw as {operation?:unknown}|undefined;
+               const operation=typeof rawPlan?.operation==='string'&&rawPlan.operation.trim()?rawPlan.operation.trim():'Responder com o procedimento completo documentado';
+               if(first){
+                 const placeholder:ResolvedResponsePlan={plan:{operation,coverage:'sufficient',units:[{kind:'instruction',text:first.text,refs:[first.id]}],progress:null},
+                   answer:first.text,units:[{text:first.text,end:first.text.length}],claims:[{unit:1,kind:'current',refs:[]}],versionIds:[selected.versionId]};
+                 const rebuilt=literalCompleteRebuild(placeholder,reviewSnapshot);
+                 if(rebuilt){literalRebuild=rebuilt;literalRebuildAttempted=true;continue;}
+               }
+             }
+           }catch{/* fail closed below */}
+         }
+       }
        if(proposed){
-         const requireComplete=preference==='complete'&&!focused;
          // The model's cited version choice, not ranking, determines which
          // full documents to read for a complete response. No extra LLM step.
          if(requireComplete){
