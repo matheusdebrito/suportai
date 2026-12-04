@@ -22,7 +22,7 @@ import {completeProcedureChecks,episodeQuality,retrievalMetrics} from './episode
 import {writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {resolveAgentLimits} from './agent-budget.js';
-import {AGENT_GENERATION_TEMPERATURE} from './agent.js';
+import {generationTemperature} from './agent.js';
 import {pool,query,transaction} from './db.js';
 import {buildApp} from './server.js';
 import {hashToken,type Actor} from './security.js';
@@ -451,7 +451,7 @@ if(!process.env.TEST_DATABASE_URL){
       const supplementalFailures=()=>turns.flatMap((turn,i)=>supplementalEpisodeChecks('phone-no-password-v2',i+1,turn.answer,turn.capture?.agentMetrics.supportPreference).map(check=>'phone:'+(i+1)+':'+check));
 
       const behaviorFailures=()=>turns.flatMap((turn,i)=>supportBehaviorChecks('phone-no-password-v2',i+1,turn.answer,turn.states[0]?.persistedProgress,turn.capture).map(check=>'phone:'+(i+1)+':'+check));
-      const writeReport=()=>writeFileSync(process.env.EPISODE_REPORT_PATH||'episode-real-report.json',JSON.stringify({mode:'real-http',architecture:'evidence_plan_v2',fixtureVersion,model:configuredChatModel(),promptContract:PROMPT_CONTRACT_IDENTITY,embeddingModel:configuredEmbeddingModel(),temperature:AGENT_GENERATION_TEMPERATURE,limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(article).digest('hex'),commit:process.env.EVALUATION_COMMIT||null,ranking,turns,qualityContract:PHONE_POLICY_QUALITY_CONTRACT,supplementalFailures:supplementalFailures(),behaviorContract:BEHAVIOR_CONTRACT,behaviorFailures:behaviorFailures(),expectedTurnCount:5,complete:turns.length===5,humanReview:'pending'},null,2));
+      const writeReport=()=>writeFileSync(process.env.EPISODE_REPORT_PATH||'episode-real-report.json',JSON.stringify({mode:'real-http',architecture:'evidence_plan_v2',fixtureVersion,model:configuredChatModel(),promptContract:PROMPT_CONTRACT_IDENTITY,embeddingModel:configuredEmbeddingModel(),temperature:generationTemperature(),temperatureIdentity:'effective-generation-v1',limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(article).digest('hex'),commit:process.env.EVALUATION_COMMIT||null,ranking,turns,qualityContract:PHONE_POLICY_QUALITY_CONTRACT,supplementalFailures:supplementalFailures(),behaviorContract:BEHAVIOR_CONTRACT,behaviorFailures:behaviorFailures(),expectedTurnCount:5,complete:turns.length===5,humanReview:'pending'},null,2));
       const previous:string[]=[];
       for(const message of messages){
         const response=await postTurn(app,headers,conversation,message);
@@ -562,7 +562,7 @@ if(!process.env.TEST_DATABASE_URL){
         writeFileSync(reportPath,JSON.stringify({
           mode,commit:process.env.EVALUATION_COMMIT||null,
           model:configuredChatModel(),promptContract:PROMPT_CONTRACT_IDENTITY,embeddingModel:configuredEmbeddingModel(),
-          temperature:AGENT_GENERATION_TEMPERATURE,limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(JSON.stringify(evaluationCorpus)).digest('hex'),
+          temperature:generationTemperature(),temperatureIdentity:'effective-generation-v1',limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(JSON.stringify(evaluationCorpus)).digest('hex'),
           baseMatrixHash:createHash('sha256').update(JSON.stringify(expandedEpisodes)).digest('hex'),
           architecture:'evidence_plan_v2',
           ...(mode==='real-http-targeted'?{fullValidation:false,selectedEpisodeIds:evaluationCorpus.map(e=>e.id)}:{}),
@@ -601,6 +601,10 @@ if(!process.env.TEST_DATABASE_URL){
       turnInterpreter:async(input,budget)=>{
         budget.startModelTurn();
         const existing=input.subjects.find(s=>s.topic==='Inspeção de bancada');
+        if(input.message==='Não fechou'){
+          assert.equal(input.pendingStep?.investigationId,existing?.id);
+          assert.equal(input.pendingStep?.step.question,'A proteção está fechada?');
+        }else assert.equal(input.pendingStep,undefined);
         return {status:'accepted',decision:{route:existing?'existing':'new',investigationId:existing?.id??null,topic:existing?null:'Inspeção de bancada',
          intent:'knowledge',mode:existing?'inherit':'guided',focused:false,query:'inspeção de bancada',equipment:null,environment:null,observations:[]}};
       },

@@ -626,13 +626,16 @@ test('a plan that ignores progress does not erase the pending guided step',async
 test('the generation temperature is fixed outside evaluation and bounded inside it',async()=>{
  const {generationTemperature,AGENT_GENERATION_TEMPERATURE}=await import('./agent.js');
  assert.equal(generationTemperature({}),AGENT_GENERATION_TEMPERATURE);
- assert.equal(generationTemperature({EVAL_GENERATION_TEMPERATURE:''}),AGENT_GENERATION_TEMPERATURE);
- assert.equal(generationTemperature({EVAL_GENERATION_TEMPERATURE:'0'}),0);
- assert.equal(generationTemperature({EVAL_GENERATION_TEMPERATURE:'0.0'}),0);
- assert.equal(generationTemperature({EVAL_GENERATION_TEMPERATURE:'2'}),AGENT_GENERATION_TEMPERATURE);
- assert.equal(generationTemperature({EVAL_GENERATION_TEMPERATURE:'-1'}),AGENT_GENERATION_TEMPERATURE);
- assert.equal(generationTemperature({EVAL_GENERATION_TEMPERATURE:'abc'}),AGENT_GENERATION_TEMPERATURE);
- assert.equal(generationTemperature({EVAL_GENERATION_TEMPERATURE:'1'}),1);
+ assert.equal(generationTemperature({NODE_ENV:'production',EVAL_GENERATION_TEMPERATURE:'0'}),AGENT_GENERATION_TEMPERATURE);
+ assert.equal(generationTemperature({EVAL_GENERATION_TEMPERATURE:'0'}),AGENT_GENERATION_TEMPERATURE);
+ const evaluate=(value:string)=>generationTemperature({NODE_ENV:'test',EVAL_GENERATION_TEMPERATURE:value});
+ assert.equal(evaluate(''),AGENT_GENERATION_TEMPERATURE);
+ assert.equal(evaluate('0'),0);
+ assert.equal(evaluate('0.0'),0);
+ assert.equal(evaluate('2'),AGENT_GENERATION_TEMPERATURE);
+ assert.equal(evaluate('-1'),AGENT_GENERATION_TEMPERATURE);
+ assert.equal(evaluate('abc'),AGENT_GENERATION_TEMPERATURE);
+ assert.equal(evaluate('1'),1);
 });
 test('LUNA-18: literal precondition does not resolve independent applicability uncertainty',async()=>{
  const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';

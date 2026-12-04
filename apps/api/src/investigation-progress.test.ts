@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import type {Source} from './retrieval.js';
 import {TurnEvidenceIndex,resolveResponsePlan} from './response-plan.js';
-import {proposedProgress,prepareProgressForReview,validInvestigationProgress,progressSourceVersions,pendingMatchesReply} from './investigation-progress.js';
+import {proposedProgress,prepareProgressForReview,validInvestigationProgress,progressSourceVersions,pendingMatchesReply,explicitProgressOutcome,isShortProgressReply} from './investigation-progress.js';
 const doc:Source={documentId:randomUUID(),versionId:randomUUID(),versionNumber:1,title:'Rotina',content:'Confira a proteção.\nAbra o painel.',ordinal:0,score:1};
 const snapshot=new TurnEvidenceIndex().snapshot([doc]);
 const units=[{kind:'current',text:'Confira a proteção.',refs:[snapshot.catalog[0].spans[0].id]},{kind:'question',text:'A proteção está fechada?',refs:[]}];
@@ -110,4 +110,13 @@ test('LUNA-06: a fabricated prior report cannot erase a valid new recommendation
  const withoutPending=prepareProgressForReview(resolve({previousResult:{outcome:'reported_success',quote:'Sim'},next:null},false),snapshot,'Sim',{...previous,pending:null});
  assert.equal(withoutPending.discarded,true);
  assert.deepEqual(withoutPending.progress.state?.reports,[]);
+});
+
+test('LUNA-22: a yes/no or state reply cannot prove success without the meaning of the pending question',()=>{
+ for(const text of ['sim','não','ainda não','está aberto','está fechada']){
+  assert.equal(isShortProgressReply(text),true);assert.equal(explicitProgressOutcome(text),null);
+ }
+ assert.equal(explicitProgressOutcome('Não consegui.'),'reported_failure');
+ assert.equal(explicitProgressOutcome('Consegui!'),'reported_success');
+ assert.equal(isShortProgressReply('Não consegui, agora preciso de outro sistema'),false);
 });

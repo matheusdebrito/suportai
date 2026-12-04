@@ -8,6 +8,7 @@ import type {HistoryMessage} from './conversation-memory.js';
 import type {InvestigationDraft,InvestigationSubject} from './investigation-state.js';
 import {hasKnowledgeSecrets} from './credential-policy.js';
 import type {SupportPreference} from './support-dialogue.js';
+import {isShortProgressReply,pendingMatchesReply,type InvestigationProgress} from './investigation-progress.js';
 
 const routes=['new','existing','standalone','uncertain'] as const;
 const intents=['knowledge','social','write','clarify'] as const;
@@ -24,8 +25,8 @@ export type SemanticTurn={
  // Provider v3 metadata is semantic interpretation, not technical evidence.
  currentObjective?:string|null;subjectRelation?:SubjectRelation;relationQuote?:string|null;
 };
-export type SemanticTurnInput={message:string;subjects:InvestigationSubject[];activeId:string|null;lastKnownId?:string|null;history:HistoryMessage[];subjectContext?:{id:string;lastUserMessage:string;earliestVisibleUserMessage?:string}[]};
-export type SemanticFailure='schema_invalid'|'invalid_json'|'unknown_subject'|'missing_query'|'unsafe_query'|'routing_or_observation_invalid'|'invalid_response_goal'|'invalid_route_intent'|'missing_subject'|'incompatible_subject_field'|'named_resume_conflict'|'invalid_query'|'invalid_observation_shape'|'unsafe_subject'|'invalid_objective'|'invalid_subject_relation'|'provider_interrupted'|'provider_error'|'provider_timeout'|'budget';
+export type SemanticTurnInput={message:string;subjects:InvestigationSubject[];activeId:string|null;lastKnownId?:string|null;history:HistoryMessage[];subjectContext?:{id:string;lastUserMessage:string;earliestVisibleUserMessage?:string}[];pendingStep?:{investigationId:string;step:NonNullable<InvestigationProgress['pending']>}};
+export type SemanticFailure='schema_invalid'|'invalid_json'|'unknown_subject'|'missing_query'|'unsafe_query'|'routing_or_observation_invalid'|'invalid_response_goal'|'invalid_route_intent'|'missing_subject'|'incompatible_subject_field'|'named_resume_conflict'|'pending_reply_conflict'|'invalid_query'|'invalid_observation_shape'|'unsafe_subject'|'invalid_objective'|'invalid_subject_relation'|'provider_interrupted'|'provider_error'|'provider_timeout'|'budget';
 export type SemanticAuxiliaryDiagnostics={discardedObservations:number;discardedContextFields:number};
 export type SemanticTurnResult={status:'accepted';decision:SemanticTurn;auxiliaryDiagnostics?:SemanticAuxiliaryDiagnostics}|{status:'disabled'|'invalid'|'unavailable'|'budget';reason?:SemanticFailure};
 export type TurnInterpreter=(input:SemanticTurnInput,budget:AgentBudget)=>Promise<SemanticTurnResult>;
@@ -84,6 +85,14 @@ function explicitResumeCandidate(input:SemanticTurnInput):InvestigationSubject|u
   .some(name=>label.length>=3&&name&&(' '+name+' ').includes(' '+label+' ')));
  return matches.length===1?matches[0]:undefined;
 }
+/** Only a current, visible, exact last delivered question is eligible.
+ * This is an identity constraint/hint, not a semantic route or outcome. */
+function eligiblePendingStep(input:SemanticTurnInput){
+ const pending=input.pendingStep,last=input.history.at(-1);
+ if(!pending||pending.investigationId!==input.activeId||!input.subjects.some(subject=>subject.id===pending.investigationId)||
+    last?.role!=='assistant'||!pendingMatchesReply({pending:pending.step,reports:[]},last.content))return null;
+ return {investigationId:pending.investigationId,operation:pending.step.operation,instruction:pending.step.instruction,question:pending.step.question};
+}
 function validateSemanticTurn(value:unknown,input:SemanticTurnInput):SemanticValidation{
  const fail=(reason:SemanticFailure):SemanticValidation=>({ok:false,reason});
  if(!exact(value,keys)||!routes.includes(value.route as SemanticTurn['route'])||!intents.includes(value.intent as SemanticTurn['intent'])||
@@ -108,6 +117,10 @@ function validateSemanticTurn(value:unknown,input:SemanticTurnInput):SemanticVal
  }else if(topic!==null)return fail('incompatible_subject_field');
  if(route==='uncertain'&&value.intent!=='clarify')return fail('invalid_route_intent');
  if(route!=='existing'&&explicitResumeCandidate(input))return fail('named_resume_conflict');
+ const pending=eligiblePendingStep(input);
+ if(pending&&isShortProgressReply(input.message)&&route!=='uncertain'&&
+    (route!=='existing'||investigationId!==pending.investigationId||value.intent!=='knowledge'))
+  return fail('pending_reply_conflict');
  if(value.mode==='complete'&&value.focused)return fail('invalid_response_goal');
  // Auxiliary material cannot authorize a route or change its intent.
  // Invalid shapes and nonliteral observations are quarantined independently.
@@ -196,7 +209,8 @@ export function semanticContext(decision:SemanticTurn):string{
  * lexical guess when a semantic provider was enabled. */
 export async function interpretSemanticTurn(provider:OpenAI|null,input:SemanticTurnInput,budget:AgentBudget):Promise<SemanticTurnResult>{
  if(!provider)return {status:'disabled'};
- const data=JSON.stringify({message:input.message,activeId:input.activeId,lastKnownId:input.lastKnownId??null,
+ const pendingStep=eligiblePendingStep({...input,subjects:input.subjects.slice(0,40)});
+ const data=JSON.stringify({message:input.message,activeId:input.activeId,lastKnownId:input.lastKnownId??null,pendingStep,
   subjects:input.subjects.slice(0,40).map(s=>({id:s.id,topic:s.topic,equipment:s.equipmentOrSystem,environment:s.environment,previousPreference:s.supportPreference,
    lastUserMessage:input.subjectContext?.find(c=>c.id===s.id&&safeText(c.lastUserMessage,400))?.lastUserMessage??null,
    earliestVisibleUserMessage:input.subjectContext?.find(c=>c.id===s.id&&safeText(c.earliestVisibleUserMessage,240))?.earliestVisibleUserMessage??null})),
@@ -208,9 +222,11 @@ export async function interpretSemanticTurn(provider:OpenAI|null,input:SemanticT
  for(let attempt=0;attempt<2;attempt++){
   const allocation=budget.startModelTurn();
   if(!allocation)return {status:'budget',reason:'budget'};
-  const instructions=system+(attempt?' A decisão anterior foi rejeitada pelo contrato local ('+lastFailure+'). Refaça a interpretação, usando somente IDs da lista, topic nulo para existing, responseGoal único para a mensagem atual e campos nulos quando não se aplicarem. Consulte repairHint quando fornecido: ele indica uma correspondência nominal única entre os assuntos visíveis; reavalie o pedido original e use existing com esse ID se for a retomada explicitamente solicitada. Se o assunto continuar incerto, use uncertain/clarify; não invente assunto, fatos ou IDs.':'');
+  const instructions=system+(attempt?' A decisão anterior foi rejeitada pelo contrato local ('+lastFailure+'). Refaça a interpretação, usando somente IDs da lista, topic nulo para existing, responseGoal único para a mensagem atual e campos nulos quando não se aplicarem. Consulte repairHint quando fornecido: unique_named_resume indica retomada nominal; eligible_pending_reply indica resposta curta à pergunta pendente efetivamente entregue. Reavalie o pedido e mantenha o ID pertinente; use uncertain/clarify se a interpretação material continuar incerta. Se o assunto continuar incerto, use uncertain/clarify; não invente assunto, fatos ou IDs.':'');
   const candidate=attempt&&lastFailure==='named_resume_conflict'?explicitResumeCandidate({...input,subjects:input.subjects.slice(0,40)}):undefined;
-  const payload=candidate?JSON.stringify({...JSON.parse(data),repairHint:{kind:'unique_named_resume',investigationId:candidate.id}}):data;
+  const repairHint=candidate?{kind:'unique_named_resume',investigationId:candidate.id}:
+   attempt&&lastFailure==='pending_reply_conflict'&&pendingStep?{kind:'eligible_pending_reply',investigationId:pendingStep.investigationId}:null;
+  const payload=repairHint?JSON.stringify({...JSON.parse(data),repairHint}):data;
   const signal=AbortSignal.timeout(allocation.timeoutMs);
   try{
    const response=await provider.chat.completions.create({

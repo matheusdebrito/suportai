@@ -10,7 +10,7 @@ import {safeErrorType} from './safe-errors.js';
 import {withConversationTurnLock} from './conversation-lock.js';
 import {listInvestigationSubjects,readInvestigationState,saveInvestigationState,visibleInvestigationVersions} from './investigation-state.js';
 import {routeInvestigation,selectActiveInvestigation,updateInvestigationFromMessage} from './investigation-dialogue.js';
-import {progressSourceVersions,validInvestigationProgress} from './investigation-progress.js';
+import {progressSourceVersions,validInvestigationProgress,pendingMatchesReply} from './investigation-progress.js';
 import {logTurnTelemetry,recordTurnTelemetry} from './telemetry.js';
 import {configuredChatModel} from './llm.js';
 import {client} from './llm.js';
@@ -247,7 +247,12 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
      const earliest=previous.rows.filter(m=>m.investigation_id===s.id&&m.role==='user').at(-1);
      return last?[{id:s.id,lastUserMessage:String(last.content).slice(0,400),...(earliest?{earliestVisibleUserMessage:String(earliest.content).slice(0,240)}:{})}]:[];
    });
-   const interpreted:SemanticTurnResult=await interpret({message:userMessage,subjects,activeId,lastKnownId,history:recentForRouting,subjectContext},budget);
+   // Read the active state under the same authorization boundary only when
+   // the last visible reply may contain a question. Re-read after routing.
+   const activeState=activeId&&lastAssistant?.includes('?')?await readInvestigationState(a,id,activeId):null;
+   const eligible=activeState?.progress&&pendingMatchesReply(activeState.progress,lastAssistant)?activeState.progress.pending:null;
+   const interpreted:SemanticTurnResult=await interpret({message:userMessage,subjects,activeId,lastKnownId,history:recentForRouting,subjectContext,
+     ...(activeState&&eligible?{pendingStep:{investigationId:activeState.id,step:eligible}}:{})},budget);
    const semantic=interpreted.status==='accepted'?interpreted.decision:undefined;
    // The legacy classifier is only the local/offline compatibility path.
    // Do not silently choose a subject by regex after a failed model review.

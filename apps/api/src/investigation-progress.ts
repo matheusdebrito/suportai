@@ -8,6 +8,22 @@ type Step={operation:string;instruction:string;question:string;versionIds:string
 export type InvestigationProgress={pending:Step|null;reports:{step:Step;outcome:Outcome;quote:string}[]};
 type NextStep={instructionUnits:number[];questionUnit:number};
 export type ProgressProposal={previousResult:{outcome:Outcome;quote:string}|null;next:NextStep|null};
+// This narrow protocol recognizes short replies to an already delivered
+// pending question; it cannot choose an investigation or prove execution.
+// Bare yes/no and state descriptions require the meaning of that question.
+const explicitSuccess=new Set(['consegui','deu certo','funcionou','já fiz','ja fiz']);
+const explicitFailure=new Set(['não consegui','nao consegui','não funcionou','nao funcionou','falhou','deu errado','não deu','nao deu']);
+const contextDependentReply=new Set(['sim','não','nao','ainda não','ainda nao','está aberto','esta aberto','está fechada','esta fechada']);
+function normalizedShortReply(message:string):string{
+ return message.normalize('NFKC').trim().toLowerCase().replace(/[.!]+$/,'');
+}
+export function explicitProgressOutcome(message:string):'reported_success'|'reported_failure'|null{
+ const value=normalizedShortReply(message);
+ return explicitSuccess.has(value)?'reported_success':explicitFailure.has(value)?'reported_failure':null;
+}
+export function isShortProgressReply(message:string):boolean{
+ return explicitProgressOutcome(message)!==null||contextDependentReply.has(normalizedShortReply(message));
+}
 const exact=(v:unknown,keys:readonly string[]):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&
  Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 // Do not store proposed/observed credentials in long-lived step state.

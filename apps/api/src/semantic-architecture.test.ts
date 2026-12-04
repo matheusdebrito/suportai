@@ -608,3 +608,24 @@ test('LUNA-01/02: a focused question and a later full request keep the selected 
  assert.equal(applySemanticMemory(topic,resumed.decision,after).topic,topic);
  assert.equal(responseGoalOf(resumed.decision),'complete');
 });
+
+test('LUNA-22: a short reply to an eligible pending question cannot be routed into another investigation',async()=>{
+ const other=randomUUID();
+ const step={operation:'Inspeção',instruction:'Confira o indicador.',question:'A falha continua?',versionIds:[randomUUID()]};
+ const x:SemanticTurnInput={message:'não consegui',activeId:caseId,subjects:[...input.subjects,{id:other,topic:'Outro assunto'}],
+  history:[{role:'assistant',content:'Confira o indicador. [1]\nA falha continua?'}],pendingStep:{investigationId:caseId,step}};
+ const wrong=semantic({route:'new',investigationId:null,topic:'Outra operação',query:'outra operação',mode:'guided'});
+ const correct=semantic({query:'inspeção indicador',mode:'inherit'});
+ assert.deepEqual(validateProviderSemanticTurn(providerTurn(wrong),x),{ok:false,reason:'pending_reply_conflict'});
+ assert.equal(parseSemanticTurn(semantic({investigationId:other}),x),null);
+ const calls:any[]=[];
+ const result=await interpretSemanticTurn(scripted([assistant(JSON.stringify(providerTurn(wrong))),assistant(JSON.stringify(providerTurn(correct)))],calls),x,new AgentBudget());
+ assert.equal(result.status,'accepted');
+ if(result.status==='accepted')assert.equal(result.decision.investigationId,caseId);
+ assert.deepEqual(JSON.parse(calls[0].messages[1].content).pendingStep,{investigationId:caseId,operation:step.operation,instruction:step.instruction,question:step.question});
+ assert.deepEqual(JSON.parse(calls[1].messages[1].content).repairHint,{kind:'eligible_pending_reply',investigationId:caseId});
+ for(const changed of [{...x,history:[{role:'assistant' as const,content:'Outro pedido?'}]},{...x,activeId:other},{...x,subjects:[{id:other,topic:'Outro assunto'}]},{...x,message:'Agora preciso configurar outro sistema'}])
+  assert.ok(parseSemanticTurn(wrong,changed));
+ const clarify=semantic({route:'uncertain',investigationId:null,topic:null,intent:'clarify',query:'',mode:'adaptive'});
+ assert.ok(parseSemanticTurn(clarify,x));
+});

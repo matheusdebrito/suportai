@@ -24,7 +24,7 @@ import {boundedRead,isDeadlineError,ReadDeadlineError} from './agent-deadline.js
 import {InvestigationPlan,type InvestigationMetrics} from './agent-investigation-plan.js';
 import {investigationContextMessage,investigationContextData} from './investigation-dialogue.js';
 import type {InvestigationDraft} from './investigation-state.js';
-import {prepareProgressForReview,pendingMatchesReply,type InvestigationProgress} from './investigation-progress.js';
+import {prepareProgressForReview,pendingMatchesReply,explicitProgressOutcome,type InvestigationProgress} from './investigation-progress.js';
 import {knowledgeSelectionTool,parseKnowledgeSelection,type KnowledgeSelection} from './knowledge-selection.js';
 import {semanticContext,semanticDecisionData,semanticPreference,responseGoalOf,type SemanticTurn,type SemanticTurnResult} from './semantic-turn.js';
 import {reviewDialogueReply,neutralQuestionCandidate} from './dialogue-review.js';
@@ -34,6 +34,7 @@ export const AGENT_GENERATION_TEMPERATURE=0.2;
  * evaluation may request 0 to reduce sampling variance. The value is bounded
  * to the model contract and an invalid value falls back to the default. */
 export function generationTemperature(env:Record<string,string|undefined>=process.env):number{
+ if(env.NODE_ENV!=='test')return AGENT_GENERATION_TEMPERATURE;
  const raw=env.EVAL_GENERATION_TEMPERATURE;
  if(raw===undefined||raw==='')return AGENT_GENERATION_TEMPERATURE;
  if(!/^(?:0(?:\.\d+)?|1(?:\.0+)?)$/.test(raw))return AGENT_GENERATION_TEMPERATURE;
@@ -123,17 +124,6 @@ function literalGapCompletion(resolved:ResolvedResponsePlan,snapshot:EvidenceSna
  return {operation:resolved.plan.operation,coverage:resolved.plan.coverage,units,progress:null};
 }
 
-/** A short literal reply to the pending guided question is a report, not a new
- * request: the outcome is unambiguous in the language of the conversation. */
-function shortGuidedReport(message:string):'reported_success'|'reported_failure'|null{
- const value=message.normalize('NFKC').trim().toLowerCase().replace(/[.!]+$/,'');
- if(!value||value.length>40)return null;
- const success=new Set(['sim','consegui','deu certo','funcionou','já fiz','ja fiz','está aberto','esta aberto','está fechada','esta fechada']);
- const failure=new Set(['não','nao','não consegui','nao consegui','não funcionou','nao funcionou','falhou','deu errado','ainda não','ainda nao','não deu','nao deu']);
- if(success.has(value))return 'reported_success';
- if(failure.has(value))return 'reported_failure';
- return null;
-}
 /** Complete requests: rebuild the whole unit set from the documented lines of
  * each fully read and cited current document, in document order. The rebuilt
  * plan is a new proposal and still goes through the independent review. */
@@ -165,6 +155,9 @@ function literalCompleteRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceS
  const rebuilt=[...units,...resolved.plan.units.filter(unit=>unit.kind==='question')];
  if(rebuilt.length>20)return null;
  if(rebuilt.reduce((size,unit)=>size+unit.text.length,0)>3000)return null;
+ // Identical text and references are not new evidence.
+ const identity=(items:PlannedUnit[])=>JSON.stringify(items.map(unit=>[unit.text,unit.refs]));
+ if(identity(rebuilt)===identity(resolved.plan.units))return null;
  return {operation:resolved.plan.operation,coverage:'sufficient',units:rebuilt,progress:null};
 }
 export type AgentOutput={answer:string;sources:Source[];progress?:InvestigationProgress;pendingActions:{id:string;title:string;content:string;spaceName:string;documentId?:string;beforeContent?:string}[];metrics?:AgentMetrics&InvestigationMetrics};
@@ -587,7 +580,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
             if(literalDiagnostic)failedUnit=literalDiagnostic.unit;
            let memoryIssue:EvaluationPlan['memoryIssue']=resolution.ok?resolution.memoryIssue:undefined;
            let preparedProgress=prepareProgressForReview(proposed,reviewSnapshot,userMessage,previousProgress);
-           const shortReport=shortGuidedReport(userMessage);
+           const shortReport=explicitProgressOutcome(userMessage);
            if(shortReport&&previousProgress?.pending&&!preparedProgress.resolved.plan.progress?.previousResult){
             const current=preparedProgress.resolved.plan.progress;
             const reported={...preparedProgress.resolved,plan:{...preparedProgress.resolved.plan,
