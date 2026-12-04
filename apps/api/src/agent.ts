@@ -787,6 +787,24 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
             if(requireComplete&&!literalRebuildAttempted&&['incomplete_procedure','model_rejected','model_uncertain','entailment_rejected'].includes(failure)){
              const rebuilt=literalCompleteRebuild(proposed!,reviewSnapshot);
              if(rebuilt){literalRebuildAttempted=true;literalRebuild=rebuilt;rejectedPlanFingerprint=undefined;}
+             else if(failure==='incomplete_procedure'){
+              // The full document may not have been read yet. Read the cited
+              // current source in full and rebuild the documented procedure;
+              // the rebuilt plan still goes through independent review.
+              const selected=proposed!.versionIds.map(id=>sources.find(source=>source.versionId===id)).find(Boolean)??sources.find(source=>!source.historical);
+              if(selected&&plan.beginRead('document',selected.documentId)){
+               try{
+                const doc=await readDocument(selected.documentId);
+                if(doc&&doc.versionId===selected.versionId){
+                 const added=collect(sources,[documentToSource(doc)],budget.limits.maxSources);
+                 plan.recordRead(added?'evidence':'unchanged',added);
+                 reviewSnapshot=evidenceIndex.snapshot([...sources,...historicalSources]);
+                 const retry=literalCompleteRebuild(proposed!,reviewSnapshot);
+                 if(retry){literalRebuildAttempted=true;literalRebuild=retry;rejectedPlanFingerprint=undefined;}
+                }else plan.recordRead('inaccessible');
+               }catch(error){readFailure(error,true);}
+              }
+             }
             }
             if(requireComplete&&failure==='incomplete_procedure'&&!literalRebuildAttempted&&reviewDimensions?.coverageReview?.status==='documented_omission'){
              const rebuilt=literalGapCompletion(proposed!,reviewSnapshot,reviewDimensions.coverageReview.gaps??[]);
