@@ -114,6 +114,39 @@ test('a guided proposal records only the recommended step and then the specific 
  assert.equal(second.progress?.reports.length,1);
 });
 
+test('a guided multi-span rejection keeps the stage and preserves the reported result',async()=>{
+ const doc=source('Telefone de laboratório','1. Consulte o IP no menu Status.\n2. Abra o IP no navegador.\n3. Autentique-se com suas credenciais autorizadas.\n4. Ative Account Active: YES.');
+ const question='Conseguiu abrir a página do telefone no navegador?';
+ const pending={operation:'Configurar o telefone',instruction:'Consulte o IP no menu Status. Abra o IP no navegador.',question,versionIds:[doc.versionId]};
+ const investigation={topic:'Configuração de telefone de laboratório',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],
+  sourceVersionIds:[doc.versionId],supportPreference:'guided' as const,progress:{pending,reports:[]}};
+ const calls:any[]=[];
+ const out=await respond(actor,randomUUID(),'sim',[{role:'assistant',content:question}],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Configurar o telefone',coverage:'sufficient',progress:{previousResult:{outcome:'reported_success',quote:'sim'},next:{instructionUnits:[1],questionUnit:2}},units:[
+   {kind:'instruction',text:'Na página do telefone, autentique-se com suas credenciais autorizadas e ative "Account Active: YES".',refs:[catalog(req)[0].spans[2].id,catalog(req)[0].spans[3].id]},
+   {kind:'question',text:'Conseguiu ativar "Account Active: YES"?',refs:[]}]}),
+  req=>review(req),
+  ()=>assistant({u1:'unsupported'}),
+  req=>{
+   const units=JSON.parse(req.messages[1].content).units as {kind:string;text:string}[];
+   assert.ok(units.some(unit=>unit.text.includes('Autentique-se com suas credenciais autorizadas.')));
+   assert.ok(units.some(unit=>unit.text.includes('Ative Account Active: YES.')));
+   assert.equal(units.at(-1)?.kind,'question');
+   assert.equal(units.at(-1)?.text,'Conseguiu concluir esta etapa?');
+   return review(req);
+  },
+  ()=>assistant({u1:'entailed'})
+ ],calls),async()=>[doc],{semantic:decision({route:'existing',investigationId:randomUUID(),mode:'inherit',query:'configurar telefone de laboratório; autenticar e ativar a conta'}),
+  investigation,continuesActiveSubject:true,executeInterpretedLookup:true,budget:interpretedBudget(10),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.progress?.reports[0]?.outcome,'reported_success');
+ assert.equal(out.progress?.reports[0]?.quote,'sim');
+ assert.equal(out.progress?.reports[0]?.step.question,question);
+ assert.match(out.answer,/Autentique-se com suas credenciais autorizadas/);
+ assert.match(out.answer,/Ative Account Active: YES/);
+ assert.match(out.answer,/Conseguiu concluir esta etapa\?/);
+});
+
 test('complementary sources can be selected in a single proposal without guessing from rank',async()=>{
  const a=source('Preparação','Desligue o painel.'),b=source('Inspeção','Confira o indicador.');
  const model=scripted([req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',progress:null,units:[

@@ -67,9 +67,15 @@ export function plannedRecoveryInstruction(reason:GroundingFailure,issue?:Ground
 /** Option A: a unit rejected for undocumented order or scope is rebuilt from the
  * literal quotes of its own cited spans, in document order. The rebuilt plan is
  * a new proposal: it still goes through the independent review (and the audit,
- * when the rebuilt text is not literal). Nothing is approved by this step. */
+ * when the rebuilt text is not literal). Nothing is approved by this step.
+ * In guided service, each documented action becomes its own unit instead of a
+ * joined multi-step sentence; the question must describe one stage, not a pair
+ * of sequential actions. The user-reported result is carried only as a
+ * provisional relation for that new review. */
 function literalUnitRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot,
- diagnostics:readonly {unit:number;issue:string}[]):{operation:string;coverage:ResponsePlan['coverage'];units:PlannedUnit[];progress:null}|null{
+ diagnostics:readonly {unit:number;issue:string}[],
+ options:{guided?:boolean;previousResult?:NonNullable<import('./investigation-progress.js').ProgressProposal['previousResult']>|null}={}):
+ {operation:string;coverage:ResponsePlan['coverage'];units:PlannedUnit[];progress:import('./investigation-progress.js').ProgressProposal|null}|null{
  const rebuildable=new Set(['invented_order','unsupported','unsupported_scope','insufficient_reference','uncertain']);
  const located=(ref:string)=>{
   const entry=snapshot.entries.get(ref);if(!entry)return null;
@@ -79,23 +85,38 @@ function literalUnitRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceSnaps
   if(index<0||!source)return null;
   return {passage:entry.passage,index,quote:entry.quote,historical:source.historical===true};
  };
+ const strip=(value:string)=>value.replace(/^(?:\d+[.)]|[-*+])\s+/,'').trim();
  let changed=false;
- const units=resolved.plan.units.map((unit,index)=>{
+ let multiStep=false;
+ const units:PlannedUnit[]=[];
+ resolved.plan.units.forEach((unit,index)=>{
   const diagnostic=diagnostics.find(d=>d.unit===index+1);
   if(!diagnostic||!rebuildable.has(diagnostic.issue)||!unit.refs.length||
-     unit.kind==='documented_value'||unit.kind==='configuration_value')return unit;
+     unit.kind==='documented_value'||unit.kind==='configuration_value'){units.push(unit);return;}
   const ordered=unit.refs.map(located);
-  if(ordered.some(item=>item===null))return unit;
+  if(ordered.some(item=>item===null)){units.push(unit);return;}
   const spans=ordered.filter((item):item is NonNullable<typeof item>=>item!==null);
-  if(spans.length!==unit.refs.length||spans.some(item=>item.historical))return unit;
+  if(spans.length!==unit.refs.length||spans.some(item=>item.historical)){units.push(unit);return;}
   spans.sort((a,b)=>a.passage-b.passage||a.index-b.index);
-  const text=spans.map(item=>item.quote.replace(/^(?:\d+[.)]|[-*+])\s+/,'').trim()).filter(Boolean).join(' ');
-  if(!text||text.length>700||/[\r\n]/.test(text)||text===unit.text)return unit;
+  if(options.guided&&spans.length>1){
+   // A guided stage may legitimately contain two documented actions. If the
+   // user is reporting the previous stage, the closing question must cover the
+   // whole stage, not only the last action; otherwise the reviewer sees a
+   // scope mismatch and the reported result is lost with the rejected plan.
+   multiStep=true;
+  }
+  const text=spans.map(item=>strip(item.quote)).filter(Boolean).join(' ');
+  if(!text||text.length>700||/[\r\n]/.test(text)||text===unit.text){units.push(unit);return;}
   changed=true;
-  return {kind:unit.kind,text,refs:spans.map(item=>snapshot.catalog[item.passage-1].spans[item.index].id)};
+  units.push({kind:unit.kind,text,refs:spans.map(item=>snapshot.catalog[item.passage-1].spans[item.index].id)});
  });
  if(!changed)return null;
- return {operation:resolved.plan.operation,coverage:resolved.plan.coverage,units,progress:null};
+ if(multiStep&&options.guided&&options.previousResult){
+  const last=units[units.length-1];
+  if(last?.kind==='question')units[units.length-1]={...last,text:'Conseguiu concluir esta etapa?'};
+ }
+ return {operation:resolved.plan.operation,coverage:resolved.plan.coverage,units,
+  progress:options.previousResult?{previousResult:options.previousResult,next:null}:null};
 }
 
 /** Option A for omissions: a documented action that the proposal left out is
@@ -286,7 +307,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  let clarificationRecoveryAttempted=false;
  let synthesisRecoveryAttempted=false;
  let rejectedPlanFingerprint:string|undefined;
- let literalRebuild:{operation:string;coverage:ResponsePlan['coverage'];units:PlannedUnit[];progress:null}|null=null;
+ let literalRebuild:{operation:string;coverage:ResponsePlan['coverage'];units:PlannedUnit[];progress:import('./investigation-progress.js').ProgressProposal|null}|null=null;
  let literalRebuildAttempted=false;
  // This report is a provisional hint from the first review, never persisted
  // or treated as evidence. A repaired proposal must validate it again.
@@ -665,7 +686,10 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
             const rebuildInput=globalLiteralRebuild?proposed!.plan.units.map((unit,index)=>({unit:index+1,issue:'uncertain'}))
              .filter((entry)=>proposed!.plan.units[entry.unit-1]?.kind!=='question'):rejectionDiagnostics;
             if((failure==='entailment_rejected'||failure==='model_uncertain'||failure==='model_rejected')&&!literalRebuildAttempted&&rebuildInput.length){
-             const rebuilt=literalUnitRebuild(proposed!,reviewSnapshot,rebuildInput);
+             const rebuilt=literalUnitRebuild(proposed!,reviewSnapshot,rebuildInput,{
+              guided:preference==='guided',
+              previousResult:repairReportedResult??(progress.valid&&previousProgress?.pending?proposed!.plan.progress?.previousResult??null:null)
+             });
              if(rebuilt){literalRebuildAttempted=true;literalRebuild=rebuilt;rejectedPlanFingerprint=undefined;}
             }
          }
