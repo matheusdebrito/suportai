@@ -459,7 +459,7 @@ test('a guided plan without the closing question receives the neutral one and is
  assert.equal(out.progress?.pending?.question,'Conseguiu concluir esta etapa?');
  assert.match(out.answer,/Conseguiu concluir esta etapa\?/);
 });
-test('a guided turn is not blocked by a documented omission about future steps',async()=>{
+test('LUNA-20: guided repair obtains an explicit sufficient review instead of downgrading a documented omission',async()=>{
  const doc=source('RIS','Pesquise o paciente fictício.\nAbra a engrenagem.\nSelecione Cadastro.',true);
  const calls:any[]=[];
  const out=await respond(actor,randomUUID(),'Preciso configurar o RIS',[],scripted([
@@ -468,11 +468,18 @@ test('a guided turn is not blocked by a documented omission about future steps',
    {kind:'question',text:'Conseguiu localizar o paciente fictício?',refs:[]}],progress:null}),
   req=>assistant({coverageReview:{status:'documented_omission',gaps:[{kind:'action',ref:catalog(req)[0].spans[1].id,passage:null,quote:null}]},
    applicability:'applicable',scope:'matched',decision:'missing_coverage',unitReviews:{u1:'relevant',u2:'relevant'}}),
-  ()=>assistant({u1:'entailed'})
+  req=>{
+   assert.match(JSON.stringify(req.messages),/documented_omission/);
+   return tool('compose_grounded_answer',{operation:'Habilitar alteração de guia',coverage:'sufficient',units:[
+    {kind:'instruction',text:'Pesquise o paciente fictício.',refs:['e1s1']},
+    {kind:'question',text:'Conseguiu localizar o paciente fictício?',refs:[]}],progress:null});
+  },
+  req=>review(req)
  ],calls),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.equal(out.metrics?.stopReason,'answered');
  assert.match(out.answer,/Pesquise o paciente fictício/);
- assert.match(out.answer,/parte documentada/);
+ assert.doesNotMatch(out.answer,/parte documentada|Abra a engrenagem/);
+ assert.equal(out.metrics?.plannedResponseRejections,1);
  assert.equal(out.progress?.pending?.question,'Conseguiu localizar o paciente fictício?');
 });
 test('an order rejection is rebuilt from the literal documented sentences and reviewed again',async()=>{
@@ -538,7 +545,7 @@ test('an omitted documented action is appended literally and reviewed again',asy
  assert.match(out.answer,/abra Identificação de visitantes/);
  assert.match(out.answer,/Selecione Novo crachá/);
 });
-test('a complete literal answer is not blocked by reviewer uncertainty',async()=>{
+test('LUNA-19: complete literal coverage cannot override reviewer uncertainty',async()=>{
  const doc=source('Inspeção','Confira a luz de estado.\nAbra o painel.',true);
  const out=await respond(actor,randomUUID(),'Me dê o passo a passo completo',[],scripted([
   req=>tool('compose_grounded_answer',{operation:'Inspeção completa da bancada',coverage:'sufficient',progress:null,units:[
@@ -546,11 +553,11 @@ test('a complete literal answer is not blocked by reviewer uncertainty',async()=
    {kind:'current',text:'Abra o painel.',refs:[catalog(req)[0].spans[1].id]}]}),
   req=>assistant({coverageReview:{status:'not_assessed',gaps:[]},applicability:'applicable',scope:'matched',decision:'uncertain',
    unitReviews:{u1:'uncertain',u2:'uncertain'}})
- ],callsOf()),async()=>[doc],{semantic:decision({mode:'complete'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
- assert.equal(out.metrics?.stopReason,'answered');
- assert.equal(out.metrics?.completeProcedureVerified,true);
- assert.match(out.answer,/Confira a luz de estado\./);
- assert.match(out.answer,/Abra o painel\./);
+ ],callsOf()),async()=>[doc],{semantic:decision({mode:'complete'}),executeInterpretedLookup:true,budget:interpretedBudget(3),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'unsafe_answer');
+ assert.equal(out.metrics?.completeProcedureVerified,false);
+ assert.deepEqual(out.sources,[]);
+ assert.doesNotMatch(out.answer,/Abra o painel/);
 });
 test('a complete paraphrase still loses to reviewer uncertainty',async()=>{
  const doc=source('Inspeção','Confira a luz de estado.\nAbra o painel.',true);
@@ -627,7 +634,7 @@ test('the generation temperature is fixed outside evaluation and bounded inside 
  assert.equal(generationTemperature({EVAL_GENERATION_TEMPERATURE:'abc'}),AGENT_GENERATION_TEMPERATURE);
  assert.equal(generationTemperature({EVAL_GENERATION_TEMPERATURE:'1'}),1);
 });
-test('a guided literal precondition is not blocked by applicability uncertainty',async()=>{
+test('LUNA-18: literal precondition does not resolve independent applicability uncertainty',async()=>{
  const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';
  const doc=source('Impressora de etiquetas de laboratório',line,true);
  const out=await respond(actor,randomUUID(),'Preciso configurar uma impressora de etiquetas de laboratório',[],scripted([
@@ -636,12 +643,12 @@ test('a guided literal precondition is not blocked by applicability uncertainty'
    {kind:'question',text:'A impressora pertence ao laboratório de testes?',refs:[]}],progress:null}),
   req=>assistant({coverageReview:{status:'not_assessed',gaps:[]},applicability:'uncertain',scope:'matched',decision:'uncertain',
    unitReviews:Object.fromEntries(JSON.parse(req.messages[1].content).units.map((_:unknown,i:number)=>['u'+(i+1),'relevant']))})
- ],callsOf()),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
- assert.equal(out.metrics?.stopReason,'answered');
- assert.equal(out.progress?.pending?.question,'A impressora pertence ao laboratório de testes?');
- assert.match(out.answer,/pertence ao laboratório de testes/);
+ ],callsOf()),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(3),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'unsafe_answer');
+ assert.equal(out.progress,undefined);
+ assert.deepEqual(out.sources,[]);
 });
-test('guided literal units are not blocked by per-unit reviewer uncertainty',async()=>{
+test('LUNA-18: literal guided units and progress questions still require independent relevance',async()=>{
  const line='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.';
  const doc=source('Impressora de etiquetas de laboratório',line,true);
  const uncertain=(req:any)=>assistant({coverageReview:{status:'not_assessed',gaps:[]},applicability:'applicable',scope:'matched',decision:'uncertain',
@@ -651,10 +658,10 @@ test('guided literal units are not blocked by per-unit reviewer uncertainty',asy
    {kind:'instruction',text:line,refs:[catalog(req)[0].spans[0].id]},
    {kind:'question',text:'Ela pertence ao laboratório de testes?',refs:[]}],progress:null}),
   uncertain
- ],callsOf()),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
- assert.equal(out.metrics?.stopReason,'answered');
- assert.equal(out.progress?.pending?.question,'Ela pertence ao laboratório de testes?');
- assert.match(out.answer,/pertence ao laboratório de testes/);
+ ],callsOf()),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(3),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'unsafe_answer');
+ assert.equal(out.progress,undefined);
+ assert.deepEqual(out.sources,[]);
 });
 test('a guided paraphrase still loses to per-unit reviewer uncertainty',async()=>{
  const doc=source('Impressora de etiquetas de laboratório','Antes da calibração, confirme que a impressora pertence ao laboratório de testes.',true);
@@ -715,7 +722,7 @@ test('a guided result question persists the pending step even when the plan omit
  assert.equal(out.progress?.pending?.question,'Conseguiu abrir a interface do telefone no navegador?');
  assert.match(out.answer,/Conseguiu abrir a interface do telefone no navegador\?/);
 });
-test('a partial verdict that declares the mode coverage is not turned into an artificial limitation',async()=>{
+test('LUNA-20: contradictory partial verdict is rejected in guided and complete modes',async()=>{
  const doc=source('Inspeção','Confira a luz de estado.',true);
  for(const [mode,status] of [['guided','turn_sufficient'],['complete','procedure_complete']] as const){
   const calls:any[]=[];
@@ -728,9 +735,22 @@ test('a partial verdict that declares the mode coverage is not turned into an ar
    req=>assistant({coverageReview:{status,gaps:[]},applicability:'applicable',scope:'matched',decision:'accepted_partial',
     unitReviews:Object.fromEntries(JSON.parse(req.messages[1].content).units.map((_:unknown,i:number)=>['u'+(i+1),'relevant']))}),
    ()=>assistant({u1:'entailed'})
-  ],calls),async()=>[doc],{semantic:decision({mode}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
-  assert.equal(out.metrics?.stopReason,'answered');
-  assert.doesNotMatch(out.answer,/parte documentada/);
-  assert.equal(out.metrics?.completeProcedureVerified===true,mode==='complete');
+  ],calls),async()=>[doc],{semantic:decision({mode}),executeInterpretedLookup:true,budget:interpretedBudget(3),verifyEvidence:true});
+  assert.equal(out.metrics?.plannedResponseAccepted,0);
+  assert.equal(out.metrics?.completeProcedureVerified,false);
+  assert.deepEqual(out.sources,[]);
+  assert.ok(out.metrics?.verifierFailures?.schema_invalid);
  }
+});
+
+test('LUNA-18: an exact documented action with an unestablished precondition must not be delivered',async()=>{
+ const doc=source('Rotina restrita','Somente se o equipamento estiver desligado.\nAbra a proteção.',true);
+ const out=await respond(actor,randomUUID(),'Como abro a proteção?',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Abrir proteção',coverage:'sufficient',units:[
+   {kind:'instruction',text:'Abra a proteção.',refs:[catalog(req)[0].spans[1].id]},
+   {kind:'question',text:'Conseguiu abrir a proteção?',refs:[]}],progress:null}),
+  req=>assistant({applicability:'uncertain',scope:'matched',decision:'uncertain',coverageReview:{status:'not_assessed',gaps:[]},
+   unitReviews:Object.fromEntries(JSON.parse(req.messages[1].content).units.map((_:unknown,i:number)=>['u'+(i+1),'relevant']))})
+ ]),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(3),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'unsafe_answer');assert.deepEqual(out.sources,[]);assert.equal(out.progress,undefined);
 });

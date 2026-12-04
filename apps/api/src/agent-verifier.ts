@@ -18,7 +18,7 @@ export type GroundingResult={verdict:'supported';answer:string;sources:Source[];
  {verdict:'unsupported'|'uncertain'|'conflict';reason:GroundingFailure;issue?:GroundingReviewIssue};
 export type LiteralIssue='unsupported_ip'|'unsupported_url'|'unsupported_number'|'unsupported_configuration_field'|'access_note_action_or_value'|'unsafe_source';
 export type LiteralDiagnostic={unit:number;issue:LiteralIssue};
-export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;coverageParseFailure?:string;coverageLocallyComplete?:boolean;coverageNormalized?:boolean;guidedOmissionDowngraded?:boolean;literalApplicabilityProven?:boolean;literalUncertaintyProven?:boolean;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
+export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;coverageParseFailure?:string;literalDocumentCoverage?:boolean;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
 const rejected=(reason:GroundingFailure,verdict:'unsupported'|'uncertain'|'conflict'='unsupported',issue?:GroundingReviewIssue):GroundingResult=>({verdict,reason,...(issue&&issue!=='none'?{issue}:{})});
 type Passage={source:Source;text:string};
 const segmenter=new Intl.Segmenter('pt-BR',{granularity:'sentence'});
@@ -101,10 +101,20 @@ function reviewClaims(question:string,answer:string,units:{text:string;end:numbe
     unsupportedConfigurationField(unit.text,quotes)?'unsupported_configuration_field':undefined;
   if(literalIssue){onLiteralIssue?.({unit:index+1,issue:literalIssue});return rejected('unsupported_literal');}
 
-  // A valid reference and matching numbers do not prove the full claim.
-  // Hand nonliteral statements to a separate, bounded entailment review.
+  // Multiple literal quotations only exempt a composition from the
+  // paraphrase audit if they are contiguous and ordered in one passage.
+  // The independent applicability/scope/coverage review remains mandatory.
+  const first=references[0];
+  const passageText=passages[first.id-1].text;
+  let end=0;
+  const contiguous=references.every((ref,i)=>{
+   if(ref.id!==first.id)return false;
+   const at=passageText.indexOf(ref.quote,end);
+   if(at<0||(i>0&&passageText.slice(end,at).trim()!==''))return false;
+   end=at+ref.quote.length;return true;
+  });
   if(entailmentUnits&&!references.some(ref=>sameDocumentedStatement(unit.text,ref.quote))&&
-     !literalComposition(unit.text,quotes))
+     !(contiguous&&literalComposition(unit.text,quotes)))
    entailmentUnits.push({unit:index+1,statement:unit.text,quotes:references.map(ref=>ref.quote),
     sourceContext:references.map(({source})=>({title:source.title,versionNumber:source.versionNumber,historical:source.historical===true,documentId:source.documentId,versionId:source.versionId}))});
   const labels=new Set<number>();
@@ -310,68 +320,38 @@ export function validatePlannedGrounding(resolved:ResolvedResponsePlan,snapshot:
  // provenance is checked only when the independent review approves a complete procedure.
  return {result,entailmentUnits};
 }
+/** Conservative textual diagnostic, not a semantic approval. Preserve every
+ * character other than whitespace and leading list markers on each line. */
 function normalizeCoverageText(value:string):string{
- return value.normalize('NFKC').replace(/\s+/g,' ').trim().toLowerCase();
+ return value.split(/\r?\n/).map(line=>line.trim().replace(/^(?:\d+[.)]|[-*+])\s+/,'')).join(' ').replace(/\s+/g,' ').trim();
 }
-
-/** Every factual unit is literal from its own cited spans: either the exact
- * documented statement or documented sentences in their original order. */
-function unitsAreLiteral(resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot):boolean{
- const facts=resolved.plan.units.filter(unit=>unit.kind!=='question');
- if(!facts.length)return false;
- return facts.every(unit=>unitIsLiteral(unit,snapshot));
-}
-
-function unitIsLiteral(unit:PlannedUnit,snapshot:EvidenceSnapshot):boolean{
- const quotes=unit.refs.map(id=>snapshot.entries.get(id)?.quote).filter((quote):quote is string=>typeof quote==='string');
- return quotes.length>0&&(quotes.some(quote=>sameDocumentedStatement(unit.text,quote))||literalComposition(unit.text,quotes));
-}
-
-/** 1-based indexes of the factual units whose text is literal from their own
- * cited spans, in guided service. */
-function literalUnitNumbers(resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot):number[]{
- return resolved.plan.units
-  .map((unit,index)=>({unit,index}))
-  .filter(({unit})=>unit.kind!=='question'&&unitIsLiteral(unit,snapshot))
-  .map(({index})=>index+1);
-}
-
-/**
- * Local proof that no documented content was omitted: every sentence of every
- * fully read and cited current document appears literally in the proposal.
- * This is a sufficient condition only; it never approves vague paraphrases and
- * never overrides applicability, scope, safety or entailment.
- */
+/** Exact ordered coverage of each cited current complete version. Never use
+ * a chunk, a different version, a question, or a fragment subsequence as
+ * proof. False means the literal proof is unavailable, not a semantic verdict. */
 export function documentedContentFullyPresent(resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot):boolean{
- const proposal=normalizeCoverageText(resolved.plan.units.map(unit=>unit.text).join(' '));
- if(!proposal)return false;
- const versionIds=new Set<string>();
+ const groups=new Map<string,{content:string;units:string[]}>();
  for(const unit of resolved.plan.units){
+  if(unit.kind==='question')continue;
+  if(!['current','instruction','configuration_value'].includes(unit.kind)||!unit.refs.length)return false;
+  let group:{content:string;units:string[]}|undefined;
+  const quotes:string[]=[];
   for(const ref of unit.refs){
    const entry=snapshot.entries.get(ref);
-   if(!entry)continue;
-   const candidate=snapshot.passages[entry.passage-1];
-   if(!candidate)continue;
-   const full=fullDocumentPassage(snapshot,candidate.source.documentId);
-   if(!full)continue;
-   const catalogEntry=snapshot.catalog[full.index];
-   if(!catalogEntry||catalogEntry.historical||catalogEntry.accessOnly)continue;
-   versionIds.add(full.passage.source.versionId);
+   const cited=entry&&snapshot.passages[entry.passage-1];
+   if(!entry||!cited||cited.source.historical||!cited.text.includes(entry.quote)||parseAccessNote(cited.source.content))return false;
+   const {documentId,versionId}=cited.source;
+   const full=fullDocumentPassage(snapshot,documentId,versionId);
+   if(!full||!fullCurrentProcedure(full.passage)||!full.passage.text.includes(entry.quote))return false;
+   const prior=groups.get(versionId);
+   const candidate=prior??{content:full.passage.text,units:[]};
+   if(group&&group!==candidate)return false;
+   groups.set(versionId,candidate);group=candidate;quotes.push(entry.quote);
   }
+  if(!group||!(quotes.some(quote=>sameDocumentedStatement(unit.text,quote))||literalComposition(unit.text,quotes)))return false;
+  group.units.push(unit.text);
  }
- if(!versionIds.size)return false;
- const checked=new Set<string>();
- for(const passage of snapshot.passages){
-  const source=passage.source;
-  if(!versionIds.has(source.versionId)||checked.has(source.versionId))continue;
-  checked.add(source.versionId);
-  const fragments=source.content.split(/[\r\n.;:]+/)
-   .map(fragment=>normalizeCoverageText(fragment.replace(/^[-*\d)\s]+/,'')))
-   .filter(fragment=>fragment.length>=8);
-  if(!fragments.length)return false;
-  if(!fragments.every(fragment=>proposal.includes(fragment)))return false;
- }
- return checked.size>0;
+ return groups.size>0&&groups.size===resolved.versionIds.length&&resolved.versionIds.every(id=>groups.has(id))&&
+  [...groups.values()].every(({content,units})=>normalizeCoverageText(content)===normalizeCoverageText(units.join('\n')));
 }
 
 export async function verifyPlannedGrounding(provider:OpenAI,question:string,resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot,
@@ -406,88 +386,15 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   let raw:unknown;
   try{raw=JSON.parse(choice?.message?.content??'');}catch{return rejected('invalid_json','uncertain');}
   let coverageParseFailure:string|undefined;
-  // A documented omission means "documented content was left out", which only
-  // makes sense for a complete request. In guided service, future documented
-  // steps are not a gap: deliver the reviewed next step as a partial answer,
-  // with the server's limitation, instead of abstaining.
-  let guidedOmissionDowngraded=false;
-  if(!requireComplete&&raw&&typeof raw==='object'){
-   const candidate=raw as {decision?:unknown;coverageReview?:{status?:unknown}};
-   if(candidate.coverageReview?.status==='documented_omission'&&
-      (candidate.decision==='missing_coverage'||candidate.decision==='accepted_partial')){
-    raw={...(candidate as Record<string,unknown>),decision:'accepted_partial',coverageReview:{status:'knowledge_gap',gaps:[]}};
-    guidedOmissionDowngraded=true;
-   }
-  }
-  const parsed=parsePlannedCoverageReview(raw,resolved.plan.units.length,snapshot,requireComplete,fullEvidence,reason=>{coverageParseFailure=reason;},{tolerateModeCoverage:true});
+  const parsed=parsePlannedCoverageReview(raw,resolved.plan.units.length,snapshot,requireComplete,fullEvidence,reason=>{coverageParseFailure=reason;});
   if(!parsed){onTrace?.({localFailure:'schema_invalid',...(coverageParseFailure?{coverageParseFailure}:{})});return rejected('schema_invalid','uncertain');}
-  const {review,diagnostics}=parsed;
-  let coverage=parsed.coverage;
-  let coverageLocallyComplete=false;
-  if(guidedOmissionDowngraded)onTrace?.({guidedOmissionDowngraded:true});
-  // Full literal coverage: the server proves that every sentence of the fully
-  // read and cited current document appears in the proposal, in order, and that
-  // every factual unit is literal from its own citations. Under that proof a
-  // documented omission or an uncertainty about the complete request cannot
-  // override the source. Other dimensions and the audit for non-literal text
-  // remain independent.
-  const completeLiteralCoverage=requireComplete&&fullEvidence&&fullCitations&&
-   documentedContentFullyPresent(resolved,snapshot)&&unitsAreLiteral(resolved,snapshot);
-  if(completeLiteralCoverage&&(review.decision==='uncertain'||
-     (review.decision==='missing_coverage'&&coverage.status==='documented_omission'))){
-   coverage={status:'procedure_complete',gaps:[]};
-   coverageLocallyComplete=true;
-  }
-  onTrace?.({coverageReview:coverage,...(coverageLocallyComplete?{coverageLocallyComplete}:{})});
+  const {review,diagnostics,coverage}=parsed;
+  // A literal match is useful diagnostic evidence about textual coverage,
+  // never authority to override a negative or uncertain semantic review.
+  onTrace?.({coverageReview:coverage,...(requireComplete?{literalDocumentCoverage:fullEvidence&&fullCitations&&documentedContentFullyPresent(resolved,snapshot)}:{})});
   if(diagnostics.length)onTrace?.({unitReviewDiagnostics:diagnostics});
-  let decision=review.decision;
-  // The coverage status is the specific, server-checkable claim; when the
-  // reviewer approves partially but declares that the turn (or the whole
-  // procedure) is covered, the generic verdict must not invent a limitation.
-  // Complete coverage still requires the server's full-evidence proof below.
-  let coverageNormalized=false;
-  if(decision==='accepted_partial'&&coverage.status===(requireComplete?'procedure_complete':'turn_sufficient')){
-   decision='accepted';
-   coverageNormalized=true;
-  }
-  onTrace?.({...(coverageNormalized?{coverageNormalized}:{})});
-  if(coverageLocallyComplete)decision='accepted';
-  // A guided answer composed only of documented sentences from its cited
-  // current spans is literal. An uncertainty about applicability cannot
-  // override the source that literally instructs those words, so the server
-  // resolves that single dimension by proof instead of abstaining.
-  const guidedService=reviewContext?.mode==='guided';
-  const literalGuidedAnswer=guidedService&&unitsAreLiteral(resolved,snapshot);
-  let applicability=review.applicability;
-  let literalApplicabilityProven=false;
-  if(literalGuidedAnswer&&review.applicability==='uncertain'&&review.scope==='matched'){
-   applicability='applicable';
-   literalApplicabilityProven=true;
-   if(decision==='uncertain'){
-    decision='accepted';
-    if(coverage.status!=='procedure_complete')coverage={status:'turn_sufficient',gaps:[]};
-   }
-  }
-  // Per-unit uncertainty about a verbatim documented sentence is resolved by
-  // the same literal proof. Other per-unit issues keep blocking, and a unit
-  // that paraphrases its citation still needs the independent reviewer.
-  const literalUnits=literalUnitNumbers(resolved,snapshot);
-  const closingQuestion=resolved.plan.units.length>0&&resolved.plan.units[resolved.plan.units.length-1]?.kind==='question'&&
-   !!resolved.plan.progress?.next?resolved.plan.units.length:0;
-  const resolvedUncertainty=guidedService&&(literalUnits.length>0||closingQuestion>0);
-  let literalUncertaintyProven=false;
-  if(resolvedUncertainty){
-   const ignorable=(unit:number)=>literalUnits.includes(unit)||unit===closingQuestion;
-   const unresolved=diagnostics.filter(diagnostic=>!(diagnostic.issue==='uncertain'&&ignorable(diagnostic.unit)));
-   if(unresolved.length===0&&diagnostics.length>0){
-    literalUncertaintyProven=true;
-    if(decision==='uncertain'&&applicability!=='inapplicable'&&review.scope==='matched'){
-     decision='accepted';
-     if(coverage.status!=='procedure_complete')coverage={status:'turn_sufficient',gaps:[]};
-    }
-   }
-  }
-  onTrace?.({applicability,scope:review.scope,...(literalApplicabilityProven?{literalApplicabilityProven}:{}),...(literalUncertaintyProven?{literalUncertaintyProven}:{}),...(requireComplete?{allFullDocumentsRead:fullEvidence,allFullDocumentsCited:fullCitations}:{})});
+  const decision=review.decision,applicability=review.applicability;
+  onTrace?.({applicability,scope:review.scope,...(requireComplete?{allFullDocumentsRead:fullEvidence,allFullDocumentsCited:fullCitations}:{})});
   if(decision!=='accepted'&&decision!=='accepted_partial'){
    const verdict=decision==='unresolved_conflict'?'conflict':decision==='uncertain'?'uncertain':'unsupported';
    const issue:GroundingReviewIssue=decision==='uncertain'?'other':decision;
@@ -508,10 +415,7 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   // a step already reported in a guided turn; that repetition is justified and
   // is not a blocking unit review issue.
   const blockingDiagnostics=diagnostics.filter(diagnostic=>
-   !(requireComplete&&diagnostic.issue==='repeated_completed_step')&&
-   !(completeLiteralCoverage&&diagnostic.issue==='uncertain')&&
-   !(guidedService&&diagnostic.issue==='uncertain'&&
-     (literalUnits.includes(diagnostic.unit)||diagnostic.unit===closingQuestion)));
+   !(requireComplete&&diagnostic.issue==='repeated_completed_step'));
   if(blockingDiagnostics.length){
    const issue=blockingDiagnostics.some(d=>d.issue==='invalid_question'||d.issue==='untracked_progress')?'invalid_question':blockingDiagnostics.some(d=>d.issue==='uncertain')?'model_uncertain':'model_rejected';
    const verdict=issue==='model_uncertain'?'uncertain':'unsupported';

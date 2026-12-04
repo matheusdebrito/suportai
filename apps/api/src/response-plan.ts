@@ -17,12 +17,12 @@ export type PlannedUnit={kind:UnitKind;text:string;refs:string[]};
 export type ResponsePlan={operation:string;coverage:'sufficient'|'partial';units:PlannedUnit[];progress:ProgressProposal|null};
 type Passage={source:Source;text:string};
 type Entry={id:string;passage:number;quote:string};
-/** The plan cites indexed spans; the fully read document is a separate passage
- * for the same documentId. Resolve it by identity, never by passage position. */
-export function fullDocumentPassage(snapshot:EvidenceSnapshot,documentId:string):
+/** Resolve an exact current document version, never a chunk or another version. */
+export function fullDocumentPassage(snapshot:EvidenceSnapshot,documentId:string,versionId:string):
 {index:number;passage:EvidenceSnapshot['passages'][number]}|null{
- const index=snapshot.passages.findIndex(passage=>passage.source.documentId===documentId&&
-  passage.source.completeDocument===true&&passage.source.ordinal===-1&&!passage.source.historical);
+ const index=snapshot.passages.findIndex(passage=>passage.source.documentId===documentId&&passage.source.versionId===versionId&&
+  passage.source.completeDocument===true&&passage.source.ordinal===-1&&!passage.source.historical&&
+  passage.text===passage.source.content&&!parseAccessNote(passage.source.content));
  return index<0?null:{index,passage:snapshot.passages[index]};
 }
 export type EvidenceSnapshot={
@@ -277,14 +277,12 @@ const coverageReviewSchema={type:'object',additionalProperties:false,required:['
 }};
 /** The reviewer can identify a material gap, but no claimed gap is trusted
  * without provenance. Exact text confirms reference integrity, not semantics. */
-export type CoverageParseOptions={tolerateModeCoverage?:boolean};
-export function parseCoverageReview(raw:unknown,decision:PlannedReviewDecision,snapshot:EvidenceSnapshot,requireComplete:boolean,fullEvidence:boolean,onFailure?:(reason:string)=>void,options:CoverageParseOptions={}):CoverageReviewDiagnostic|null{
+export function parseCoverageReview(raw:unknown,decision:PlannedReviewDecision,snapshot:EvidenceSnapshot,requireComplete:boolean,fullEvidence:boolean,onFailure?:(reason:string)=>void):CoverageReviewDiagnostic|null{
  const fail=(reason:string):null=>{onFailure?.(reason);return null;};
  if(!exact(raw,['status','gaps'])||!coverageStatuses.includes(raw.status as CoverageReviewDiagnostic['status'])||!Array.isArray(raw.gaps)||raw.gaps.length>3)return fail('coverage_shape');
  const status=raw.status as CoverageReviewDiagnostic['status'];
  if(decision==='accepted'&&status!==(requireComplete?'procedure_complete':'turn_sufficient'))return fail('accepted_status_mismatch');
- const tolerantPartial=options.tolerateModeCoverage===true&&(status===(requireComplete?'procedure_complete':'turn_sufficient')||status==='not_assessed');
- if(decision==='accepted_partial'&&!tolerantPartial&&!['knowledge_gap','full_document_unavailable'].includes(status))return fail('partial_status_mismatch');
+ if(decision==='accepted_partial'&&!['knowledge_gap','full_document_unavailable'].includes(status))return fail('partial_status_mismatch');
  if(decision==='missing_coverage'&&!['documented_omission','knowledge_gap','full_document_unavailable'].includes(status))return fail('missing_status_mismatch');
  if(!['accepted','accepted_partial','missing_coverage'].includes(decision)&&status!=='not_assessed')return fail('rejection_status_mismatch');
  if(status==='full_document_unavailable'&&(!requireComplete||fullEvidence))return fail('full_document_unavailable_context');
@@ -336,11 +334,11 @@ export function parsePlannedUnitReview(raw:unknown,count:number):{review:Planned
  }
  return {review,diagnostics};
 }
-export function parsePlannedCoverageReview(raw:unknown,count:number,snapshot:EvidenceSnapshot,requireComplete:boolean,fullEvidence:boolean,onFailure?:(reason:string)=>void,options:CoverageParseOptions={}){
+export function parsePlannedCoverageReview(raw:unknown,count:number,snapshot:EvidenceSnapshot,requireComplete:boolean,fullEvidence:boolean,onFailure?:(reason:string)=>void){
  if(!exact(raw,['applicability','scope','decision','unitReviews','coverageReview'])){onFailure?.('review_shape');return null;}
  const {coverageReview,...unitReview}=raw;
  const parsed=parsePlannedUnitReview(unitReview,count);if(!parsed){onFailure?.('unit_review_shape');return null;}
- const coverage=parseCoverageReview(coverageReview,parsed.review.decision,snapshot,requireComplete,fullEvidence,onFailure,options);
+ const coverage=parseCoverageReview(coverageReview,parsed.review.decision,snapshot,requireComplete,fullEvidence,onFailure);
  return coverage?{...parsed,coverage}:null;
 }
 export const PLANNING_POLICY=PROMPTS.evidencePlanning;

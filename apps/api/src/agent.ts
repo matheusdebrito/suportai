@@ -91,7 +91,7 @@ function literalUnitRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceSnaps
   const text=spans.map(item=>item.quote.replace(/^(?:\d+[.)]|[-*+])\s+/,'').trim()).filter(Boolean).join(' ');
   if(!text||text.length>700||/[\r\n]/.test(text)||text===unit.text)return unit;
   changed=true;
-  return {kind:unit.kind,text,refs:unit.refs};
+  return {kind:unit.kind,text,refs:spans.map(item=>snapshot.catalog[item.passage-1].spans[item.index].id)};
  });
  if(!changed)return null;
  return {operation:resolved.plan.operation,coverage:resolved.plan.coverage,units,progress:null};
@@ -145,7 +145,7 @@ function literalCompleteRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceS
   if(!entry)continue;
   const candidate=snapshot.passages[entry.passage-1];
   if(!candidate)continue;
-  const full=fullDocumentPassage(snapshot,candidate.source.documentId);
+  const full=fullDocumentPassage(snapshot,candidate.source.documentId,candidate.source.versionId);
   if(full)passages.add(full.index+1);
  }
  if(!passages.size)return null;
@@ -663,7 +663,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
              const rebuilt=literalCompleteRebuild(proposed!,reviewSnapshot);
              if(rebuilt){literalRebuildAttempted=true;literalRebuild=rebuilt;rejectedPlanFingerprint=undefined;}
             }
-            if(failure==='incomplete_procedure'&&!literalRebuildAttempted&&reviewDimensions?.coverageReview?.status==='documented_omission'){
+            if(requireComplete&&failure==='incomplete_procedure'&&!literalRebuildAttempted&&reviewDimensions?.coverageReview?.status==='documented_omission'){
              const rebuilt=literalGapCompletion(proposed!,reviewSnapshot,reviewDimensions.coverageReview.gaps??[]);
              if(rebuilt){literalRebuildAttempted=true;literalRebuild=rebuilt;rejectedPlanFingerprint=undefined;}
             }

@@ -22,25 +22,14 @@ export function sameDocumentedStatement(statement:string,quote:string):boolean{
  const canonical=(s:string)=>s.trim().replace(/^(?:\d+[.)]|[-*+])\s+/,'');
  return canonical(statement)===canonical(quote);
 }
-/**
- * A statement composed only of documented sentences, in the same order they
- * appear in the cited quotes, is literal: every word and every step comes from
- * the authorized source. Literal identity is a stronger guarantee than a
- * semantic entailment judgment, so such a statement does not need the auditor.
- */
+/** Exact composition of complete quotations, not a subsequence of sentences.
+ * Do not discard short instructions, negations, values, punctuation or case.
+ * Callers must establish provenance and source order separately; literal
+ * identity never proves applicability, safety or sufficient coverage. */
 export function literalComposition(statement:string,quotes:readonly string[]):boolean{
  const canonical=(s:string)=>s.trim().replace(/^(?:\d+[.)]|[-*+])\s+/,'').replace(/\s+/g,' ');
- const source=canonical(quotes.join(' '));
- if(!source)return false;
- const sentences=statement.split(/(?<=[.!?])\s+/).map(canonical).filter(sentence=>sentence.length>=12);
- if(!sentences.length)return false;
- let cursor=0;
- for(const sentence of sentences){
-  const index=source.indexOf(sentence,cursor);
-  if(index<0)return false;
-  cursor=index+sentence.length;
- }
- return true;
+ const parts=quotes.map(canonical);
+ return parts.length>0&&parts.every(Boolean)&&canonical(statement)===parts.join(' ');
 }
 function validUnits(units:readonly EntailmentUnit[]):boolean{
  return units.length>0&&units.length<=20&&new Set(units.map(u=>u.unit)).size===units.length&&

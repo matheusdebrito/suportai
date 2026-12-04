@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import type OpenAI from 'openai';
 import {AgentBudget,DEFAULT_AGENT_LIMITS} from './agent-budget.js';
-import {sameDocumentedStatement,parseEntailment,reviewEntailment,entailmentFormat,type EntailmentUnit} from './grounding-entailment.js';
+import {sameDocumentedStatement,literalComposition,parseEntailment,reviewEntailment,entailmentFormat,type EntailmentUnit} from './grounding-entailment.js';
 const units:EntailmentUnit[]=[
  {unit:2,statement:'Verifique a luz indicadora.',quotes:['Confira a luz de estado.']},
  {unit:4,statement:'Uma falha do motor explica a luz apagada.',quotes:['Confira a luz de estado.']}
@@ -58,4 +58,14 @@ test('LUNA-13: source context is paired with its own quotation and malformed ass
   assert.equal(result.status,'unavailable');assert.equal(result.attempted,false);
  }
  assert.equal(calls.length,1);
+});
+
+test('LUNA-17: literal composition checks every character including short commands and negations',()=>{
+ const quotes=['1. Desligue o equipamento.','2. Abra a proteção.'];
+ assert.equal(literalComposition('Desligue o equipamento. Abra a proteção.',quotes),true);
+ for(const text of ['Desligue o equipamento. Reinicie.','Não. Desligue o equipamento. Abra a proteção.',
+  'Desligue o equipamento. Abra a proteção. Sim.','Abra a proteção. Desligue o equipamento.','Abra a proteção.',
+  'Desligue o equipamento. abra a proteção.'])assert.equal(literalComposition(text,quotes),false,text);
+ assert.equal(literalComposition('Confira a luz de estado. Reinicie.',['Confira a luz de estado.']),false);
+ assert.equal(literalComposition('Não.',['Não.']),true);
 });

@@ -22,12 +22,13 @@ test('the fully read document passage is resolved by document identity, not by p
  const full=source('Impressora de etiquetas','Antes da calibração, confirme que a impressora pertence ao laboratório.\nConfira o alinhamento.\nFeche a tampa.',true);
  const indexed={...full,ordinal:0,completeDocument:false,content:'Confira o alinhamento.'};
  const snap=new TurnEvidenceIndex().snapshot([indexed,full]);
- const found=fullDocumentPassage(snap,full.documentId);
+ const found=fullDocumentPassage(snap,full.documentId,full.versionId);
  assert.ok(found);
  assert.equal(found?.passage.source.documentId,full.documentId);
  assert.equal(found?.passage.source.ordinal,-1);
  assert.equal(found?.passage.source.completeDocument,true);
- assert.equal(fullDocumentPassage(snap,'documento-inexistente'),null);
+ assert.equal(fullDocumentPassage(snap,'documento-inexistente',full.versionId),null);
+ assert.equal(fullDocumentPassage(snap,full.documentId,randomUUID()),null);
 });
 test('evidence identifiers survive reordering but never grant access to evicted or replaced passages',()=>{
  const index=new TurnEvidenceIndex(),a=source('A','Abra o painel.'),b=source('B','Confira a proteção.');
@@ -420,4 +421,42 @@ test('a guided result question receives the progress binding the generator omitt
  assert.equal(withoutQuestion.ok?withoutQuestion.value.plan.units[1]?.text:'','Conseguiu concluir esta etapa?');
  assert.equal(resolveResponsePlanDetailed({...proposal('Abra o painel.',[id]),units:[
   {kind:'instruction',text:'Abra o painel.',refs:[id]}],progress:null},snap,{guided:true}).ok,true);
+});
+
+test('LUNA-17: an additional short action is sent to entailment even with a literal first sentence',()=>{
+ const doc=source('Rotina','Confira a luz de estado.');
+ const snap=new TurnEvidenceIndex().snapshot([doc]);
+ const resolved=resolveResponsePlan(proposal('Confira a luz de estado. Reinicie.',[snap.catalog[0].spans[0].id]),snap)!;
+ const local=validatePlannedGrounding(resolved,snap,'Como inspeciono?');
+ assert.equal(local.result.verdict,'supported');
+ assert.equal(local.entailmentUnits.length,1);
+ assert.equal(local.entailmentUnits[0].statement,'Confira a luz de estado. Reinicie.');
+});
+test('LUNA-17: composition cannot hide gaps, reverse source order or glue different documents',()=>{
+ const doc=source('Rotina','Desligue o equipamento.\nConfirme a proteção.\nAbra a proteção.');
+ const other=source('Outra rotina','Abra a proteção.');
+ const snap=new TurnEvidenceIndex().snapshot([doc,other]);
+ const [first,middle,last]=snap.catalog[0].spans;
+ for(const [text,refs] of [
+  ['Desligue o equipamento. Abra a proteção.',[first.id,last.id]],
+  ['Abra a proteção. Desligue o equipamento.',[last.id,first.id]],
+  ['Desligue o equipamento. Abra a proteção.',[first.id,snap.catalog[1].spans[0].id]]
+ ] as [string,string[]][]){
+  const resolved=resolveResponsePlan(proposal(text,refs),snap)!;
+  assert.equal(validatePlannedGrounding(resolved,snap,'Como inspeciono?').entailmentUnits.length,1,text);
+ }
+ const exact=resolveResponsePlan(proposal('Desligue o equipamento. Confirme a proteção.',[first.id,middle.id]),snap)!;
+ assert.equal(validatePlannedGrounding(exact,snap,'Como inspeciono?').entailmentUnits.length,0);
+});
+test('LUNA-20: omitted condition and invalid references cannot become a partial approval',async()=>{
+ const doc=source('Rotina','Abra o painel.\nSomente se o indicador estiver apagado.',true),snap=new TurnEvidenceIndex().snapshot([doc]);
+ const resolved=resolveResponsePlan(proposal('Abra o painel.',[snap.catalog[0].spans[0].id]),snap)!;
+ const local=validatePlannedGrounding(resolved,snap,'Como abro?');
+ for(const ref of [snap.catalog[0].spans[1].id,'inventado']){
+  const raw={applicability:'applicable',scope:'matched',decision:'missing_coverage',unitReviews:{u1:'relevant'},
+   coverageReview:{status:'documented_omission',gaps:[{kind:'condition',ref,passage:null,quote:null}]}};
+  const result=await verifyPlannedGrounding(provider(raw,[],true),'Como abro?',resolved,snap,local,1000,1000,()=>{},'Como abro?',false,undefined,undefined,undefined,{mode:'guided'});
+  assert.notEqual(result.verdict,'supported');
+  if(result.verdict!=='supported')assert.equal(result.reason,ref==='inventado'?'schema_invalid':'incomplete_procedure');
+ }
 });
