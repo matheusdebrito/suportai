@@ -196,6 +196,27 @@ test('a guided review that treats a future step as an omission is retried with t
  assert.equal(out.progress?.reports[0]?.step.question,question);
 });
 
+test('an invalid coverage contract is retried once with the exact schema instead of failing the plan',async()=>{
+ const doc=source('Telefone de laboratório','1. Consulte o IP no menu Status.\n2. Abra o IP no navegador.\n3. Autentique-se com suas credenciais autorizadas.\n4. Ative Account Active: YES.');
+ const out=await respond(actor,randomUUID(),'Preciso configurar um telefone de laboratório',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Configurar o telefone',coverage:'sufficient',units:[
+   {kind:'instruction',text:'Consulte o IP do telefone no menu Status e abra esse IP no navegador.',refs:[catalog(req)[0].spans[1].id,catalog(req)[0].spans[2].id]},
+   {kind:'question',text:'Conseguiu abrir a interface do telefone no navegador?',refs:[]}],
+   progress:{previousResult:null,next:{instructionUnits:[1],questionUnit:2}}}),
+  req=>assistant({coverageReview:{status:'turn_sufficient',gaps:[]},applicability:'applicable',scope:'matched',
+   decision:'accepted_partial',unitReviews:{u1:'relevant',u2:'relevant'}}),
+  req=>{
+   const data=JSON.parse(req.messages[1].content);
+   assert.match(String(data.reviewNote),/contrato de cobertura|accepted_partial/i);
+   return review(req);
+  },
+  ()=>assistant({u1:'entailed'})
+ ],[]),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(10),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.ok(out.progress?.pending);
+ assert.match(out.answer,/Consulte o IP do telefone no menu Status/);
+});
+
 test('complementary sources can be selected in a single proposal without guessing from rank',async()=>{
  const a=source('Preparação','Desligue o painel.'),b=source('Inspeção','Confira o indicador.');
  const model=scripted([req=>tool('compose_grounded_answer',{operation:'Inspeção',coverage:'sufficient',progress:null,units:[

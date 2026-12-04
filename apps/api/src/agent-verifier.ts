@@ -18,7 +18,7 @@ export type GroundingResult={verdict:'supported';answer:string;sources:Source[];
  {verdict:'unsupported'|'uncertain'|'conflict';reason:GroundingFailure;issue?:GroundingReviewIssue};
 export type LiteralIssue='unsupported_ip'|'unsupported_url'|'unsupported_number'|'unsupported_configuration_field'|'access_note_action_or_value'|'unsafe_source';
 export type LiteralDiagnostic={unit:number;issue:LiteralIssue};
-export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;coverageParseFailure?:string;coverageRetry?:'omission_already_present'|'guided_future_step_omission';literalDocumentCoverage?:boolean;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
+export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;coverageParseFailure?:string;coverageRetry?:'omission_already_present'|'guided_future_step_omission'|'schema_contract';literalDocumentCoverage?:boolean;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
 const rejected=(reason:GroundingFailure,verdict:'unsupported'|'uncertain'|'conflict'='unsupported',issue?:GroundingReviewIssue):GroundingResult=>({verdict,reason,...(issue&&issue!=='none'?{issue}:{})});
 type Passage={source:Source;text:string};
 const segmenter=new Intl.Segmenter('pt-BR',{granularity:'sentence'});
@@ -409,7 +409,17 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
    try{raw=JSON.parse(choice?.message?.content??'');}catch{return rejected('invalid_json','uncertain');}
    let coverageParseFailure:string|undefined;
    parsed=parsePlannedCoverageReview(raw,resolved.plan.units.length,snapshot,requireComplete,fullEvidence,reason=>{coverageParseFailure=reason;});
-   if(!parsed){onTrace?.({localFailure:'schema_invalid',...(coverageParseFailure?{coverageParseFailure}:{})});return rejected('schema_invalid','uncertain');}
+   if(!parsed){
+    if(attempt===0&&coverageParseFailure){
+     // A structurally invalid coverage review is retried once with the exact
+     // contract; it never becomes an approval.
+     onTrace?.({coverageRetry:'schema_contract'});
+     retryNote='A resposta anterior não respeitou o contrato de cobertura. Para decision accepted use coverageReview.status turn_sufficient (pedido não integral) ou procedure_complete (pedido integral). Para accepted_partial use knowledge_gap ou full_document_unavailable. Para missing_coverage use documented_omission com 1 a 3 lacunas válidas. Para as demais rejeições use not_assessed e gaps [].';
+     continue;
+    }
+    onTrace?.({localFailure:'schema_invalid',coverageParseFailure});
+    return rejected('schema_invalid','uncertain');
+   }
    const coverage=parsed.coverage;
    const retryKind=attempt===0&&coverage?.status==='documented_omission'
     ?(requireComplete&&literalFullDocumentCoverage?'omission_already_present'
