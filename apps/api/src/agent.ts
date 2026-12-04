@@ -208,6 +208,39 @@ export type AgentOutput={answer:string;sources:Source[];progress?:InvestigationP
 export type EvaluationReview={candidate:string;verdict:'supported'|'unsupported'|'uncertain'|'conflict';reason?:GroundingFailure;issue?:GroundingReviewIssue;diagnostic?:VerificationTrace;proposedVersionIds?:string[];durationMs:number;promptTokens:number;completionTokens:number;usageObserved:boolean};
 export type EvaluationPlan={phase:'local_rejected'|'review_ready';reason?:GroundingFailure;unit?:number;referenceIssue?:ReferenceIssue;literalDiagnostic?:LiteralDiagnostic;memoryIssue?:'malformed_progress'|'invalid_progress_relation';plan?:ResponsePlan;versionIds?:string[];evidence?:EvidenceSnapshot['catalog']};
 export type AgentOptions={previewTurn?:{userMessageId:string;stage:(preview:PreparedPreview)=>void};continuesActiveSubject?:boolean;evaluationPlanObserver?:(event:EvaluationPlan)=>void;verifyEvidence?:boolean;executeInterpretedLookup?:boolean;investigation?:InvestigationDraft;semantic?:SemanticTurn;semanticTurnStatus?:SemanticTurnResult['status'];budget?:AgentBudget;subjectCandidates?:string[];evaluationObserver?:(event:EvaluationReview)=>void};
+/** A guided first turn can legitimately be just the documented condition
+ * question. If the model omits the factual unit, attach the best authorized
+ * catalog span by lexical overlap. This selects existing documentation; it
+ * never invents content, and it fails closed when no span is supported. */
+function groundGuidedQuestionOnlyPlan(raw:unknown,snapshot:EvidenceSnapshot,question:string):unknown{
+ if(!raw||typeof raw!=='object'||Array.isArray(raw))return raw;
+ const plan=raw as {operation?:unknown;coverage?:unknown;units?:unknown;progress?:unknown};
+ if(!Array.isArray(plan.units))return raw;
+ const units=plan.units.filter(item=>item&&typeof item==='object') as {kind?:unknown;text?:unknown;refs?:unknown}[];
+ if(units.some(item=>item.kind!=='question'))return raw;
+ const questionUnit=units.find(item=>item.kind==='question');
+ if(!questionUnit||typeof questionUnit.text!=='string')return raw;
+ const progress=plan.progress as {previousResult?:unknown}|null|undefined;
+ if(progress&&typeof progress==='object'&&progress.previousResult)return raw;
+ const normalize=(value:string)=>value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+ const terms=[...new Set(normalize(questionUnit.text+' '+question).split(' ').filter(term=>term.length>=4))];
+ if(!terms.length)return raw;
+ const strip=(value:string)=>value.replace(/^(?:\d+[.)]|[-*+])\s+/,'').trim();
+ let best:{id:string;text:string;score:number;condition:boolean}|null=null;
+ for(const catalog of snapshot.catalog){
+  for(const span of catalog.spans){
+   if(/^#/.test(span.text.trim()))continue;
+   const normalized=normalize(span.text);
+   const score=terms.filter(term=>normalized.includes(term)).length;
+   if(score<2)continue;
+   const condition=/^(?:antes de|antes da|antes do|somente|apenas se|caso|se |confirme|verifique)\b/i.test(span.text.trim());
+   if(!best||score>best.score||(score===best.score&&condition&&!best.condition))best={id:span.id,text:strip(span.text),score,condition};
+  }
+ }
+ if(!best?.text)return raw;
+ return {...plan,coverage:'sufficient',units:[{kind:'instruction',text:best.text,refs:[best.id],condition:true},...units],progress:null};
+}
+
 export async function respond(actor:Actor,conversationId:string,userMessage:string,history:{role:'user'|'assistant';content:string}[],provider:OpenAI|null=client,knowledgeSearch:typeof searchKnowledge=searchKnowledge,options:AgentOptions={}):Promise<AgentOutput>{
  const sources:Source[]=[];
  const historicalSources:Source[]=[];
@@ -593,7 +626,8 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
        let raw:unknown;
        try{raw=JSON.parse(proposedAnswer.function.arguments);}catch{failure='invalid_json';}
        let reviewSnapshot=snapshot;
-       let resolution:PlanResolution=resolveResponsePlanDetailed(raw,reviewSnapshot,{guided:preference==='guided',progressRequired:!!semantic&&responseGoalOf(semantic)==='guided'});
+       const plannedRaw=preference==='guided'?groundGuidedQuestionOnlyPlan(raw,reviewSnapshot,contextualQuery):raw;
+       let resolution:PlanResolution=resolveResponsePlanDetailed(plannedRaw,reviewSnapshot,{guided:preference==='guided',progressRequired:!!semantic&&responseGoalOf(semantic)==='guided'});
        let proposed=resolution.ok?resolution.value:null;
        if(!resolution.ok){failure=raw===undefined?'invalid_json':resolution.reason;failedUnit=resolution.unit;referenceIssue=resolution.referenceIssue;}
        if(proposed){

@@ -260,6 +260,27 @@ test('an invalid coverage contract is retried once with the exact schema instead
  assert.match(out.answer,/Consulte o IP do telefone no menu Status/);
 });
 
+test('a question-only guided first turn is grounded in the documented condition',async()=>{
+ const article='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.\n# Etapa inicial\n1. Confira o alinhamento da etiqueta.\n2. Feche a tampa.';
+ const doc=source('Impressora de etiquetas de laboratório',article);
+ const out=await respond(actor,randomUUID(),'Preciso configurar uma impressora de etiquetas de laboratório',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Configurar a impressora',coverage:'sufficient',units:[
+   {kind:'question',text:'A impressora pertence ao laboratório de testes?',refs:[]}],progress:null}),
+  req=>{
+   const units=JSON.parse(req.messages[1].content).units as {kind:string;text:string;condition?:boolean}[];
+   assert.equal(units.length,2);
+   assert.match(units[0].text,/Antes da calibração/);
+   assert.equal(units[0].condition,true);
+   assert.equal(units[1].text,'A impressora pertence ao laboratório de testes?');
+   return review(req);
+  },
+  ()=>assistant({u1:'entailed'})
+ ],[]),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(10),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.progress?.pending?.question,'A impressora pertence ao laboratório de testes?');
+ assert.match(out.answer,/Antes da calibração/);
+});
+
 test('a guided rebuild prepends a documented precondition instead of skipping it',async()=>{
  const article='Antes da calibração, confirme que a impressora pertence ao laboratório de testes.\n# Etapa inicial\n1. Confira o alinhamento da etiqueta.\n2. Feche a tampa.\n# Calibração\n3. Pressione Feed.\n4. Confirme se a etiqueta avançou.';
  const doc=source('Impressora de etiquetas de laboratório',article);
