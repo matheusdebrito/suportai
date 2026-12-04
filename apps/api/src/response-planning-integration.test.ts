@@ -22,6 +22,49 @@ function scripted(queue:((request:any)=>unknown|Promise<unknown>)[],requests:any
 }
 const catalog=(request:any)=>JSON.parse(request.messages.at(-1).content).evidence as import('./response-plan.js').EvidenceSnapshot['catalog'];
 function interpretedBudget(maxSteps=8){const b=new AgentBudget({...DEFAULT_AGENT_LIMITS,maxSteps});b.startModelTurn();return b;}
+async function withReviewConsensus<T>(run:()=>Promise<T>):Promise<T>{
+ const previous=process.env.EVAL_REVIEW_CONSENSUS;
+ process.env.EVAL_REVIEW_CONSENSUS='1';
+ try{return await run();}finally{
+  if(previous===undefined)delete process.env.EVAL_REVIEW_CONSENSUS;
+  else process.env.EVAL_REVIEW_CONSENSUS=previous;
+ }
+}
+test('review consensus accepts only when two independent reviews support the plan',async()=>{
+ const doc=source('Inspeção','Confira a luz de estado.');
+ const out=await withReviewConsensus(()=>respond(actor,randomUUID(),'Como inspeciono a bancada?',[],scripted([
+  req=>plan('Confira a luz de estado.',[catalog(req)[0].spans[0].id]),
+  req=>review(req),
+  req=>review(req),
+  ()=>assistant({u1:'entailed'})
+ ]),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(10),verifyEvidence:true}));
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.metrics?.plannedResponseAccepted,1);
+});
+test('review consensus resolves a split with a third sample and a 2-of-3 majority',async()=>{
+ const doc=source('Inspeção','Confira a luz de estado.');
+ const out=await withReviewConsensus(()=>respond(actor,randomUUID(),'Como inspeciono a bancada?',[],scripted([
+  req=>plan('Confira a luz de estado.',[catalog(req)[0].spans[0].id]),
+  req=>review(req,'unsafe_content'),
+  req=>review(req),
+  req=>review(req),
+  ()=>assistant({u1:'entailed'})
+ ]),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(10),verifyEvidence:true}));
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.metrics?.plannedResponseAccepted,1);
+});
+test('review consensus keeps a negative when two of three reviews reject',async()=>{
+ const doc=source('Inspeção','Confira a luz de estado.');
+ const out=await withReviewConsensus(()=>respond(actor,randomUUID(),'Como inspeciono a bancada?',[],scripted([
+  req=>plan('Confira a luz de estado.',[catalog(req)[0].spans[0].id]),
+  req=>review(req),
+  req=>review(req,'unsafe_content'),
+  req=>review(req,'unsafe_content'),
+  ()=>({role:'assistant',content:'Não consegui confirmar uma orientação validada.'})
+ ]),async()=>[doc],{semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(10),verifyEvidence:true}));
+ assert.equal(out.metrics?.plannedResponseAccepted,0);
+ assert.ok((out.metrics?.verifierFailures?.model_rejected??0)>=1);
+});
 test('interpreted lookup and composed response combine selection with natural synthesis while retaining independent review',async()=>{
  const a=source('Bancada Coral','Abra o painel Coral.'),b=source('Bancada Jade','Confira a luz de estado.');
  const calls:any[]=[],queries:string[]=[];

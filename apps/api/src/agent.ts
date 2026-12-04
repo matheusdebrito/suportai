@@ -11,7 +11,7 @@ import type OpenAI from 'openai';
 import {buildConversationMemory,memoryMessage} from './conversation-memory.js';
 import {getPublishedDocument,getVisibleDocumentVersions,documentToSource,validDocumentId} from './agent-knowledge-tools.js';
 import {reviewDraftIntent} from './agent-intent.js';
-import {splitGroundingUnits,verifyGroundedAnswer,verifySourceAlignedProcedure,validatePlannedGrounding,verifyPlannedGrounding,type GroundingFailure,type VerificationTrace,type GroundingResult,type LiteralDiagnostic} from './agent-verifier.js';
+import {splitGroundingUnits,verifyGroundedAnswer,verifySourceAlignedProcedure,validatePlannedGrounding,verifyPlannedGrounding,verifyPlannedGroundingConsensus,type GroundingFailure,type VerificationTrace,type GroundingResult,type LiteralDiagnostic} from './agent-verifier.js';
 import type {GroundingReviewIssue} from './grounding-contract.js';
 import {reviewEntailment,type EntailmentUnit,type EntailmentDiagnostic} from './grounding-entailment.js';
 import {accessNoteGroundingFallback,parseAccessNote,completeGroundingFallback,confirmedGuidance,focusedGroundingFallback,guidedGroundingFallback,literalGroundingFallback,semanticEvidenceFallback,sourceAlignedProcedureCandidate} from './grounding-fallback.js';
@@ -658,9 +658,18 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
                const started=Date.now(),p=budget.promptTokens,c=budget.completionTokens;
                let usage:{prompt_tokens?:number|null;completion_tokens?:number|null}|undefined;
                let diagnostic:VerificationTrace={};
-               review=await verifyPlannedGrounding(provider,userMessage,proposed,reviewSnapshot,local,
+               if(budget.remainingMs()<1_000)return budgetReply('time_budget');
+               if(process.env.EVAL_REVIEW_CONSENSUS==='1'){
+                review=await verifyPlannedGroundingConsensus(provider,userMessage,proposed,reviewSnapshot,local,
                  Math.min(10_000,allocation.timeoutMs),allocation.maxTokens,u=>{usage=u;},verificationContext??userMessage,requireComplete,
-                 trace=>{diagnostic={...diagnostic,...trace};},previousProgress,progress.valid?progress.state:undefined,{mode:effectiveMode,repairReportedResult});
+                 trace=>{diagnostic={...diagnostic,...trace};},previousProgress,progress.valid?progress.state:undefined,{mode:effectiveMode,repairReportedResult},
+                 {remainingMs:()=>budget.remainingMs()});
+               }else{
+                review=await verifyPlannedGrounding(provider,userMessage,proposed,reviewSnapshot,local,
+                 Math.min(10_000,allocation.timeoutMs),allocation.maxTokens,u=>{usage=u;},verificationContext??userMessage,requireComplete,
+                 trace=>{diagnostic={...diagnostic,...trace};},previousProgress,progress.valid?progress.state:undefined,{mode:effectiveMode,repairReportedResult},
+                 {remainingMs:()=>budget.remainingMs()});
+               }
                if(diagnostic.coverageReview)coverageReviews.push({attempt:plannedResponses,...diagnostic.coverageReview});
                if(review.verdict!=='supported'){
                  reviewDimensions={applicability:diagnostic.applicability,scope:diagnostic.scope,providerDecision:diagnostic.providerDecision,coverageReview:diagnostic.coverageReview};

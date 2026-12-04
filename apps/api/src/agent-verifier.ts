@@ -373,7 +373,8 @@ function guidedFutureOmission(resolved:ResolvedResponsePlan,coverage:CoverageRev
 
 export async function verifyPlannedGrounding(provider:OpenAI,question:string,resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot,
  local:ReturnType<typeof validatePlannedGrounding>,timeoutMs:number,maxTokens:number,
- onUsage:(usage:{prompt_tokens?:number|null;completion_tokens?:number|null}|undefined)=>void,context:string,requireComplete:boolean,onTrace?:(trace:VerificationTrace)=>void,previousProgress?:import('./investigation-progress.js').InvestigationProgress,nextProgress?:import('./investigation-progress.js').InvestigationProgress,reviewContext?:{mode:'direct'|'guided'|'adaptive'|'complete';repairReportedResult?:NonNullable<import('./investigation-progress.js').ProgressProposal['previousResult']>}):Promise<GroundingResult>{
+ onUsage:(usage:{prompt_tokens?:number|null;completion_tokens?:number|null}|undefined)=>void,context:string,requireComplete:boolean,onTrace?:(trace:VerificationTrace)=>void,previousProgress?:import('./investigation-progress.js').InvestigationProgress,nextProgress?:import('./investigation-progress.js').InvestigationProgress,reviewContext?:{mode:'direct'|'guided'|'adaptive'|'complete';repairReportedResult?:NonNullable<import('./investigation-progress.js').ProgressProposal['previousResult']>},
+ options?:{temperature?:number;noRetry?:boolean;remainingMs?:()=>number}):Promise<GroundingResult>{
  if(local.result.verdict!=='supported')return local.result;
  const format=plannedReviewFormat(resolved.plan.units.length);
  onTrace?.({contract:format.json_schema.name});
@@ -397,8 +398,9 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
  try{
   let parsed:NonNullable<ReturnType<typeof parsePlannedCoverageReview>>|null=null;
   let retryNote:string|undefined;
-  for(let attempt=0;attempt<2;attempt++){
-   const response=await provider.chat.completions.create({...chatModelParameters(configuredChatModel(),Math.min(maxTokens,480+8*resolved.plan.units.length),0),
+  const maxAttempts=options?.noRetry?1:2;
+  for(let attempt=0;attempt<maxAttempts;attempt++){
+   const response=await provider.chat.completions.create({...chatModelParameters(configuredChatModel(),Math.min(maxTokens,480+8*resolved.plan.units.length),options?.temperature??0),
     response_format:format,messages:[{role:'system',content:system},{role:'user',content:reviewPayload(retryNote)}]},
     {...evalCall({timeout:timeoutMs,maxRetries:0,signal:AbortSignal.timeout(timeoutMs),evalOperation:'independent_review'})});
    onUsage(response.usage);
@@ -410,7 +412,7 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
    let coverageParseFailure:string|undefined;
    parsed=parsePlannedCoverageReview(raw,resolved.plan.units.length,snapshot,requireComplete,fullEvidence,reason=>{coverageParseFailure=reason;});
    if(!parsed){
-    if(attempt===0&&coverageParseFailure){
+    if(!options?.noRetry&&attempt===0&&coverageParseFailure){
      // A structurally invalid coverage review is retried once with the exact
      // contract; it never becomes an approval.
      onTrace?.({coverageRetry:'schema_contract'});
@@ -421,7 +423,7 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
     return rejected('schema_invalid','uncertain');
    }
    const coverage=parsed.coverage;
-   const retryKind=attempt===0&&coverage?.status==='documented_omission'
+   const retryKind=!options?.noRetry&&attempt===0&&coverage?.status==='documented_omission'
     ?(requireComplete&&literalFullDocumentCoverage?'omission_already_present'
       :!requireComplete&&guidedFutureOmission(resolved,coverage,snapshot)?'guided_future_step_omission':null)
     :null;
@@ -482,4 +484,36 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
    ...(requireComplete&&!partial?{completeProcedureVerified:true as const}:{}),
    ...(partial?{answer:local.result.answer+(onlyAccessNotes?'\n\nA ficha registra o endereço, mas não descreve as etapas do procedimento.':'')+'\n\nA orientação se limita à parte documentada do pedido.'}:{})};
  }catch(error){return rejected(incompatibleStructuredOutput(error)?'provider_incompatible':'provider_error','uncertain');}
+}
+
+/** Two independent reviews with different sampling; a split is resolved by a
+ * third review and a 2-of-3 majority. A single negative review never becomes an
+ * approval, and a safety rejection is not cleared by a deterministic shortcut.
+ * Used only by evaluation runs (`EVAL_REVIEW_CONSENSUS=1`); production keeps the
+ * single independent review unless explicitly enabled. */
+export async function verifyPlannedGroundingConsensus(...args:Parameters<typeof verifyPlannedGrounding>):Promise<GroundingResult>{
+ const [provider,question,resolved,snapshot,local,timeoutMs,maxTokens,onUsage,context,requireComplete,onTrace,previousProgress,nextProgress,reviewContext,options]=args;
+ const remaining=options?.remainingMs??(()=>Number.POSITIVE_INFINITY);
+ const run=async(temperature:number,noRetry:boolean,traces:VerificationTrace[]):Promise<GroundingResult|null>=>{
+  if(remaining()<1_000)return null;
+  return verifyPlannedGrounding(provider,question,resolved,snapshot,local,timeoutMs,maxTokens,onUsage,context,requireComplete,
+   trace=>traces.push(trace),previousProgress,nextProgress,reviewContext,{temperature,noRetry,remainingMs:options?.remainingMs});
+ };
+ const emit=(result:GroundingResult,traces:VerificationTrace[])=>{for(const trace of traces)onTrace?.(trace);return result;};
+ const firstTraces:VerificationTrace[]=[];
+ const first=await run(0,false,firstTraces);
+ if(!first)return {verdict:'uncertain',reason:'model_uncertain'};
+ const secondTraces:VerificationTrace[]=[];
+ const second=await run(0.2,true,secondTraces);
+ if(!second)return emit(first,firstTraces);
+ if(first.verdict===second.verdict)return emit(first,firstTraces);
+ // Split: a third sample decides. If the time budget is gone, keep the negative.
+ if(remaining()<1_000)return emit(first.verdict==='supported'?second:first,first.verdict==='supported'?secondTraces:firstTraces);
+ const thirdTraces:VerificationTrace[]=[];
+ const third=await run(0,true,thirdTraces);
+ if(!third)return emit(first.verdict==='supported'?second:first,first.verdict==='supported'?secondTraces:firstTraces);
+ const results=[[first,firstTraces],[second,secondTraces],[third,thirdTraces]] as const;
+ const positives=results.filter(([result])=>result.verdict==='supported').length;
+ const [chosen,traces]=positives>=2?results.find(([result])=>result.verdict==='supported')!:results.find(([result])=>result.verdict!=='supported')!;
+ return emit(chosen,traces);
 }

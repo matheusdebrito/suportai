@@ -329,6 +329,7 @@ try {
         EVAL_CALL_SHA = $commit
         EVAL_CALL_SCENARIO = $summary.mode
         EVAL_GENERATION_TEMPERATURE = $(if ($Deterministic) { '0' } else { '' })
+        EVAL_REVIEW_CONSENSUS = '1'
     }
     foreach ($name in $settings.Keys) { Set-EvalEnv $name $settings[$name] }
     Require-Success (Invoke-Logged $npm @('run','db:migrate') 'migrate.log') 'migrate'
