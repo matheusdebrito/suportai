@@ -501,3 +501,45 @@ O responsável declarou que o ledger e a âncora originais **não estão dispon�
 - Validações gratuitas do novo modelo: parâmetro inválido (acima de 1.10, zero ou negativo) e `CycleId` inválido são rejeitados com código 2; CI cobre os três casos.
 
 Próximo passo: validar gratuitamente (typecheck, testes, build, DatabaseSmoke), publicar o CI e executar a rodada direcionada inicial com o ciclo `luna-20261204-01`, mantendo o teto de US$ 1,00.
+
+## 04/12/2026 — Rodadas reais do ciclo `luna-20261204-01` e residual
+
+**Candidato avaliado:** `e246fa8` (CI 47363734293 verde). **Contrato de prompts:** `suportai-prompts-v5` (hash `2f7467cb...`). **Teto do ciclo:** US$ 1,00.
+
+### Correções estruturais aplicadas durante o ciclo
+
+- Rebuild guiado preserva o resultado relatado e usa a pergunta neutra da etapa quando a pergunta original cobre só a última ação.
+- Rebuild guiado de condição prévia: pergunta somente a condição documentada antes da ação dependente.
+- Revisão de cobertura contraditória é repetida uma vez com a nota factual; nunca aprovada localmente.
+- Contrato de cobertura inválido (`accepted_partial` + `turn_sufficient`, etc.) é repetido uma vez com o schema; se persistir, falha fechado.
+- `[ ]`/`[x]` de checklists inline são removidos dos rebuilds literais.
+- Follow-up curto "E ..." sobre parâmetro do sistema ativo mantém a investigação; incidente, sintoma diferente ou outro sistema continuam nova investigação.
+- Prompts v5: condição prévia no guiado e continuidade entre sintomas.
+
+### Resultados
+
+- `69581bd` (v4): direcionada 1 **verde** (telefone 5/5, procedimento curto 2/2, configuração 12/12).
+- Segunda direcionada (impressora, configuração estruturada, RIS/ERP, nota de acesso, intenção informal): 8 falhas em `69581bd`, 5 em `743f304`, 8 em `b372124`, 6 em `ef94218`; as falhas mudam entre rodadas.
+- `e246fa8` (v5): direcionada 1 voltou a falhar apenas no telefone, turno 2 (`missing_persisted_reported_outcome`): o auditor rejeitou "Abra o IP do telefone..." por `unsupported_scope`; o rebuild literal "Abra o IP no navegador." foi rejeitado pelo revisor como `unsafe_content`. O resultado "sim" não foi persistido.
+- A rodada direcionada 2 em `e246fa8` **travou**: um turno levou 523 s, o teste excedeu 900 s e o processo foi interrompido; o container descartável foi removido e 7 reservas ficaram não reconciliadas.
+- Avaliação integral e três rodadas comparáveis **não foram executadas**; sem uma direcionada estável, o gate integral não é alcançável.
+
+### Demonstração financeira do ciclo
+
+| Item | Valor |
+|---|---|
+| Limite do ciclo | US$ 1,000000 |
+| Custo reconciliado | US$ 0,141495 |
+| Reservas não reconciliadas (7) | US$ 0,004421 |
+| Comprometido | **US$ 0,145916** |
+| Saldo disponível | US$ 0,854084 |
+| Chamadas reconciliadas | 673 |
+| Chamadas não reconciliadas | 7 |
+| Chamadas pagas após a parada | 0 |
+
+### Decisão
+
+As chamadas pagas foram **interrompidas** por não convergência: as mesmas classes de falha reaparecem em turnos diferentes (falso `unsafe_content`, `unsupported_scope`, omissão futura, parafrase de checklist) e o revisor independente varia entre rodadas. Não há evidência de que mais rodadas no mesmo desenho convergiriam. Nenhum merge foi realizado; nenhum deploy. Homologação humana: pendente.
+
+O residual exige decisão de produto/calibração do revisor (por exemplo, reduzir variância do julgamento independente) antes de nova tentativa de homologação. Não relaxar `unsafe_content`, `wrong_scope` ou cobertura para obter verde artificial.
+
