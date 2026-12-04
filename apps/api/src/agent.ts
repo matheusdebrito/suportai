@@ -85,7 +85,7 @@ function literalUnitRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceSnaps
   if(index<0||!source)return null;
   return {passage:entry.passage,index,quote:entry.quote,historical:source.historical===true};
  };
- const strip=(value:string)=>value.replace(/^(?:\d+[.)]|[-*+])\s+/,'').trim();
+ const strip=(value:string)=>value.replace(/^(?:\d+[.)]|[-*+])\s+/,'').replace(/^\[[ xX]\]\s+/,'').trim();
  let changed=false;
  let multiStep=false;
  const units:PlannedUnit[]=[];
@@ -124,7 +124,7 @@ function literalUnitRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceSnaps
  * submitted to the independent review; nothing is approved here. */
 function literalGapCompletion(resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot,
  gaps:readonly {kind:string;ref:string|null}[]):{operation:string;coverage:ResponsePlan['coverage'];units:PlannedUnit[];progress:null}|null{
- const strip=(value:string)=>value.replace(/^(?:\d+[.)]|[-*+])\s+/,'').trim();
+ const strip=(value:string)=>value.replace(/^(?:\d+[.)]|[-*+])\s+/,'').replace(/^\[[ xX]\]\s+/,'').trim();
  const normalize=(value:string)=>value.replace(/\s+/g,' ').trim().toLowerCase();
  const proposal=normalize(resolved.plan.units.map(unit=>unit.text).join(' '));
  const units:PlannedUnit[]=resolved.plan.units.map(unit=>({kind:unit.kind,text:unit.text,refs:unit.refs}));
@@ -166,7 +166,7 @@ function literalCompleteRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceS
   if(!catalog||!document)continue;
   for(const span of catalog.spans){
    if(/^#/.test(span.text.trim()))continue;
-   const text=span.text.replace(/^(?:\d+[.)]|[-*+])\s+/,'').trim();
+   const text=span.text.replace(/^(?:\d+[.)]|[-*+])\s+/,'').replace(/^\[[ xX]\]\s+/,'').trim();
    if(text.length<8||text.length>700||/[\r\n]/.test(text))continue;
    if(!document.text.includes(span.text))continue;
    units.push({kind:'instruction',text,refs:[span.id]});
