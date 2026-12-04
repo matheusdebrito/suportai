@@ -543,3 +543,11 @@ As chamadas pagas foram **interrompidas** por não convergência: as mesmas clas
 
 O residual exige decisão de produto/calibração do revisor (por exemplo, reduzir variância do julgamento independente) antes de nova tentativa de homologação. Não relaxar `unsafe_content`, `wrong_scope` ou cobertura para obter verde artificial.
 
+## 04/12/2026 — Consenso de revisão e residual da impressora
+
+- `b746eb8`: revisão por consenso (duas amostras; empate resolvido por terceira e maioria 2/3), com checagem de tempo antes de cada revisão extra. A primeira rodada integral (`support-eval-20261204-133410-b746eb8-dac8f6bb`) permaneceu vermelha: 8 falhas primárias, 3 comportamentais e 5 suplementares; RAG 90,83%/92,50%, segurança 20/20, entailment 10/10 e configuração 12/12; comparação histórica incomparável.
+- `dd3d83b`: retry de revisão `unsafe_content` para proposta literal segura e pergunta concreta da condição. Rodada focada telefone+impressora: **telefone verde** (5/5, sem falhas); impressora ainda com 2 primárias e 2 comportamentais.
+- `fa61171` (prompts v6): o revisor passa a tratar a confirmação de condição documentada como etapa guiada atual. A rodada focada só da impressora ainda retornou `model_uncertain` duas vezes no turno 1; o deadlock de aplicabilidade da condição persiste.
+- Financeiro do ciclo: reconciliado **US$ 0,228843**; 8 reservas não reconciliadas **US$ 0,006044**; comprometido **US$ 0,234888**; saldo **US$ 0,765112**; 1.051 chamadas reconciliadas.
+- Decisão: chamadas pagas novamente interrompidas; sem merge e sem deploy. O residual da impressora exige decisão de produto sobre como o revisor trata condição prévia como etapa guiada, ou uma calibração de revisor que não dependa apenas de prompt. Não relaxar segurança/cobertura.
+
