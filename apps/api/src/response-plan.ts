@@ -13,7 +13,7 @@ export const MAX_PLAN_REFS_PER_UNIT=3;
 const MAX_PLAN_UNITS=20;
 const kinds=['current','instruction','historical','comparison','question','documented_value','configuration_value'] as const;
 type UnitKind=typeof kinds[number];
-export type PlannedUnit={kind:UnitKind;text:string;refs:string[]};
+export type PlannedUnit={kind:UnitKind;text:string;refs:string[];condition?:boolean};
 export type ResponsePlan={operation:string;coverage:'sufficient'|'partial';units:PlannedUnit[];progress:ProgressProposal|null};
 type Passage={source:Source;text:string};
 type Entry={id:string;passage:number;quote:string};
@@ -154,9 +154,12 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
  const versions=new Set<string>();let answer='',questions=0,facts=0,questionUnit=0,questionText='';
  const unitKinds:UnitKind[]=[];
  for(const [i,item] of raw.units.entries()){
-  if(!exact(item,['kind','text','refs'])||!kinds.includes(item.kind as UnitKind)||typeof item.text!=='string'||!Array.isArray(item.refs))return fail('invalid_plan_unit',i+1);
+  if(!exact(item,['kind','text','refs'])&&!exact(item,['kind','text','refs','condition'])||!kinds.includes(item.kind as UnitKind)||typeof item.text!=='string'||!Array.isArray(item.refs))return fail('invalid_plan_unit',i+1);
+  if(Object.hasOwn(item,'condition')&&typeof item.condition!=='boolean')return fail('invalid_plan_unit',i+1);
   let text=item.text.trim();
   const kind=item.kind as UnitKind;
+  const condition=item.condition===true;
+  if(condition&&kind!=='instruction')return fail('invalid_plan_unit',i+1);
   const literal=kind==='documented_value'||kind==='configuration_value';
   if(literal&&item.text!=='')return fail('invalid_plan_unit',i+1);
   if(hasKnowledgeSecrets(text))return fail('injected_directive',i+1);
@@ -199,7 +202,7 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
     refs.push({evidence:span.passage,quote:span.quote});
    }
   }
-  const unit={kind,text,refs:item.refs as string[]};
+  const unit={kind,text,refs:item.refs as string[],...(condition?{condition:true}:{})};
   units.push(unit);unitKinds.push(kind);claims.push({unit:i+1,kind:literal||kind==='instruction'?'current':kind,refs});
   answer+=(i?'\n':'')+unit.text;offsets.push({text:unit.text,end:answer.length});
  }

@@ -52,3 +52,7 @@ O contrato fixo passa a `suportai-prompts-v3`; continuam 12 templates. A composi
 ## Revisão v7 — condição da etapa atual versus etapa posterior
 
 `suportai-prompts-v7` corrige o escopo temporal da regra anterior: uma condição que nomeia uma etapa posterior (“antes da calibração”, “ao final”, “depois de”) pertence àquela etapa, não à etapa inicial. O revisor não deve exigir essa condição nem marcar a etapa inicial como incerta por causa dela. A mudança é geral, baseada no texto documental, e não em equipamento ou fixture.
+
+## Revisão v8 — condição como etapa guiada explícita
+
+`suportai-prompts-v8` adiciona a marca estrutural `condition:true` na unidade de instrução que representa a confirmação de uma condição documentada. O revisor trata essa unidade como a etapa atual (`applicability: applicable`) e a pergunta sobre ela como progresso válido, sem `untracked_progress` e sem exigir a ação dependente no mesmo turno. A marca é produzida pelo servidor no rebuild guiado; o gerador comum não a emite.

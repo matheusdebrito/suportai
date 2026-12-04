@@ -5,7 +5,7 @@ import {PROMPTS,PROMPT_CONTRACT_IDENTITY,promptManifest,buildInitialAgentMessage
 
 test('fixed prompt templates have deterministic identities and distinct responsibilities',()=>{
  const manifest=promptManifest();
- assert.equal(manifest.version,'suportai-prompts-v7');
+ assert.equal(manifest.version,'suportai-prompts-v8');
  assert.deepEqual(PROMPT_CONTRACT_IDENTITY,{version:manifest.version,sha256:manifest.sha256});
  assert.equal(manifest.templates.length,12);
  assert.equal(new Set(manifest.templates.map(t=>t.id)).size,12);

@@ -103,7 +103,7 @@ function literalUnitRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceSnaps
     const conditionText=strip(condition.text);
     if(conditionText&&conditionText.length<=700&&!/[\r\n]/.test(conditionText)){
      return {operation:resolved.plan.operation,coverage:resolved.plan.coverage,
-      units:[{kind:'instruction',text:conditionText,refs:[condition.id]},
+      units:[{kind:'instruction',text:conditionText,refs:[condition.id],condition:true},
        {kind:'question',text:conditionQuestion(conditionText),refs:[]}],progress:null};
     }
    }
@@ -724,7 +724,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
              if(gap?.ref&&entry&&text&&text.length<=700&&!/[\r\n]/.test(text)){
               literalRebuildAttempted=true;rejectedPlanFingerprint=undefined;
               literalRebuild={operation:proposed!.plan.operation,coverage:'sufficient',units:[
-               {kind:'instruction',text,refs:[gap.ref]},
+               {kind:'instruction',text,refs:[gap.ref],condition:true},
                {kind:'question',text:conditionQuestion(text),refs:[]}],progress:null};
              }
             }
