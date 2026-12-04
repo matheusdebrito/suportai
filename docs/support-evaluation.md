@@ -254,3 +254,7 @@ Toda avaliação real é limitada por um ledger único, privado e persistente, m
 - Ledger corrompido, adulterado, ausente ou de outra missão bloqueia chamadas. A proteção é opt-in (`EVAL_SPEND_GUARD`), portanto o comportamento de produção não muda.
 
 Quando o saldo não cobrir uma avaliação obrigatória, a avaliação não é executada e o bloqueio é registrado; o teto financeiro tem precedência sobre a meta de integração. A homologação humana permanece pendente e ocorre depois dos merges, conforme autorização do responsável.
+
+## Identidade efetiva da temperatura e candidato pós-revisão
+
+`-Deterministic` é um diagnóstico opcional, limitado a `NODE_ENV=test`; fora do ambiente de teste a geração permanece 0,2. Relatórios de telefone e matrizes registram `temperature:generationTemperature()` e `temperatureIdentity: effective-generation-v1`. O comparador rejeita a mistura de temperaturas ou da identidade antiga/ausente com a nova, pois `d7f4ba4` registrava sempre a constante 0,2. Preserve relatórios históricos; não reescreva metadados. Para homologar o comportamento normal, use a configuração efetiva de produção (0,2), três rodadas comparáveis do candidato congelado e demais gates existentes. Temperatura zero não torna a API determinística. A autorização de adiar homologação humana não dispensa nenhum gate técnico/semântico. O saldo registrado da missão anterior é US$ 0,023768, abaixo do custo medido de uma rodada integral. Não execute novas chamadas pagas nem reinicie o ledger para contornar esse bloqueio.
