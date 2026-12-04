@@ -274,7 +274,7 @@ test('a guided rebuild prepends a documented precondition instead of skipping it
    const units=JSON.parse(req.messages[1].content).units as {kind:string;text:string}[];
    assert.equal(units.length,2);
    assert.match(units[0].text,/Antes da calibração/);
-   assert.equal(units.at(-1)?.text,'Conseguiu concluir esta etapa?');
+   assert.equal(units.at(-1)?.text,'A impressora pertence ao laboratório de testes?');
    return review(req);
   },
   ()=>assistant({u1:'entailed'})
@@ -283,7 +283,7 @@ test('a guided rebuild prepends a documented precondition instead of skipping it
  assert.ok(out.progress?.pending);
  assert.match(out.answer,/Antes da calibração/);
  assert.doesNotMatch(out.answer,/Confira o alinhamento/);
- assert.match(out.answer,/Conseguiu concluir esta etapa\?/);
+ assert.match(out.answer,/A impressora pertence ao laboratório de testes\?/);
 });
 
 test('a guided condition gap is repaired by asking only the condition',async()=>{
@@ -300,7 +300,7 @@ test('a guided condition gap is repaired by asking only the condition',async()=>
    const units=JSON.parse(req.messages[1].content).units as {kind:string;text:string}[];
    assert.equal(units.length,2);
    assert.match(units[0].text,/Antes da calibração/);
-   assert.equal(units.at(-1)?.text,'Conseguiu concluir esta etapa?');
+   assert.equal(units.at(-1)?.text,'A impressora pertence ao laboratório de testes?');
    return review(req);
   },
   ()=>assistant({u1:'entailed'})
@@ -309,6 +309,7 @@ test('a guided condition gap is repaired by asking only the condition',async()=>
  assert.ok(out.progress?.pending);
  assert.match(out.answer,/Antes da calibração/);
  assert.doesNotMatch(out.answer,/Confira o alinhamento/);
+ assert.match(out.answer,/A impressora pertence ao laboratório de testes\?/);
 });
 
 test('complementary sources can be selected in a single proposal without guessing from rank',async()=>{

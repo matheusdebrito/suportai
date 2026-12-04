@@ -11,7 +11,7 @@ import type OpenAI from 'openai';
 import {buildConversationMemory,memoryMessage} from './conversation-memory.js';
 import {getPublishedDocument,getVisibleDocumentVersions,documentToSource,validDocumentId} from './agent-knowledge-tools.js';
 import {reviewDraftIntent} from './agent-intent.js';
-import {splitGroundingUnits,verifyGroundedAnswer,verifySourceAlignedProcedure,validatePlannedGrounding,verifyPlannedGrounding,verifyPlannedGroundingConsensus,type GroundingFailure,type VerificationTrace,type GroundingResult,type LiteralDiagnostic} from './agent-verifier.js';
+import {splitGroundingUnits,verifyGroundedAnswer,verifySourceAlignedProcedure,validatePlannedGrounding,verifyPlannedGrounding,verifyPlannedGroundingConsensus,conditionQuestion,type GroundingFailure,type VerificationTrace,type GroundingResult,type LiteralDiagnostic} from './agent-verifier.js';
 import type {GroundingReviewIssue} from './grounding-contract.js';
 import {reviewEntailment,type EntailmentUnit,type EntailmentDiagnostic} from './grounding-entailment.js';
 import {accessNoteGroundingFallback,parseAccessNote,completeGroundingFallback,confirmedGuidance,focusedGroundingFallback,guidedGroundingFallback,literalGroundingFallback,semanticEvidenceFallback,sourceAlignedProcedureCandidate} from './grounding-fallback.js';
@@ -104,7 +104,7 @@ function literalUnitRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceSnaps
     if(conditionText&&conditionText.length<=700&&!/[\r\n]/.test(conditionText)){
      return {operation:resolved.plan.operation,coverage:resolved.plan.coverage,
       units:[{kind:'instruction',text:conditionText,refs:[condition.id]},
-       {kind:'question',text:'Conseguiu concluir esta etapa?',refs:[]}],progress:null};
+       {kind:'question',text:conditionQuestion(conditionText),refs:[]}],progress:null};
     }
    }
   }
@@ -725,7 +725,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
               literalRebuildAttempted=true;rejectedPlanFingerprint=undefined;
               literalRebuild={operation:proposed!.plan.operation,coverage:'sufficient',units:[
                {kind:'instruction',text,refs:[gap.ref]},
-               {kind:'question',text:'Conseguiu concluir esta etapa?',refs:[]}],progress:null};
+               {kind:'question',text:conditionQuestion(text),refs:[]}],progress:null};
              }
             }
             const rejectionDiagnostics=[...lastEntailmentDiagnostics,...unitReviewRepair];

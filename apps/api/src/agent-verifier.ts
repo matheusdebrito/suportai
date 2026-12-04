@@ -18,7 +18,7 @@ export type GroundingResult={verdict:'supported';answer:string;sources:Source[];
  {verdict:'unsupported'|'uncertain'|'conflict';reason:GroundingFailure;issue?:GroundingReviewIssue};
 export type LiteralIssue='unsupported_ip'|'unsupported_url'|'unsupported_number'|'unsupported_configuration_field'|'access_note_action_or_value'|'unsafe_source';
 export type LiteralDiagnostic={unit:number;issue:LiteralIssue};
-export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;coverageParseFailure?:string;coverageRetry?:'omission_already_present'|'guided_future_step_omission'|'schema_contract';literalDocumentCoverage?:boolean;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
+export type VerificationTrace={contract?:string;providerDecision?:PlannedReviewDecision;applicability?:PlannedReview['applicability'];scope?:PlannedReview['scope'];providerVerdict?:'supported'|'unsupported'|'uncertain'|'conflict';coverage?:'complete'|'partial'|'not_applicable';providerIssue?:GroundingReviewIssue;localFailure?:GroundingFailure;coverageParseFailure?:string;coverageRetry?:'omission_already_present'|'guided_future_step_omission'|'schema_contract'|'literal_safety';literalDocumentCoverage?:boolean;unsupportedUnits?:number;allFullDocumentsRead?:boolean;allFullDocumentsCited?:boolean;entailmentRejectedUnits?:number;unitReviewDiagnostics?:UnitReviewDiagnostic[];coverageReview?:CoverageReviewDiagnostic;sourceReview?:SourceAlignedReview};
 const rejected=(reason:GroundingFailure,verdict:'unsupported'|'uncertain'|'conflict'='unsupported',issue?:GroundingReviewIssue):GroundingResult=>({verdict,reason,...(issue&&issue!=='none'?{issue}:{})});
 type Passage={source:Source;text:string};
 const segmenter=new Intl.Segmenter('pt-BR',{granularity:'sentence'});
@@ -357,8 +357,29 @@ export function documentedContentFullyPresent(resolved:ResolvedResponsePlan,snap
 /** A guided review cannot treat a later documented step as an omission of the
  * current stage. Only a gap that is materially after every proposed instruction
  * qualifies for the retry note; the reviewer still decides the new verdict. */
-function guidedFutureOmission(resolved:ResolvedResponsePlan,coverage:CoverageReviewDiagnostic,snapshot:EvidenceSnapshot):boolean{
- if(coverage.status!=='documented_omission'||!coverage.gaps.length)return false;
+/** A plan made only of exact documented spans is safe by local validation. A
+ * reviewer that marks it unsafe_content is contradicting the literal evidence;
+ * retry once with the factual note, never accept locally. */
+function literalProposal(resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot):boolean{
+ const strip=(value:string)=>value.replace(/^(?:\d+[.)]|[-*+])\s+/,'').replace(/^\[[ xX]\]\s+/,'').trim();
+ const units=resolved.plan.units.filter(unit=>unit.kind!=='question');
+ return units.length>0&&units.every(unit=>{
+  if(unit.refs.length!==1)return false;
+  const entry=snapshot.entries.get(unit.refs[0]);
+  return Boolean(entry&&strip(entry.quote)===strip(unit.text));
+ });
+}
+
+/** A documented condition can be asked as a concrete question instead of the
+ * generic stage closing; the reviewer still judges the rebuilt plan. */
+export function conditionQuestion(text:string):string{
+ const match=/(?:confirme|verifique)\s+(?:que|se)\s+(.+)$/i.exec(text)??/(?:antes de[^,]*,\s*)(.+)$/i.exec(text);
+ const clause=(match?.[1]??text).trim().replace(/[.!?]+$/,'');
+ if(clause.length<8||clause.length>180)return 'Conseguiu concluir esta etapa?';
+ return clause.charAt(0).toUpperCase()+clause.slice(1)+'?';
+}
+
+function guidedFutureOmission(resolved:ResolvedResponsePlan,coverage:CoverageReviewDiagnostic,snapshot:EvidenceSnapshot):boolean{ if(coverage.status!=='documented_omission'||!coverage.gaps.length)return false;
  const position=(ref:string)=>{
   const entry=snapshot.entries.get(ref);if(!entry)return null;
   const index=snapshot.catalog[entry.passage-1]?.spans.findIndex(span=>span.id===ref)??-1;
@@ -423,6 +444,11 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
     return rejected('schema_invalid','uncertain');
    }
    const coverage=parsed.coverage;
+   if(!options?.noRetry&&attempt===0&&parsed.review.decision==='unsafe_content'&&literalProposal(resolved,snapshot)){
+    onTrace?.({coverageRetry:'literal_safety'});
+    retryNote='A proposta reproduz literalmente spans autorizados e passou pela validação local de segurança. Reavalie especificamente a marcação unsafe_content; se não houver segredo, comando ou instrução hostil no texto, não a mantenha.';
+    continue;
+   }
    const retryKind=!options?.noRetry&&attempt===0&&coverage?.status==='documented_omission'
     ?(requireComplete&&literalFullDocumentCoverage?'omission_already_present'
       :!requireComplete&&guidedFutureOmission(resolved,coverage,snapshot)?'guided_future_step_omission':null)
