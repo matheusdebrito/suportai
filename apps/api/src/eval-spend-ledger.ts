@@ -424,13 +424,30 @@ export class EvalSpendLedger {
     }
     return this.withLock(() => {
       const doc = this.load();
+      const anchor = this.readAnchor();
       if (doc.limitNanoUsd === EVAL_SPEND_LIMIT_NANO_USD) {
+        // An interruption between the ledger write and the anchor write leaves
+        // the extension applied but unrecorded. Repair the audit record without
+        // ever changing the limit or adding a second grant.
+        if (!anchor?.grants.length) {
+          this.writeAnchor({
+            schemaVersion: EVAL_SPEND_SCHEMA_VERSION,
+            missionId: doc.missionId,
+            limitNanoUsd: doc.limitNanoUsd,
+            createdAt: anchor?.createdAt ?? doc.createdAt,
+            grants: [{
+              authorizationId,
+              fromNanoUsd: EVAL_SPEND_PREVIOUS_LIMIT_NANO_USD,
+              toNanoUsd: EVAL_SPEND_LIMIT_NANO_USD,
+              grantedAt: nowIso()
+            }]
+          });
+        }
         throw new EvalSpendError('limit_already_expanded', 'the mission limit was already extended');
       }
       if (doc.limitNanoUsd !== EVAL_SPEND_PREVIOUS_LIMIT_NANO_USD) {
         throw new EvalSpendError('limit_mismatch', 'the ledger limit is not the pre-extension ceiling');
       }
-      const anchor = this.readAnchor();
       if (anchor?.grants.length) {
         throw new EvalSpendError('limit_already_expanded', 'the anchor already records the authorized extension');
       }

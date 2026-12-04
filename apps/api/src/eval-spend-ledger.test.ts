@@ -446,6 +446,29 @@ test('the extension never bootstraps, never accepts a corrupt ledger and blocks 
  }finally{ledgerFile.cleanup();}
 });
 
+test('an interrupted extension repairs the anchor without adding a second grant',()=>{
+ const ledgerFile=tempLedger();
+ try{
+  new EvalSpendLedger({path:ledgerFile.path,limitNanoUsd:EVAL_SPEND_PREVIOUS_LIMIT_NANO_USD,createIfMissing:true}).status();
+  new EvalSpendLedger({path:ledgerFile.path}).expandLimit({authorizationId:'extension-030-authorized'});
+  // Simulate a crash after the ledger write and before the anchor write.
+  const anchorPath=ledgerFile.path+'.anchor';
+  const anchor=JSON.parse(fs.readFileSync(anchorPath,'utf8')) as {createdAt:string;grants?:unknown};
+  const createdAt=anchor.createdAt;
+  delete anchor.grants;
+  fs.writeFileSync(anchorPath,JSON.stringify(anchor));
+
+  assert.throws(()=>new EvalSpendLedger({path:ledgerFile.path}).expandLimit({authorizationId:'extension-030-authorized'}),
+   (error:unknown)=>error instanceof EvalSpendError&&error.code==='limit_already_expanded');
+  const repaired=JSON.parse(fs.readFileSync(anchorPath,'utf8')) as {createdAt:string;limitNanoUsd:number;grants:{toNanoUsd:number}[]};
+  assert.equal(repaired.createdAt,createdAt);
+  assert.equal(repaired.limitNanoUsd,EVAL_SPEND_LIMIT_NANO_USD);
+  assert.equal(repaired.grants.length,1);
+  assert.equal(repaired.grants[0].toNanoUsd,EVAL_SPEND_LIMIT_NANO_USD);
+  assert.equal(new EvalSpendLedger({path:ledgerFile.path}).status().limitNanoUsd,EVAL_SPEND_LIMIT_NANO_USD);
+ }finally{ledgerFile.cleanup();}
+});
+
 test('concurrent extension attempts apply exactly one grant',async()=>{
  const ledgerFile=tempLedger();
  try{
