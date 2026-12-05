@@ -13,14 +13,16 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import type OpenAI from 'openai';
 import {respond} from './agent.js';
-import {client,embedText} from './llm.js';
+import {client,embedText,configuredChatModel,configuredEmbeddingModel} from './llm.js';
+import {PROMPT_CONTRACT_IDENTITY} from './agent-prompts.js';
+import {selectedMatrix,TARGET_MATRIX_TEST} from './episode-selection.js';
 import {interpretSemanticTurn,responseGoalOf,type SemanticTurn} from './semantic-turn.js';
 import {searchKnowledge} from './retrieval.js';
 import {completeProcedureChecks,episodeQuality,retrievalMetrics} from './episode-quality.js';
 import {writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {resolveAgentLimits} from './agent-budget.js';
-import {AGENT_GENERATION_TEMPERATURE} from './agent.js';
+import {generationTemperature} from './agent.js';
 import {pool,query,transaction} from './db.js';
 import {buildApp} from './server.js';
 import {hashToken,type Actor} from './security.js';
@@ -409,7 +411,7 @@ if(!process.env.TEST_DATABASE_URL){
     assert.ok(client,'External AI authorization is required');
     const report=await benchmarkEntailment(client);
     writeFileSync(process.env.ENTAILMENT_REPORT_PATH||'entailment-report.json',JSON.stringify({
-      ...report,commit:process.env.EVALUATION_COMMIT||null,model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',
+      ...report,commit:process.env.EVALUATION_COMMIT||null,model:configuredChatModel(),promptContract:PROMPT_CONTRACT_IDENTITY,
       caseHash:createHash('sha256').update(JSON.stringify(entailmentCases)).digest('hex'),humanReview:'pending'
     },null,2));
     assert.equal(report.complete,true);
@@ -421,7 +423,7 @@ if(!process.env.TEST_DATABASE_URL){
     assert.ok(client,'External AI authorization is required');
     const report=await benchmarkConfigurationEntailment(client);
     writeFileSync(process.env.ENTAILMENT_CONFIG_REPORT_PATH||'entailment-configuration-report.json',JSON.stringify({
-      ...report,commit:process.env.EVALUATION_COMMIT||null,model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',
+      ...report,commit:process.env.EVALUATION_COMMIT||null,model:configuredChatModel(),promptContract:PROMPT_CONTRACT_IDENTITY,
       caseHash:createHash('sha256').update(JSON.stringify(configurationEntailmentCases)).digest('hex'),humanReview:'pending'
     },null,2));
     assert.equal(report.complete,true);
@@ -449,7 +451,7 @@ if(!process.env.TEST_DATABASE_URL){
       const supplementalFailures=()=>turns.flatMap((turn,i)=>supplementalEpisodeChecks('phone-no-password-v2',i+1,turn.answer,turn.capture?.agentMetrics.supportPreference).map(check=>'phone:'+(i+1)+':'+check));
 
       const behaviorFailures=()=>turns.flatMap((turn,i)=>supportBehaviorChecks('phone-no-password-v2',i+1,turn.answer,turn.states[0]?.persistedProgress,turn.capture).map(check=>'phone:'+(i+1)+':'+check));
-      const writeReport=()=>writeFileSync(process.env.EPISODE_REPORT_PATH||'episode-real-report.json',JSON.stringify({mode:'real-http',architecture:'evidence_plan_v2',fixtureVersion,model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',embeddingModel:process.env.OPENAI_EMBED_MODEL||'text-embedding-3-small',temperature:AGENT_GENERATION_TEMPERATURE,limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(article).digest('hex'),commit:process.env.EVALUATION_COMMIT||null,ranking,turns,qualityContract:PHONE_POLICY_QUALITY_CONTRACT,supplementalFailures:supplementalFailures(),behaviorContract:BEHAVIOR_CONTRACT,behaviorFailures:behaviorFailures(),expectedTurnCount:5,complete:turns.length===5,humanReview:'pending'},null,2));
+      const writeReport=()=>writeFileSync(process.env.EPISODE_REPORT_PATH||'episode-real-report.json',JSON.stringify({mode:'real-http',architecture:'evidence_plan_v2',fixtureVersion,model:configuredChatModel(),promptContract:PROMPT_CONTRACT_IDENTITY,embeddingModel:configuredEmbeddingModel(),temperature:generationTemperature(),temperatureIdentity:'effective-generation-v1',limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(article).digest('hex'),commit:process.env.EVALUATION_COMMIT||null,ranking,turns,qualityContract:PHONE_POLICY_QUALITY_CONTRACT,supplementalFailures:supplementalFailures(),behaviorContract:BEHAVIOR_CONTRACT,behaviorFailures:behaviorFailures(),expectedTurnCount:5,complete:turns.length===5,humanReview:'pending'},null,2));
       const previous:string[]=[];
       for(const message of messages){
         const response=await postTurn(app,headers,conversation,message);
@@ -559,10 +561,11 @@ if(!process.env.TEST_DATABASE_URL){
         await query('DELETE FROM users WHERE id=$1',[actor.id]);
         writeFileSync(reportPath,JSON.stringify({
           mode,commit:process.env.EVALUATION_COMMIT||null,
-          model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',embeddingModel:process.env.OPENAI_EMBED_MODEL||'text-embedding-3-small',
-          temperature:AGENT_GENERATION_TEMPERATURE,limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(JSON.stringify(evaluationCorpus)).digest('hex'),
+          model:configuredChatModel(),promptContract:PROMPT_CONTRACT_IDENTITY,embeddingModel:configuredEmbeddingModel(),
+          temperature:generationTemperature(),temperatureIdentity:'effective-generation-v1',limits:resolveAgentLimits(),corpusHash:createHash('sha256').update(JSON.stringify(evaluationCorpus)).digest('hex'),
           baseMatrixHash:createHash('sha256').update(JSON.stringify(expandedEpisodes)).digest('hex'),
           architecture:'evidence_plan_v2',
+          ...(mode==='real-http-targeted'?{fullValidation:false,selectedEpisodeIds:evaluationCorpus.map(e=>e.id)}:{}),
           episodes,failures,markerContract:MARKER_CONTRACT,qualityContract:SUPPLEMENTAL_QUALITY_CONTRACT,supplementalFailures,behaviorContract:BEHAVIOR_CONTRACT,behaviorFailures,expectedEpisodeCount:evaluationCorpus.length,expectedTurnCount:evaluationCorpus.reduce((sum,e)=>sum+e.turns.length,0),
           complete:episodes.length===evaluationCorpus.length&&episodes.every((e,i)=>e.turns.length===evaluationCorpus[i].turns.length),humanReview:'pending'},null,2));
       }
@@ -581,6 +584,14 @@ if(!process.env.TEST_DATABASE_URL){
     await runSupportMatrix(configurationSupportEpisodes,process.env.CONFIGURATION_EPISODE_REPORT_PATH||'episode-configuration-report.json','real-http-configuration-v1');
   });
 
+  if(process.env.EVAL_TARGET_MATRIX){
+    test(TARGET_MATRIX_TEST,{skip:process.env.RUN_REAL_EPISODES!=='1',timeout:900000},async()=>{
+      const corpus=selectedMatrix(process.env.EVAL_TARGET_MATRIX??'');
+      assert.ok(process.env.TARGET_MATRIX_REPORT_PATH,'Targeted run requires a distinct report path');
+      await runSupportMatrix(corpus,process.env.TARGET_MATRIX_REPORT_PATH,'real-http-targeted');
+    });
+  }
+
   test('approved guided steps and negative results persist through the real HTTP route with authorized sources',async()=>{
     const {actor,headers}=await createSession();
     const src=await createPublishedSource(actor.id,'SHARED');
@@ -590,15 +601,19 @@ if(!process.env.TEST_DATABASE_URL){
       turnInterpreter:async(input,budget)=>{
         budget.startModelTurn();
         const existing=input.subjects.find(s=>s.topic==='Inspeção de bancada');
+        if(input.message==='Não fechou'){
+          assert.equal(input.pendingStep?.investigationId,existing?.id);
+          assert.equal(input.pendingStep?.step.question,'A proteção está fechada?');
+        }else assert.equal(input.pendingStep,undefined);
         return {status:'accepted',decision:{route:existing?'existing':'new',investigationId:existing?.id??null,topic:existing?null:'Inspeção de bancada',
          intent:'knowledge',mode:existing?'inherit':'guided',focused:false,query:'inspeção de bancada',equipment:null,environment:null,observations:[]}};
       },
       agentResponder:async(a,c,message,history,_provider,_search,options)=>{
         const fake={chat:{completions:{create:async(req:any)=>{
-          if(req.response_format?.json_schema?.name==='planned_grounding_review_v4'){
+          if(req.response_format?.json_schema?.name==='planned_grounding_review_v5'){
             const data=JSON.parse(req.messages[1].content);
             if(message==='Não fechou')assert.equal(data.previousProgress.pending.question,'A proteção está fechada?');
-            return {choices:[{message:{content:JSON.stringify({applicability:'applicable',scope:'matched',decision:'accepted',unitReviews:{u1:'relevant',u2:'relevant'}})},finish_reason:'stop'}],usage:{prompt_tokens:100,completion_tokens:10}};
+            return {choices:[{message:{content:JSON.stringify({applicability:'applicable',scope:'matched',decision:'accepted',coverageReview:{status:'turn_sufficient',gaps:[]},unitReviews:{u1:'relevant',u2:'relevant'}})},finish_reason:'stop'}],usage:{prompt_tokens:100,completion_tokens:10}};
           }
           const catalog=JSON.parse(req.messages.at(-1).content).evidence;
           const index=message==='Não fechou'?1:0;
@@ -700,9 +715,9 @@ if(!process.env.TEST_DATABASE_URL){
       },
       agentResponder:async(a,c,message,history,_provider,_search,options)=>{
         const fake={chat:{completions:{create:async(req:any)=>{
-          const review=req.response_format?.json_schema?.name==='planned_grounding_review_v4';
-          const content=review?{role:'assistant',content:JSON.stringify({applicability:'applicable',scope:'mismatch',decision:'wrong_scope',unitReviews:{u1:'wrong_scope'}})}:
-            {role:'assistant',content:null,tool_calls:[{id:'proposal',type:'function',function:{name:'compose_grounded_answer',arguments:JSON.stringify({operation:'Inspeção',coverage:'sufficient',units:[{kind:'current',text:'Abra o painel.',refs:[JSON.parse(req.messages.at(-1).content).evidence[0].spans[0].id]}],progress:null})}}]};
+          const review=req.response_format?.json_schema?.name==='planned_grounding_review_v5';
+          const content=review?{role:'assistant',content:JSON.stringify({applicability:'applicable',scope:'mismatch',decision:'wrong_scope',coverageReview:{status:'not_assessed',gaps:[]},unitReviews:{u1:'wrong_scope',u2:'relevant'}})}:
+            {role:'assistant',content:null,tool_calls:[{id:'proposal',type:'function',function:{name:'compose_grounded_answer',arguments:JSON.stringify({operation:'Inspeção',coverage:'sufficient',units:[{kind:'current',text:'Abra o painel.',refs:[JSON.parse(req.messages.at(-1).content).evidence[0].spans[0].id]},{kind:'question',text:'Conseguiu abrir o painel?',refs:[]}],progress:null})}}]};
           return {choices:[{message:content,finish_reason:review?'stop':'tool_calls'}],usage:{prompt_tokens:100,completion_tokens:30}};
         }}}} as unknown as OpenAI;
         return respond(a,c,message,history,fake,async authorizedActor=>{

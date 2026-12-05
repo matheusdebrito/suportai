@@ -9,9 +9,10 @@ import {hasKnowledgeSecrets,hasUnsafeStoredCitation,projectKnowledgeContent,cont
 import {safeErrorType} from './safe-errors.js';
 import {withConversationTurnLock} from './conversation-lock.js';
 import {listInvestigationSubjects,readInvestigationState,saveInvestigationState,visibleInvestigationVersions} from './investigation-state.js';
-import {routeInvestigation,selectActiveInvestigation,updateInvestigationFromMessage} from './investigation-dialogue.js';
-import {progressSourceVersions,validInvestigationProgress} from './investigation-progress.js';
-import {recordTurnTelemetry} from './telemetry.js';
+import {continuesActiveSubjectFrame,routeInvestigation,selectActiveInvestigation,updateInvestigationFromMessage} from './investigation-dialogue.js';
+import {progressSourceVersions,validInvestigationProgress,pendingMatchesReply} from './investigation-progress.js';
+import {logTurnTelemetry,recordTurnTelemetry} from './telemetry.js';
+import {configuredChatModel} from './llm.js';
 import {client} from './llm.js';
 import {AgentBudget} from './agent-budget.js';
 import {interpretSemanticTurn,applySemanticMemory,semanticFailureReply,type TurnInterpreter,type SemanticTurnResult} from './semantic-turn.js';
@@ -246,12 +247,27 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
      const earliest=previous.rows.filter(m=>m.investigation_id===s.id&&m.role==='user').at(-1);
      return last?[{id:s.id,lastUserMessage:String(last.content).slice(0,400),...(earliest?{earliestVisibleUserMessage:String(earliest.content).slice(0,240)}:{})}]:[];
    });
-   const interpreted:SemanticTurnResult=await interpret({message:userMessage,subjects,activeId,lastKnownId,history:recentForRouting,subjectContext},budget);
+   // Read the active state under the same authorization boundary only when
+   // the last visible reply may contain a question. Re-read after routing.
+   const activeState=activeId&&lastAssistant?.includes('?')?await readInvestigationState(a,id,activeId):null;
+   const eligible=activeState?.progress&&pendingMatchesReply(activeState.progress,lastAssistant)?activeState.progress.pending:null;
+   const interpreted:SemanticTurnResult=await interpret({message:userMessage,subjects,activeId,lastKnownId,history:recentForRouting,subjectContext,
+     ...(activeState&&eligible?{pendingStep:{investigationId:activeState.id,step:eligible}}:{})},budget);
    const semantic=interpreted.status==='accepted'?interpreted.decision:undefined;
+   // A parameter/detail follow-up about the active system must keep its
+   // investigation even if the interpreter proposes a new topic. Narrow guard:
+   // explicit conjunction, shared equipment/system, no incident/switch.
+   let routedSemantic=semantic;
+   if(semantic?.route==='new'&&activeId){
+     const activeSubject=subjects.find(subject=>subject.id===activeId);
+     if(continuesActiveSubjectFrame(activeSubject,userMessage,semantic.topic)){
+       routedSemantic={...semantic,route:'existing',investigationId:activeId,topic:null,subjectRelation:'same_operation'};
+     }
+   }
    // The legacy classifier is only the local/offline compatibility path.
    // Do not silently choose a subject by regex after a failed model review.
-   const route=semantic?(semantic.route==='existing'?{kind:'existing' as const,id:semantic.investigationId!}
-     :semantic.route==='new'?{kind:'new' as const,topic:semantic.topic!}:null)
+   const route=routedSemantic?(routedSemantic.route==='existing'?{kind:'existing' as const,id:routedSemantic.investigationId!}
+     :routedSemantic.route==='new'?{kind:'new' as const,topic:routedSemantic.topic!}:null)
      :interpreted.status==='disabled'?routeInvestigation(userMessage,subjects,legacyActiveId,lastAssistant):null;
    const investigation=route?.kind==='existing'?await readInvestigationState(a,id,route.id):null;
    const routingFailure=semanticFailureReply(interpreted,budget);
@@ -260,11 +276,11 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
    const immediateAnswer=routingFailure?.answer??clarification;
    const investigationId=investigation?.id??(route?.kind==='new'?randomUUID():null);
    const topic=investigation?.topic??(route?.kind==='new'?route.topic:null);
-   const draft=topic?(semantic?applySemanticMemory(topic,semantic,investigation??undefined,userMessage)
+   const draft=topic?(routedSemantic?applySemanticMemory(topic,routedSemantic,investigation??undefined,userMessage)
      :updateInvestigationFromMessage(topic,userMessage,investigation??undefined,investigation?.id===legacyActiveId?lastAssistant:undefined)):null;
    // Unrelated subjects never become the selected agent's working history.
    // The semantic query can carry a short clarification across a new route.
-   const scopedHistory=semantic&&!investigationId?previous.rows.slice(0,8).filter((m,index,rows)=>m.investigation_id===null&&rows.slice(0,index).every(prior=>prior.investigation_id===null)):previous.rows.filter(message=>message.investigation_id===investigationId);
+   const scopedHistory=routedSemantic&&!investigationId?previous.rows.slice(0,8).filter((m,index,rows)=>m.investigation_id===null&&rows.slice(0,index).every(prior=>prior.investigation_id===null)):previous.rows.filter(message=>message.investigation_id===investigationId);
    const history=scopedHistory.reverse()
      .map(({role,content})=>({role,content}));
    const userMessageId=await transaction(async c=>{
@@ -280,8 +296,8 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
      const output=immediateAnswer ? {answer:immediateAnswer,sources:[],pendingActions:[],
        metrics:{...budget.metrics(routingFailure?.stopReason??'clarified'),readAttempts:0,readsWithNewEvidence:0,evidenceCount:0,emptyReads:0,duplicateReads:0,readTimeouts:0,unavailableReads:0,inaccessibleReads:0,stalledSteps:0,clarificationRequests:routingFailure?0:1,conflicts:0,blockedWriteRetries:0,semanticTurnStatus:interpreted.status,...('reason' in interpreted&&interpreted.reason?{semanticFailureReason:interpreted.reason}:{})}
      } :
-       await runAgent(a,id,userMessage,history,undefined,undefined,{previewTurn:{userMessageId,stage:preview=>{if(preview.id!==turnPreviewId(userMessageId)||stagedPreviews.size)throw new Error('Prévia inválida');stagedPreviews.set(preview.id,preview);}},investigation:investigation??undefined,semantic,semanticTurnStatus:interpreted.status,budget,executeInterpretedLookup:interpreted.status==='accepted',continuesActiveSubject:!!investigation&&activeId===investigation.id,
-         ...(semantic?.route==='uncertain'?{subjectCandidates:subjects.map(s=>s.topic).slice(0,12)}:{})});
+       await runAgent(a,id,userMessage,history,undefined,undefined,{previewTurn:{userMessageId,stage:preview=>{if(preview.id!==turnPreviewId(userMessageId)||stagedPreviews.size)throw new Error('Prévia inválida');stagedPreviews.set(preview.id,preview);}},investigation:investigation??undefined,semantic:routedSemantic,semanticTurnStatus:interpreted.status,budget,executeInterpretedLookup:interpreted.status==='accepted',continuesActiveSubject:!!investigation&&activeId===investigation.id,
+         ...(routedSemantic?.route==='uncertain'?{subjectCandidates:subjects.map(s=>s.topic).slice(0,12)}:{})});
      if(hasKnowledgeSecrets(output.answer)||hasUnsafeStoredCitation(output.sources)||output.pendingActions.some(p=>[p.title,p.content,p.beforeContent??''].some(hasKnowledgeSecrets)))
        throw Object.assign(new Error('Resposta bloqueada pela política de credenciais'),{statusCode:409});
      // Bounded categorical and numeric diagnostic signal. Never log prompts, document excerpts or secrets.
@@ -352,14 +368,21 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
 
      // Record telemetry for successful turn
      const latencyMs=Date.now()-(req as any).telemetryStart;
+     const chatModel=output.metrics?.chatModel??configuredChatModel();
      await recordTurnTelemetry({
        requestId:req.id,
        conversationId:id,
        userId:a.id,
        latencyMs,
        httpStatus:200,
+       chatModel,
        agentMetrics:output.metrics,
        idempotentHit:false
+     });
+     logTurnTelemetry(req,{
+       requestId:req.id,conversationId:id,userId:a.id,timestamp:new Date().toISOString(),
+       latencyMs,httpStatus:200,chatModel,agentMetrics:output.metrics,
+       stopReason:output.metrics?.stopReason
      });
 
      return {id:saved,answer:output.answer,sources,pendingActions:output.pendingActions};

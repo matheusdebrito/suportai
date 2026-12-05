@@ -11,11 +11,39 @@ param(
     [switch]$SkipInstall,
     [switch]$DatabaseSmoke,
     [switch]$ConversationOnly,
-    [string]$BaselineReport
+    [string]$BaselineReport,
+    [string]$ChatModel = '',
+    [string]$TargetEpisodes = '',
+    [ValidateRange(1,3)][int]$Rounds = 1,
+    [switch]$Deterministic,
+    [double]$MaxBudgetUsd = 1.00,
+    [string]$CycleId = ''
 )
 $ErrorActionPreference = 'Stop'
 # Native nonzero exit codes are handled explicitly, including on PowerShell 7.
 $PSNativeCommandUseErrorActionPreference = $false
+# Financial model: each evaluation cycle has its own explicit ceiling. The
+# historical mission ledger is not read, extended or summed into this budget.
+if (-not ($MaxBudgetUsd -gt 0) -or $MaxBudgetUsd -gt 1.10) {
+    Write-Host 'Orcamento invalido. Use -MaxBudgetUsd entre 0.000001 e 1.10 (teto do ciclo).'
+    exit 2
+}
+$budgetNanoUsd = [int64][math]::Round([decimal]$MaxBudgetUsd * 1000000000)
+if ($budgetNanoUsd -lt 1 -or $budgetNanoUsd -gt 1100000000) {
+    Write-Host 'Orcamento invalido em nanodolares.'
+    exit 2
+}
+if ($CycleId -and $CycleId -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$') {
+    Write-Host 'CycleId invalido. Use 3 a 80 caracteres alfanumericos, ponto, hifen ou sublinhado.'
+    exit 2
+}
+if (-not $CycleId) {
+    $CycleId = 'cycle-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8)
+}
+if (($TargetEpisodes -and ($DatabaseSmoke -or $ConversationOnly -or $BaselineReport)) -or (-not $TargetEpisodes -and $Rounds -ne 1)) {
+    Write-Host 'Use -TargetEpisodes com -ApproveExternalAI, sem -ConversationOnly, -DatabaseSmoke ou -BaselineReport. -Rounds (1 a 3) e exclusivo do modo direcionado.'
+    exit 2
+}
 if ($DatabaseSmoke -and ($ApproveExternalAI -or $ConversationOnly)) {
     Write-Host 'Escolha -ApproveExternalAI para avaliacao real ou -DatabaseSmoke para preparar bancos sem IA.'
     exit 2
@@ -28,15 +56,19 @@ if (-not $ApproveExternalAI -and -not $DatabaseSmoke) {
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $containerId = $null
 $reportDir = $null
+$ledgerPath = $null
+$cycleDir = $null
 $apiKey = $null
 $dbPassword = $null
 $savedEnv = @{}
 $summary = [ordered]@{
     schemaVersion = 1
-    mode = $(if ($DatabaseSmoke) { 'database_smoke' } elseif ($ConversationOnly) { 'conversations_only' } else { 'real' })
+    mode = $(if ($DatabaseSmoke) { 'database_smoke' } elseif ($TargetEpisodes) { 'targeted' } elseif ($ConversationOnly) { 'conversations_only' } else { 'real' })
     commit = $null
-    chatModel = 'gpt-4.1-mini'
+    chatModel = $(if ($ChatModel) { $ChatModel } elseif ($env:OPENAI_CHAT_MODEL) { $env:OPENAI_CHAT_MODEL } else { 'gpt-6-luna' })
     embeddingModel = 'text-embedding-3-small'
+    budgetCycleId = $CycleId
+    maxBudgetNanoUsd = $budgetNanoUsd
     stages = [ordered]@{}
     coverage = $null
     rag = $null
@@ -48,6 +80,9 @@ $summary = [ordered]@{
     conversationalChecksPassed = $false
     automatedChecksPassed = $false
     humanReview = 'pending'
+    humanReviewDeferral = 'authorized_for_post_merge'
+    deterministicTemperature = [bool]$Deterministic
+    financial = $null
     status = 'failed'
 }
 $exitCode = 1
@@ -128,6 +163,20 @@ function Read-Report([string]$Name) {
     catch { Write-Warning "Relatorio invalido ou incompleto: $Name"; return $null }
 }
 
+# Financial control: the ledger CLI is the only authority over the cumulative
+# ceiling. It never prints keys, prompts or document content.
+function Invoke-EvalBudget([string[]]$BudgetArguments, [string]$LogName) {
+    Push-Location (Join-Path $root 'apps/api')
+    try {
+        $output = & node --import tsx (Join-Path $root 'apps/api/src/eval-spend-cli.ts') @BudgetArguments 2>&1
+        $code = [int]$LASTEXITCODE
+    } finally { Pop-Location }
+    if ($LogName -and $reportDir) {
+        $output | ForEach-Object { Protect-Log $_.ToString() } | Tee-Object -FilePath (Join-Path $reportDir $LogName) -Append | Out-Null
+    }
+    return [pscustomobject]@{ Code = $code; Lines = @($output | ForEach-Object { Protect-Log $_.ToString() }) }
+}
+
 Push-Location $root
 try {
     foreach ($cmd in @('git','docker','node')) {
@@ -176,6 +225,27 @@ try {
     $reportDir = Join-Path (Join-Path $root 'test-results') "$reportPrefix-$runId"
     New-Item -ItemType Directory -Path $reportDir | Out-Null
     $containerName = "suportai-eval-$runId"
+    # The budget belongs to the evaluation cycle, not to the repository, the
+    # branch or a historical mission. It is created explicitly, reused only
+    # when the same -CycleId is supplied, and archived with the final reports.
+    $cycleDir = Join-Path (Join-Path $root 'test-results') "eval-cycle-$CycleId"
+    $ledgerPath = Join-Path $cycleDir 'eval-spend-ledger.json'
+    $cycleMissionId = "suportai-eval-$CycleId"
+    if (-not $DatabaseSmoke) {
+        New-Item -ItemType Directory -Path $cycleDir -Force | Out-Null
+        $summary.financial = [ordered]@{
+            scope = 'cycle'
+            cycleId = $CycleId
+            missionId = $cycleMissionId
+            budgetUsd = $MaxBudgetUsd
+            ledger = ("test-results/eval-cycle-{0}/eval-spend-ledger.json" -f $CycleId)
+            maxBudgetNanoUsd = $budgetNanoUsd
+            minimumReserveNanoUsd = $null
+            statusAtStart = $null
+            statusAtEnd = $null
+            archivedLedger = $null
+        }
+    }
 
     if (-not $SkipInstall) {
         Write-Host '1/5 - Instalando dependencias do lockfile...'
@@ -183,6 +253,19 @@ try {
     } else {
         if (-not (Test-Path 'node_modules/tsx/package.json')) { throw 'Dependencias ausentes. Execute sem -SkipInstall.' }
         $summary.stages.install = 'skipped_by_request'
+    }
+
+    $targetSelection = $null
+    if ($TargetEpisodes) {
+        $selectionJson = & node --import tsx (Join-Path $root 'apps/api/src/episode-selection.ts') $TargetEpisodes
+        if ($LASTEXITCODE -ne 0) { throw 'Selecao de episodios invalida. Nenhuma avaliacao faturavel executada.' }
+        $targetSelection = ($selectionJson -join "`n") | ConvertFrom-Json
+        $summary.targetSelection = $targetSelection
+        $summary.requestedRounds = $Rounds
+        $summary.targetRounds = @()
+        $summary.fullValidation = $false
+        # Shared per-turn agent step ceiling; does not count embeddings or independent challenges.
+        $summary.maxReservedConversationModelSteps = $targetSelection.expectedTurns * $Rounds * 8
     }
 
     # Create our own fresh PostgreSQL instance. Never reuse the Compose DB,
@@ -223,6 +306,8 @@ try {
         AGENT_COMPLETION_TOKEN_BUDGET = '9000'
         AGENT_TOTAL_TOKEN_BUDGET = '40000'
         EVALUATION_COMMIT = $commit
+        EVAL_TARGET_MATRIX = ''
+        TARGET_MATRIX_REPORT_PATH = ''
         DATABASE_URL = "$baseUrl/suportai_eval"
         TEST_DATABASE_URL = "$baseUrl/suportai_eval"
         EPISODE_REPORT_PATH = (Join-Path $reportDir 'phone-report.json')
@@ -237,6 +322,14 @@ try {
         RAG_RERANK_SEMANTIC_MINIMUM = '0.56'
         RAG_RERANK_DIVERSITY_PENALTY = '0.18'
         RAG_RERANK_LEXICAL_MINIMUM = '0'
+        EVAL_SPEND_GUARD = 'true'
+        EVAL_SPEND_LEDGER = $ledgerPath
+        EVAL_SPEND_MISSION_ID = $cycleMissionId
+        EVAL_SPEND_LIMIT_NANO_USD = "$budgetNanoUsd"
+        EVAL_CALL_SHA = $commit
+        EVAL_CALL_SCENARIO = $summary.mode
+        EVAL_GENERATION_TEMPERATURE = $(if ($Deterministic) { '0' } else { '' })
+        EVAL_REVIEW_CONSENSUS = '1'
     }
     foreach ($name in $settings.Keys) { Set-EvalEnv $name $settings[$name] }
     Require-Success (Invoke-Logged $npm @('run','db:migrate') 'migrate.log') 'migrate'
@@ -247,12 +340,80 @@ try {
     Set-EvalEnv 'DATABASE_URL' "$baseUrl/suportai_eval"
     Set-EvalEnv 'TEST_DATABASE_URL' "$baseUrl/suportai_eval"
 
+    if (-not $DatabaseSmoke) {
+        # The cycle ledger is explicit and disposable. It starts empty for a new
+        # -CycleId and is reused only when the same identifier is supplied.
+        $statusAtStartPath = Join-Path $reportDir 'ledger-status-start.json'
+        if (-not (Test-Path -LiteralPath $ledgerPath -PathType Leaf)) {
+            $init = Invoke-EvalBudget @('--init-mission', '--status-file', $statusAtStartPath) 'budget-init.log'
+            if ($init.Code -ne 0) {
+                throw "Nao foi possivel criar o orcamento do ciclo (codigo $($init.Code)). Nenhuma chamada paga foi executada; consulte budget-init.log."
+            }
+        }
+        # Refuse to start a paid stage when the remaining balance cannot cover a
+        # conservative reserve for the whole mode. Per-call reservations still
+        # apply to every physical request during the run.
+        $minReserve = if ($TargetEpisodes) { 20000000 } elseif ($ConversationOnly) { 60000000 } else { 60000000 }
+        if ($env:EVAL_MIN_RESERVE_NANO_USD -match '^[0-9]+$') { $minReserve = [int64]$env:EVAL_MIN_RESERVE_NANO_USD }
+        $budget = Invoke-EvalBudget @('--assert-reserve', "$minReserve", '--status-file', $statusAtStartPath) 'budget-preflight.log'
+        if ($budget.Code -ne 0) {
+            throw "Controle financeiro bloqueou a avaliacao (codigo $($budget.Code)). Nenhuma chamada paga foi executada; consulte budget-preflight.log."
+        }
+        if (-not (Test-Path -LiteralPath $statusAtStartPath -PathType Leaf)) {
+            throw 'O controle financeiro nao gravou o status inicial do ciclo.'
+        }
+        $statusAtStart = Get-Content -LiteralPath $statusAtStartPath -Raw | ConvertFrom-Json
+        $summary.financial.minimumReserveNanoUsd = $minReserve
+        $summary.financial.statusAtStart = $statusAtStart
+        Write-Host ("Controle financeiro do ciclo {0}: teto {1:N6} USD; saldo disponivel {2:N6} USD; reserva minima {3:N6} USD." -f $CycleId, ($budgetNanoUsd / 1000000000), (([double]$statusAtStart.availableNanoUsd) / 1000000000), ($minReserve / 1000000000))
+    }
+
     if ($DatabaseSmoke) {
         # Exercise the actual setup/migrations and cleanup without a provider,
         # embeddings, or any conversational assertions.
         $summary.status = 'database_smoke_passed'
         $exitCode = 0
         Write-Host 'Preparacao dos dois bancos aprovada. Nenhuma avaliacao de IA executada.'
+    } elseif ($TargetEpisodes) {
+        # Run only the explicitly selected tests. Whole episodes preserve context.
+        # A targeted report never satisfies the full runner's release gate.
+        $summary.stages.rag = 'skipped_targeted'
+        $summary.stages.comparison = 'skipped_targeted'
+        $allTargetedPassed = $true
+        for ($round = 1; $round -le $Rounds; $round++) {
+            $roundDir = Join-Path $reportDir ('round-' + $round)
+            New-Item -ItemType Directory -Path $roundDir | Out-Null
+            $matrixPath = Join-Path $roundDir 'target-matrix.json'
+            $phonePath = Join-Path $roundDir 'phone-report.json'
+            $entailmentPath = Join-Path $roundDir 'entailment-report.json'
+            $configurationPath = Join-Path $roundDir 'entailment-configuration-report.json'
+            Set-EvalEnv 'EVAL_TARGET_MATRIX' ($targetSelection.matrixIds -join ',')
+            Set-EvalEnv 'TARGET_MATRIX_REPORT_PATH' $matrixPath
+            Set-EvalEnv 'EPISODE_REPORT_PATH' $phonePath
+            Set-EvalEnv 'ENTAILMENT_REPORT_PATH' $entailmentPath
+            Set-EvalEnv 'ENTAILMENT_CONFIG_REPORT_PATH' $configurationPath
+            Push-Location (Join-Path $root 'apps/api')
+            try {
+                $code = Invoke-Logged 'node' @('--import','tsx','--test',('--test-name-pattern=' + $targetSelection.testNamePattern),'src/investigation-chat.test.ts') ('target-round-' + $round + '.log')
+            } finally { Pop-Location }
+            $reports = @()
+            if (@($targetSelection.matrixIds).Count -gt 0) { $reports += $matrixPath }
+            if ($targetSelection.runPhone) { $reports += $phonePath }
+            if ($targetSelection.runEntailment) { $reports += $entailmentPath }
+            if ($targetSelection.runConfigurationEntailment) { $reports += $configurationPath }
+            $complete = $true
+            foreach ($path in $reports) {
+                if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $complete = $false; continue }
+                $result = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+                if ($result.complete -ne $true -or $result.commit -ne $commit -or $result.model -ne $summary.chatModel -or -not $result.promptContract.sha256) { $complete = $false }
+                if ($path -eq $matrixPath -and ($result.mode -ne 'real-http-targeted' -or $result.fullValidation -ne $false -or $result.expectedTurnCount -ne $targetSelection.matrixTurns -or @($result.episodes).Count -ne @($targetSelection.matrixIds).Count)) { $complete = $false }
+            }
+            $summary.targetRounds += [ordered]@{round=$round;exitCode=$code;complete=$complete;expectedTurns=$targetSelection.expectedTurns}
+            if ($code -ne 0 -or -not $complete) { $allTargetedPassed = $false }
+        }
+        $summary.targetedChecksPassed = $allTargetedPassed
+        $summary.status = $(if ($allTargetedPassed) { 'targeted_checks_passed_full_validation_pending' } else { 'targeted_evaluation_requires_review' })
+        if ($allTargetedPassed) { $exitCode = 0 }
     } else {
         Write-Host '3/5 - Avaliando os episodios HTTP com o modelo real...'
         Push-Location (Join-Path $root 'apps/api')
@@ -391,6 +552,26 @@ try {
             $summary.status = 'cleanup_failed'
             $summary.automatedChecksPassed = $false
             $exitCode = 1
+        }
+    }
+    # The cycle status and its archive must be captured while the evaluation
+    # environment is still active; restoring process variables first would make
+    # the CLI point at the wrong (or a default) ledger.
+    if ($reportDir -and (Test-Path -LiteralPath $reportDir -PathType Container) -and $null -ne $summary.financial) {
+        $statusAtEndPath = Join-Path $reportDir 'ledger-status-end.json'
+        $finalBudget = Invoke-EvalBudget @('--status', '--status-file', $statusAtEndPath) 'budget-final.log'
+        if ($finalBudget.Code -eq 0 -and (Test-Path -LiteralPath $statusAtEndPath -PathType Leaf)) {
+            $summary.financial.statusAtEnd = (Get-Content -LiteralPath $statusAtEndPath -Raw | ConvertFrom-Json)
+        } else {
+            $summary.financial.statusAtEnd = 'unavailable'
+        }
+        if ($ledgerPath -and (Test-Path -LiteralPath $ledgerPath -PathType Leaf)) {
+            $archivedLedger = Join-Path $reportDir 'cycle-eval-spend-ledger.json'
+            Copy-Item -LiteralPath $ledgerPath -Destination $archivedLedger -Force
+            $summary.financial.archivedLedger = 'cycle-eval-spend-ledger.json'
+            if (Test-Path -LiteralPath ($ledgerPath + '.anchor') -PathType Leaf) {
+                Copy-Item -LiteralPath ($ledgerPath + '.anchor') -Destination (Join-Path $reportDir 'cycle-eval-spend-ledger.json.anchor') -Force
+            }
         }
     }
     foreach ($name in $savedEnv.Keys) {

@@ -56,17 +56,23 @@ jobs:
             }
             return [pscustomobject]@{StatusCode=200}
           }
-          Confirm-EvalModelAccess -Key 'fixture-only' -Models @('gpt-4.1-mini','text-embedding-3-small')
+          Confirm-EvalModelAccess -Key 'fixture-only' -Models @('gpt-6-luna','text-embedding-3-small')
           if ($script:preflightUris.Count -ne 2) { throw 'Both configured models must be checked' }
           $script:preflightStatus = 401
           $blocked = $false
-          try { Confirm-EvalModelAccess -Key 'fixture-only' -Models @('gpt-4.1-mini') }
+          try { Confirm-EvalModelAccess -Key 'fixture-only' -Models @('gpt-6-luna') }
           catch { $blocked = $_.Exception.Message -match 'HTTP 401' -and $_.Exception.Message -notmatch 'fixture' }
           if (-not $blocked) { throw 'Invalid credentials must fail with a sanitized diagnostic' }
           Remove-Item Function:Invoke-WebRequest
           $PSNativeCommandUseErrorActionPreference = $false
           pwsh -NoProfile -File scripts/evaluate-support.ps1
           if ($LASTEXITCODE -ne 2) { throw 'Real evaluation must require explicit external AI opt-in' }
+          pwsh -NoProfile -File scripts/evaluate-support.ps1 -ApproveExternalAI -MaxBudgetUsd 1.11
+          if ($LASTEXITCODE -ne 2) { throw 'Budget above the authorized cycle ceiling must be rejected' }
+          pwsh -NoProfile -File scripts/evaluate-support.ps1 -ApproveExternalAI -MaxBudgetUsd 0
+          if ($LASTEXITCODE -ne 2) { throw 'Non-positive budget must be rejected' }
+          pwsh -NoProfile -File scripts/evaluate-support.ps1 -ApproveExternalAI -CycleId 'bad!id'
+          if ($LASTEXITCODE -ne 2) { throw 'Invalid cycle identifier must be rejected' }
           exit 0
       - run: npm ci --no-audit --no-fund
       - name: Exercise evaluation runner database preparation without AI

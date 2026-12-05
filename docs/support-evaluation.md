@@ -39,7 +39,7 @@ Na raiz de um checkout atualizado e limpo, com Node.js 22+ e Docker Desktop em e
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\evaluate-support.ps1 -ApproveExternalAI
 ```
 
-A opção `-ApproveExternalAI` autoriza explicitamente as chamadas faturáveis da API da OpenAI com fixtures sintéticas. O script reutiliza `OPENAI_API_KEY` do ambiente ou solicita a chave uma vez, de modo oculto. Não depende de créditos do Codex. Não imprime nem versiona a chave. Usa `gpt-4.1-mini`, `text-embedding-3-small`, os limites do baseline e a política de recuperação 0,45/0,56.
+A opção `-ApproveExternalAI` autoriza explicitamente as chamadas faturáveis da API da OpenAI com fixtures sintéticas. O script reutiliza `OPENAI_API_KEY` do ambiente ou solicita a chave uma vez, de modo oculto. Não depende de créditos do Codex. Não imprime nem versiona a chave. Usa o modelo configurado em `OPENAI_CHAT_MODEL` (padrão `gpt-6-luna`), `text-embedding-3-small`, os limites do baseline e a política de recuperação 0,45/0,56. O parâmetro `-ChatModel` permite comparar com o baseline histórico `gpt-4.1-mini`.
 
 O script instala as dependências com `npm ci` (opcionalmente `-SkipInstall` se já instaladas), cria um contêiner PostgreSQL 17/pgvector exclusivo, com porta loopback dinâmica, aplica migrations duas vezes, executa os 10 episódios/31 turnos e os quatro casos iniciais, usa um segundo banco descartável para os 100 casos positivos e 20 casos de segurança do RAG, e compara o episódio de telefone com o baseline histórico. O banco normal e seus volumes não são utilizados. Um teste conversacional reprovado não impede as avaliações independentes restantes; erros de preparação interrompem o fluxo. Os relatórios parciais e logs são preservados, e as variáveis do processo são restauradas no `finally`. Encerramento forçado pode exigir parar manualmente o contêiner exclusivo `suportai-eval-*` daquela execução.
 
@@ -226,3 +226,41 @@ docker compose --env-file .env logs --tail=60 api
 ```
 
 Com artigos sintéticos aprovados/publicados e indexados, testar: configuração com checkbox desmarcado sem inferir opcionalidade; procedimento curto com passo fundamentado; pedido de operação não documentada com limitação; pergunta pontual com valor exato; pedido integral versus modo guiado; confirmar e negar etapa e verificar próxima pergunta; trocar assunto, inclusive mesmo local, e retomar o primeiro; documento em revisão ou revogado; solicitação de senha versus referência ao canal autorizado. A resposta não precisa copiar o texto, mas toda ação e condição precisam estar apoiadas. Não publicar artigos com credenciais. Não enviar informações corporativas ao provedor sem autorização. Caso ocorram falhas, preservar ZIP e logs categóricos, não alterar thresholds/modelo para mascará-las. Somente após melhora sustentada executar três rodadas integrais sem `-ConversationOnly` e revisão humana.
+
+## Rodadas direcionadas GPT-6 Luna (LUNA-10/11)
+
+Em checkout limpo da branch integrada, com Docker e dependências instaladas, após autorização explícita do custo:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\evaluate-support.ps1 -ApproveExternalAI -SkipInstall -ChatModel gpt-6-luna -TargetEpisodes 'phone,short-catalog-procedure,configuration-entailment' -Rounds 1
+````
+
+Seletores exatos: IDs em `episode-fixtures.ts`, `phone`, `entailment`, `configuration-entailment`; grupos `group:context`, `group:coverage`, `group:configuration`, `group:security`, `group:regression`. A seleção é validada antes das chamadas de inferência; não executa turnos isolados fora do episódio. Rodadas 1 a 3, somente por autorização expressa, com relatórios em subpastas independentes. O teto de passos de chat por turno permanece 8. O máximo reservado para os turnos selecionados é uma estimativa de planejamento; o teto monetário efetivo é o ledger descrito abaixo, aplicado a cada requisição física (geração, revisão, auditoria, interpretação e embeddings). O script não inventa custo para Luna; o avaliador sintético legado reporta null quando não dispõe de preço correspondente. A comparação de custo indisponível não aprova o gate legado. Custos reais devem ser conferidos no provedor.
+
+O modo `targeted` não executa a matriz integral, corpus RAG ampliado nem comparação histórica. Um código zero só significa aprovação das asserções direcionadas; `fullValidation: false`, `automatedChecksPassed: false` e `humanReview: pending` continuam explícitos. O modo normal permanece inalterado em cobertura e critérios. Relatórios novos incluem versão/hash dos prompts e modelo efetivo; baseline histórica não comparável não é regressão comprovada. Após revisão humana do relatório completo de telefone Luna, use `-BaselineReport` com o caminho desse arquivo para comparação de futuras rodadas compatíveis; não substitua a evidência histórica. Não considere rodadas direcionadas homologação ou baseline integral.
+
+## LUNA-12 a LUNA-16 — revisão direcionada de cobertura
+
+O contrato `planned_grounding_review_v5` acrescenta `coverageReview`: `turn_sufficient`, `procedure_complete`, `documented_omission`, `knowledge_gap`, `full_document_unavailable`, `not_assessed`. O backend valida coerência com decisão, profundidade e leitura integral. Omissões documentadas exigem até três lacunas com span vigente ou trecho literal de passagem integral (inclusive linha curta não indexada); as métricas registram apenas categoria, ID opaco e índice. Referência válida não prova que a omissão seja real; o julgamento permanece independente. A associação de relato durante reparo é provisória até a aprovação final. O mesmo conjunto de sete turnos e doze desafios permanece congelado. Nenhuma aprovação simulada estabelece qualidade semântica.
+
+## Orçamento financeiro por ciclo de avaliação
+
+Cada ciclo de avaliação tem um teto próprio, explícito e descartável. O modelo global acumulado da missão anterior foi encerrado em 04/12/2026: o ledger original não está disponível e é tratado apenas como registro histórico. Ele não é lido, ampliado, somado nem recriado por um ciclo novo.
+
+- `scripts/evaluate-support.ps1` aceita `-MaxBudgetUsd` (padrão 1.00, máximo 1.10) e `-CycleId`. O orçamento vale para o **ciclo inteiro** (direcionadas + integrais + correções), não por rodada.
+- O ledger do ciclo é efêmero e fica em `test-results/eval-cycle-<CycleId>/eval-spend-ledger.json`, com `missionId` próprio e limite em nanodólares. Ele é criado com `--init-mission`; o mesmo `-CycleId` reutiliza o saldo, e um identificador novo começa um ciclo novo.
+- Ao final, o ledger e a âncora do ciclo são arquivados no relatório (`cycle-eval-spend-ledger.json` e `.anchor`) e não são reaproveitados. `%LOCALAPPDATA%` não é tocado.
+- A mecânica de ampliação do teto histórico (`--expand-limit`) permanece no código apenas como compatibilidade/histórico; ciclos novos usam o teto explícito de `-MaxBudgetUsd`.
+- Tarifas verificadas em 01/12/2026 em <https://platform.openai.com/docs/pricing> (nível Standard): `gpt-6-luna` US$ 0,10/1M entrada e US$ 0,50/1M saída; `text-embedding-3-small` US$ 0,02/1M de entrada. Cache não é considerado. Tarifa não verificada bloqueia a chamada.
+- Antes de cada requisição física, o cliente protegido reserva o custo máximo (bytes UTF-8 do payload + limite declarado de saída) em aritmética inteira. Depois, reconcilia com o `usage` relatado pelo provedor. Falha, timeout ou resposta sem uso mantém a reserva como não reconciliada.
+- `maxRetries` é forçado a zero no cliente protegido: cada tentativa física precisa de autorização própria. Timeouts e concorrência são tratados no ledger, com trava entre processos.
+- O runner executa `--assert-reserve` antes de qualquer etapa paga, recusa iniciar sem saldo, grava `financial.statusAtStart`/`statusAtEnd` sanitizados no `summary.json` e recusa orçamento ou `CycleId` inválidos.
+- Ledger corrompido, adulterado, ausente ou de outra missão/ciclo bloqueia chamadas. A proteção é opt-in (`EVAL_SPEND_GUARD`), portanto o comportamento de produção não muda.
+
+Quando o saldo do ciclo não cobrir uma avaliação obrigatória, a avaliação não é executada e o bloqueio é registrado; o teto financeiro tem precedência sobre a meta de integração. A homologação humana permanece pendente e ocorre depois dos merges, conforme autorização do responsável.
+
+## Identidade efetiva da temperatura e candidato pós-revisão
+
+`-Deterministic` é um diagnóstico opcional, limitado a `NODE_ENV=test`; fora do ambiente de teste a geração permanece 0,2. Relatórios de telefone e matrizes registram `temperature:generationTemperature()` e `temperatureIdentity: effective-generation-v1`. O comparador rejeita a mistura de temperaturas ou da identidade antiga/ausente com a nova, pois `d7f4ba4` registrava sempre a constante 0,2. Preserve relatórios históricos; não reescreva metadados. Para homologar o comportamento normal, use a configuração efetiva de produção (0,2), três rodadas comparáveis do candidato congelado e demais gates existentes. Temperatura zero não torna a API determinística. A autorização de adiar homologação humana não dispensa nenhum gate técnico/semântico.
+
+O ledger histórico da missão anterior não está disponível e foi declarado **registro morto** em 04/12/2026. Ele não é recuperado, ampliado, somado nem recriado. A partir dessa decisão, cada ciclo usa um orçamento explícito e descartável; o ciclo iniciado em 04/12/2026 tem teto de **US$ 1,00** para todas as suas rodadas. Não há continuidade contábil com os US$ 0,776232 anteriores e nenhum valor histórico é apresentado como saldo deste ciclo.

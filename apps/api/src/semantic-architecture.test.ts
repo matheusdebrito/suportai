@@ -139,7 +139,9 @@ test('semantic responder requires explicit selection of competing knowledge and 
  const context=JSON.parse(final.conversationContext);
  assert.equal(context.message,message);
  assert.equal(Object.hasOwn(context,'query'),false);
- assert.doesNotMatch(context.decision,/emitir acesso temporário rede Verde/);
+ assert.doesNotMatch(JSON.stringify(context.decision),/emitir acesso temporário rede Verde/);
+ assert.equal(typeof context.decision,'object');
+ assert.equal(Object.hasOwn(context.decision,'query'),false);
  assert.ok(requests.some((request:any)=>JSON.stringify(request.messages).includes('emitir acesso temporário rede Verde')));
 });
 test('the LLM can ask a reviewed, discriminating question without selecting an arbitrary source',async()=>{
@@ -422,7 +424,7 @@ test('a supported first review cannot deliver an invented diagnosis rejected by 
  assert.match(result.answer,/grade está livre/);
  assert.doesNotMatch(result.answer,/compressor/);
  const audit=JSON.parse(calls.find(c=>c.response_format?.json_schema?.name==='grounding_entailment_v2').messages[1].content);
- assert.deepEqual(audit,[{key:'u1',statement:invented,quotes:[doc.content]}]);
+ assert.deepEqual(audit,[{key:'u1',statement:invented,quotes:[doc.content],sourceContext:[{title:doc.title,versionNumber:doc.versionNumber,historical:false,documentId:doc.documentId,versionId:doc.versionId}]}]);
 });
 test('an unavailable entailment audit cannot turn an unverified paraphrase into an accepted answer',async()=>{
  const doc=source('Rotina de inspeção','Confira a luz de estado.');
@@ -574,4 +576,56 @@ test('structured relation cannot link an independent objective to an existing in
  const related=validateProviderSemanticTurn({...base,subjectRelation:'related_dependency',relationQuote:followUp.message},followUp);
  assert.ok(related.ok);assert.equal(related.decision.relationQuote,followUp.message);
  assert.deepEqual(validateProviderSemanticTurn({...base,currentObjective:null},input),{ok:false,reason:'invalid_objective'});
+});
+
+
+test('LUNA-01/02: a focused question and a later full request keep the selected principal topic',async()=>{
+ const id=randomUUID();
+ const topic='Preparação da estação de testes';
+ const origin='Preciso preparar a estação de testes';
+ const detail='Onde fica o indicador?';
+ const prior={topic,reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[],supportPreference:'guided' as const};
+ const routingInput:SemanticTurnInput={message:detail,subjects:[{id,topic}],activeId:id,history:[{role:'user',content:origin}],subjectContext:[{id,lastUserMessage:origin,earliestVisibleUserMessage:origin}]};
+ const chosen=semantic({investigationId:id,mode:'inherit',focused:true,query:'indicador da estação de testes'});
+ const calls:any[]=[];
+ const focused=await interpretSemanticTurn(scripted([assistant(JSON.stringify(providerTurn(chosen)))],calls),routingInput,new AgentBudget());
+ assert.equal(focused.status,'accepted');
+ if(focused.status!=='accepted')throw Error('Expected accepted decision');
+ assert.equal(focused.decision.investigationId,id);
+ assert.equal(responseGoalOf(focused.decision),'direct');
+ const payload=JSON.parse(calls[0].messages[1].content);
+ assert.equal(payload.subjects[0].topic,topic);
+ assert.equal(payload.subjects[0].earliestVisibleUserMessage,origin);
+ assert.match(calls[0].messages[0].content,/necessidade mais recente/);
+ const after=applySemanticMemory(topic,focused.decision,prior,detail);
+ assert.equal(after.topic,topic);
+ assert.equal(after.supportPreference,'guided');
+ const complete=semantic({investigationId:id,mode:'complete',focused:false,query:'preparação da estação de testes'});
+ const resumed=await interpretSemanticTurn(scripted([assistant(JSON.stringify(providerTurn(complete)))]),{...routingInput,message:'Me passe tudo',subjectContext:[{id,lastUserMessage:detail,earliestVisibleUserMessage:origin}]},new AgentBudget());
+ assert.equal(resumed.status,'accepted');
+ if(resumed.status!=='accepted')throw Error('Expected accepted decision');
+ assert.equal(resumed.decision.investigationId,id);
+ assert.equal(applySemanticMemory(topic,resumed.decision,after).topic,topic);
+ assert.equal(responseGoalOf(resumed.decision),'complete');
+});
+
+test('LUNA-22: a short reply to an eligible pending question cannot be routed into another investigation',async()=>{
+ const other=randomUUID();
+ const step={operation:'Inspeção',instruction:'Confira o indicador.',question:'A falha continua?',versionIds:[randomUUID()]};
+ const x:SemanticTurnInput={message:'não consegui',activeId:caseId,subjects:[...input.subjects,{id:other,topic:'Outro assunto'}],
+  history:[{role:'assistant',content:'Confira o indicador. [1]\nA falha continua?'}],pendingStep:{investigationId:caseId,step}};
+ const wrong=semantic({route:'new',investigationId:null,topic:'Outra operação',query:'outra operação',mode:'guided'});
+ const correct=semantic({query:'inspeção indicador',mode:'inherit'});
+ assert.deepEqual(validateProviderSemanticTurn(providerTurn(wrong),x),{ok:false,reason:'pending_reply_conflict'});
+ assert.equal(parseSemanticTurn(semantic({investigationId:other}),x),null);
+ const calls:any[]=[];
+ const result=await interpretSemanticTurn(scripted([assistant(JSON.stringify(providerTurn(wrong))),assistant(JSON.stringify(providerTurn(correct)))],calls),x,new AgentBudget());
+ assert.equal(result.status,'accepted');
+ if(result.status==='accepted')assert.equal(result.decision.investigationId,caseId);
+ assert.deepEqual(JSON.parse(calls[0].messages[1].content).pendingStep,{investigationId:caseId,operation:step.operation,instruction:step.instruction,question:step.question});
+ assert.deepEqual(JSON.parse(calls[1].messages[1].content).repairHint,{kind:'eligible_pending_reply',investigationId:caseId});
+ for(const changed of [{...x,history:[{role:'assistant' as const,content:'Outro pedido?'}]},{...x,activeId:other},{...x,subjects:[{id:other,topic:'Outro assunto'}]},{...x,message:'Agora preciso configurar outro sistema'}])
+  assert.ok(parseSemanticTurn(wrong,changed));
+ const clarify=semantic({route:'uncertain',investigationId:null,topic:null,intent:'clarify',query:'',mode:'adaptive'});
+ assert.ok(parseSemanticTurn(clarify,x));
 });

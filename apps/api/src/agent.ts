@@ -1,5 +1,6 @@
 import {PROMPTS,PROMPT_CONTRACT_IDENTITY,buildAgentSystemMessage,buildInitialAgentMessages,withAuthorizedEvidenceCatalog} from './agent-prompts.js';
-import {client} from './llm.js';
+import {client,chatModelParameters,configuredChatModel} from './llm.js';
+import {evalCall} from './eval-spend-ledger.js';
 import {randomUUID} from 'node:crypto';
 import {persistPreparedPreview,turnPreviewId,type PreparedPreview} from './pending-preview.js';
 import {query,transaction} from './db.js';
@@ -10,7 +11,7 @@ import type OpenAI from 'openai';
 import {buildConversationMemory,memoryMessage} from './conversation-memory.js';
 import {getPublishedDocument,getVisibleDocumentVersions,documentToSource,validDocumentId} from './agent-knowledge-tools.js';
 import {reviewDraftIntent} from './agent-intent.js';
-import {splitGroundingUnits,verifyGroundedAnswer,verifySourceAlignedProcedure,validatePlannedGrounding,verifyPlannedGrounding,type GroundingFailure,type VerificationTrace,type GroundingResult,type LiteralDiagnostic} from './agent-verifier.js';
+import {splitGroundingUnits,verifyGroundedAnswer,verifySourceAlignedProcedure,validatePlannedGrounding,verifyPlannedGrounding,verifyPlannedGroundingConsensus,conditionQuestion,type GroundingFailure,type VerificationTrace,type GroundingResult,type LiteralDiagnostic} from './agent-verifier.js';
 import type {GroundingReviewIssue} from './grounding-contract.js';
 import {reviewEntailment,type EntailmentUnit,type EntailmentDiagnostic} from './grounding-entailment.js';
 import {accessNoteGroundingFallback,parseAccessNote,completeGroundingFallback,confirmedGuidance,focusedGroundingFallback,guidedGroundingFallback,literalGroundingFallback,semanticEvidenceFallback,sourceAlignedProcedureCandidate} from './grounding-fallback.js';
@@ -21,14 +22,25 @@ import {explicitlyTargetedSpace} from './space-targeting.js';
 import {AgentBudget,type AgentMetrics,type AgentStopReason} from './agent-budget.js';
 import {boundedRead,isDeadlineError,ReadDeadlineError} from './agent-deadline.js';
 import {InvestigationPlan,type InvestigationMetrics} from './agent-investigation-plan.js';
-import {investigationContextMessage} from './investigation-dialogue.js';
+import {investigationContextMessage,investigationContextData} from './investigation-dialogue.js';
 import type {InvestigationDraft} from './investigation-state.js';
-import {proposedProgress,pendingMatchesReply,type InvestigationProgress} from './investigation-progress.js';
+import {prepareProgressForReview,pendingMatchesReply,explicitProgressOutcome,type InvestigationProgress} from './investigation-progress.js';
 import {knowledgeSelectionTool,parseKnowledgeSelection,type KnowledgeSelection} from './knowledge-selection.js';
-import {semanticContext,semanticPreference,responseGoalOf,type SemanticTurn,type SemanticTurnResult} from './semantic-turn.js';
+import {semanticContext,semanticDecisionData,semanticPreference,responseGoalOf,type SemanticTurn,type SemanticTurnResult} from './semantic-turn.js';
 import {reviewDialogueReply,neutralQuestionCandidate} from './dialogue-review.js';
-import {TurnEvidenceIndex,composeGroundedAnswerToolFor,resolveResponsePlanDetailed,type PlanResolution,type ReferenceIssue,type ResponsePlan,type EvidenceSnapshot} from './response-plan.js';
+import {fullDocumentPassage,TurnEvidenceIndex,composeGroundedAnswerToolFor,resolveResponsePlanDetailed,type PlanResolution,type ReferenceIssue,type ResponsePlan,type EvidenceSnapshot,type ResolvedResponsePlan,type PlannedUnit} from './response-plan.js';
 export const AGENT_GENERATION_TEMPERATURE=0.2;
+/** Evaluation-only override. Production keeps the fixed temperature; a real
+ * evaluation may request 0 to reduce sampling variance. The value is bounded
+ * to the model contract and an invalid value falls back to the default. */
+export function generationTemperature(env:Record<string,string|undefined>=process.env):number{
+ if(env.NODE_ENV!=='test')return AGENT_GENERATION_TEMPERATURE;
+ const raw=env.EVAL_GENERATION_TEMPERATURE;
+ if(raw===undefined||raw==='')return AGENT_GENERATION_TEMPERATURE;
+ if(!/^(?:0(?:\.\d+)?|1(?:\.0+)?)$/.test(raw))return AGENT_GENERATION_TEMPERATURE;
+ const value=Number(raw);
+ return Number.isFinite(value)&&value>=0&&value<=1?value:AGENT_GENERATION_TEMPERATURE;
+}
 
 const tools:OpenAI.Chat.Completions.ChatCompletionTool[]=[
  {type:'function',function:{name:'search_knowledge',description:'Busca artigos e PDFs publicados e autorizados para responder perguntas internas.',parameters:{type:'object',properties:{query:{type:'string'}},required:['query'],additionalProperties:false}}},
@@ -43,18 +55,203 @@ const tools:OpenAI.Chat.Completions.ChatCompletionTool[]=[
 export function plannedRecoveryInstruction(reason:GroundingFailure,issue?:GroundingReviewIssue):string{
  const end=' Faça somente leitura ou esclarecimento; não execute escrita.';
  if(reason==='mixed_terminal_calls')return 'Use apenas uma chamada terminal isolada; não misture composição com outras ferramentas.'+end;
- if(reason==='invalid_plan_shape'||reason==='invalid_plan_unit'||reason==='invalid_json'||reason==='plan_required')return 'Refaça a proposta no schema da ferramenta, com unidades de uma linha e campos obrigatórios; use progress null se não houver relato elegível.'+end;
+ if(reason==='invalid_plan_shape'||reason==='invalid_plan_unit'||reason==='invalid_json'||reason==='schema_invalid'||reason==='plan_required')return 'Refaça a proposta no schema da ferramenta, com unidades de uma linha e campos obrigatórios; use progress null se não houver relato elegível.'+end;
  if(reason==='invalid_reference'||reason==='missing_reference'||reason==='fabricated_citation')return 'Use o catálogo atual: para cada ação ou afirmação com suas condições, uma unidade sem numeração e até três IDs de spans distintos. Para um roteiro, emita várias unidades; não trunque os IDs de uma afirmação nem omita restrições. Nunca use ID de documento, versão ou span antigo.'+end;
- if(reason==='invalid_question')return 'Formule no máximo uma pergunta final neutra, pertinente e separada, sem solicitar dados secretos nem apresentar instruções como pergunta.'+end;
+ if(reason==='invalid_question')return 'Em atendimento guiado, entregue a próxima ação documentada e uma única pergunta final sobre o resultado dela; não entregue o roteiro completo nem encerre sem pergunta. Formule uma pergunta final neutra, pertinente e separada. Se for pergunta de resultado, vincule progress.next à ação recomendada e ao índice da pergunta; se não houver ação acompanhável, use apenas esclarecimento indispensável. Não peça segredos.'+end;
+ if(reason==='model_uncertain')return 'Identifique a dúvida material indicada em reviewDimensions e unitReviewRepair. Se faltar condição indispensável, pergunte o detalhe discriminante; se não faltar, corrija escopo e referências da unidade. Se a unidade combina etapas ou condições documentadas, separe-a em unidades distintas com a redação literal de cada span citado. Não repita proposta idêntica sem evidência nova.'+end;
  if(issue==='wrong_scope'||reason==='conflicting_evidence')return 'Reavalie objetivo, modo e aplicabilidade. Corrija especificamente as unidades indicadas em unitReviewRepair; não combine operações independentes. Se alternativas forem incompatíveis e faltar contexto, pergunte somente o detalhe discriminante; não repita procedimentos de alternativas.'+end;
- if(reason==='incomplete_procedure')return 'Delimite a operação realmente documentada e pertinente ao pedido, nomeie-a na proposta e inclua seus passos e pré-condições. Não prometa cobertura de todo o sistema. Abra a fonte vigente integral se necessário ou informe a lacuna real; não invente etapas.'+end;
- if(reason==='entailment_rejected'||reason==='unsupported_literal'||issue==='unsupported_content')return 'Corrija as unidades indicadas em entailmentRepair, quando presentes, segundo categoria e refs: procure suporte adicional no catálogo autorizado, divida afirmações compostas ou remova inferências. Preserve condições, estados e valores; mantenha unidades pertinentes somente após nova validação integral. Se faltar suporte, proponha parte útil sem omitir pré-condição necessária, com cobertura parcial. Não repita a afirmação rejeitada sob outra redação. Use somente fatos demonstrados pelos spans; para ficha accessOnly use documented_value, text vazio e o ID do campo, nunca ação de acesso.'+end;
+ if(reason==='incomplete_procedure')return 'Examine reviewDimensions.coverageReview: corrija a omissão material indicada pelos spans atuais ou leia a passagem integral indicada; em knowledge_gap, não invente etapa. Nomeie a operação inteira solicitada que a fonte documenta, não apenas seu início. Abra a fonte vigente integral se necessário ou informe a lacuna real.'+end;
+ if(reason==='entailment_rejected'||reason==='unsupported_literal'||issue==='unsupported_content')return 'Corrija as unidades indicadas em entailmentRepair, quando presentes, segundo categoria e refs: procure suporte adicional no catálogo autorizado, cite o trecho que estabelece o escopo material quando necessário, divida afirmações compostas ou remova inferências. Para unsupported_scope, remova a localização, o ambiente, a marca ou o modelo que a citação não demonstra e mantenha a ação documentada; não substitua a instrução por uma pergunta. Preserve condições, estados e valores; mantenha unidades pertinentes somente após nova validação integral. Se faltar suporte, proponha parte útil sem omitir pré-condição necessária, com cobertura parcial. Não repita a afirmação rejeitada sob outra redação. Use somente fatos demonstrados pelos spans; para ficha accessOnly use documented_value, text vazio e o ID do campo, nunca ação de acesso.'+end;
  return 'Reavalie escopo e evidências atuais, produza outra proposta materialmente melhor ou esclareça a dúvida indispensável.'+end;
+}
+/** Option A: a unit rejected for undocumented order or scope is rebuilt from the
+ * literal quotes of its own cited spans, in document order. The rebuilt plan is
+ * a new proposal: it still goes through the independent review (and the audit,
+ * when the rebuilt text is not literal). Nothing is approved by this step.
+ * In guided service, each documented action becomes its own unit instead of a
+ * joined multi-step sentence; the question must describe one stage, not a pair
+ * of sequential actions. The user-reported result is carried only as a
+ * provisional relation for that new review. */
+function literalUnitRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot,
+ diagnostics:readonly {unit:number;issue:string}[],
+ options:{guided?:boolean;previousResult?:NonNullable<import('./investigation-progress.js').ProgressProposal['previousResult']>|null}={}):
+ {operation:string;coverage:ResponsePlan['coverage'];units:PlannedUnit[];progress:import('./investigation-progress.js').ProgressProposal|null}|null{
+ const rebuildable=new Set(['invented_order','unsupported','unsupported_scope','insufficient_reference','uncertain']);
+ const prerequisite=/^(?:antes de|antes da|antes do|somente|apenas se|caso|se)\b/i;
+ const located=(ref:string)=>{
+  const entry=snapshot.entries.get(ref);if(!entry)return null;
+  const catalog=snapshot.catalog[entry.passage-1];
+  const index=catalog?catalog.spans.findIndex(span=>span.id===ref):-1;
+  const source=snapshot.passages[entry.passage-1]?.source;
+  if(index<0||!source)return null;
+  return {passage:entry.passage,index,quote:entry.quote,historical:source.historical===true};
+ };
+ const strip=(value:string)=>value.replace(/^(?:\d+[.)]|[-*+])\s+/,'').replace(/^\[[ xX]\]\s+/,'').trim();
+ // A guided first stage with an unconfirmed prerequisite must ask only the
+ // prerequisite. Recommending the dependent actions in the same turn made the
+ // independent reviewer return applicability=uncertain twice.
+ if(options.guided&&!options.previousResult){
+  const first=resolved.plan.units.find(unit=>unit.kind!=='question'&&unit.refs.length);
+  const positions=(first?.refs??[]).map(located).filter((item):item is NonNullable<typeof item>=>item!==null);
+  positions.sort((a,b)=>a.passage-b.passage||a.index-b.index);
+  const anchor=positions[0];
+  const catalog=anchor?snapshot.catalog[anchor.passage-1]:undefined;
+  if(anchor&&catalog){
+   const condition=catalog.spans.slice(0,anchor.index).reverse()
+    .find(span=>prerequisite.test(span.text.trim())&&!resolved.plan.units.some(unit=>unit.refs.includes(span.id)));
+   if(condition){
+    const conditionText=strip(condition.text);
+    if(conditionText&&conditionText.length<=700&&!/[\r\n]/.test(conditionText)){
+     return {operation:resolved.plan.operation,coverage:resolved.plan.coverage,
+      units:[{kind:'instruction',text:conditionText,refs:[condition.id],condition:true},
+       {kind:'question',text:conditionQuestion(conditionText),refs:[]}],progress:null};
+    }
+   }
+  }
+ }
+ let changed=false;
+ let multiStep=false;
+ const units:PlannedUnit[]=[];
+ resolved.plan.units.forEach((unit,index)=>{
+  const diagnostic=diagnostics.find(d=>d.unit===index+1);
+  if(!diagnostic||!rebuildable.has(diagnostic.issue)||!unit.refs.length||
+     unit.kind==='documented_value'||unit.kind==='configuration_value'){units.push(unit);return;}
+  const ordered=unit.refs.map(located);
+  if(ordered.some(item=>item===null)){units.push(unit);return;}
+  const spans=ordered.filter((item):item is NonNullable<typeof item>=>item!==null);
+  if(spans.length!==unit.refs.length||spans.some(item=>item.historical)){units.push(unit);return;}
+  spans.sort((a,b)=>a.passage-b.passage||a.index-b.index);
+  if(options.guided&&spans.length>1){
+   // A guided stage may legitimately contain two documented actions. If the
+   // user is reporting the previous stage, the closing question must cover the
+   // whole stage, not only the last action; otherwise the reviewer sees a
+   // scope mismatch and the reported result is lost with the rejected plan.
+   multiStep=true;
+  }
+  const text=spans.map(item=>strip(item.quote)).filter(Boolean).join(' ');
+  if(!text||text.length>700||/[\r\n]/.test(text)||text===unit.text){units.push(unit);return;}
+  changed=true;
+  units.push({kind:unit.kind,text,refs:spans.map(item=>snapshot.catalog[item.passage-1].spans[item.index].id)});
+ });
+ if(!changed)return null;
+ if(multiStep&&options.guided&&options.previousResult){
+  const last=units[units.length-1];
+  if(last?.kind==='question')units[units.length-1]={...last,text:'Conseguiu concluir esta etapa?'};
+ }
+ return {operation:resolved.plan.operation,coverage:resolved.plan.coverage,units,
+  progress:options.previousResult?{previousResult:options.previousResult,next:null}:null};
+}
+
+/** Option A for omissions: a documented action that the proposal left out is
+ * appended as a new literal unit from its own span. The rebuilt plan is still
+ * submitted to the independent review; nothing is approved here. */
+function literalGapCompletion(resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot,
+ gaps:readonly {kind:string;ref:string|null}[]):{operation:string;coverage:ResponsePlan['coverage'];units:PlannedUnit[];progress:null}|null{
+ const strip=(value:string)=>value.replace(/^(?:\d+[.)]|[-*+])\s+/,'').replace(/^\[[ xX]\]\s+/,'').trim();
+ const normalize=(value:string)=>value.replace(/\s+/g,' ').trim().toLowerCase();
+ const proposal=normalize(resolved.plan.units.map(unit=>unit.text).join(' '));
+ const units:PlannedUnit[]=resolved.plan.units.map(unit=>({kind:unit.kind,text:unit.text,refs:unit.refs}));
+ let added=false;
+ for(const gap of gaps){
+  if(!gap.ref||!['action','condition','prerequisite','restriction','order'].includes(gap.kind))continue;
+  const entry=snapshot.entries.get(gap.ref);
+  const source=entry?snapshot.passages[entry.passage-1]?.source:undefined;
+  if(!entry||!source||source.historical)continue;
+  const text=strip(entry.quote);
+  if(!text||text.length>700||/[\r\n]/.test(text))continue;
+  if(proposal.includes(normalize(text))||units.some(unit=>unit.text===text))continue;
+  const at=units.length&&units[units.length-1]?.kind==='question'?units.length-1:units.length;
+  units.splice(at,0,{kind:'instruction',text,refs:[gap.ref]});
+  added=true;
+ }
+ if(!added)return null;
+ return {operation:resolved.plan.operation,coverage:resolved.plan.coverage,units,progress:null};
+}
+
+/** Complete requests: rebuild the whole unit set from the documented lines of
+ * each fully read and cited current document, in document order. The rebuilt
+ * plan is a new proposal and still goes through the independent review. */
+function literalCompleteRebuild(resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot):
+{operation:string;coverage:ResponsePlan['coverage'];units:PlannedUnit[];progress:null}|null{
+ const passages=new Set<number>();
+ for(const unit of resolved.plan.units)for(const ref of unit.refs){
+  const entry=snapshot.entries.get(ref);
+  if(!entry)continue;
+  const candidate=snapshot.passages[entry.passage-1];
+  if(!candidate)continue;
+  const full=fullDocumentPassage(snapshot,candidate.source.documentId,candidate.source.versionId);
+  if(full)passages.add(full.index+1);
+ }
+ if(!passages.size)return null;
+ const units:PlannedUnit[]=[];
+ for(const passage of [...passages].sort((a,b)=>a-b)){
+  const catalog=snapshot.catalog[passage-1],document=snapshot.passages[passage-1];
+  if(!catalog||!document)continue;
+  for(const span of catalog.spans){
+   if(/^#/.test(span.text.trim()))continue;
+   const text=span.text.replace(/^(?:\d+[.)]|[-*+])\s+/,'').replace(/^\[[ xX]\]\s+/,'').trim();
+   if(text.length<8||text.length>700||/[\r\n]/.test(text))continue;
+   if(!document.text.includes(span.text))continue;
+   units.push({kind:'instruction',text,refs:[span.id]});
+  }
+ }
+ if(!units.length||units.length>12)return null;
+ const rebuilt=[...units,...resolved.plan.units.filter(unit=>unit.kind==='question')];
+ if(rebuilt.length>20)return null;
+ if(rebuilt.reduce((size,unit)=>size+unit.text.length,0)>3000)return null;
+ // Identical text and references are not new evidence.
+ const identity=(items:PlannedUnit[])=>JSON.stringify(items.map(unit=>[unit.text,unit.refs]));
+ if(identity(rebuilt)===identity(resolved.plan.units))return null;
+ return {operation:resolved.plan.operation,coverage:'sufficient',units:rebuilt,progress:null};
 }
 export type AgentOutput={answer:string;sources:Source[];progress?:InvestigationProgress;pendingActions:{id:string;title:string;content:string;spaceName:string;documentId?:string;beforeContent?:string}[];metrics?:AgentMetrics&InvestigationMetrics};
 export type EvaluationReview={candidate:string;verdict:'supported'|'unsupported'|'uncertain'|'conflict';reason?:GroundingFailure;issue?:GroundingReviewIssue;diagnostic?:VerificationTrace;proposedVersionIds?:string[];durationMs:number;promptTokens:number;completionTokens:number;usageObserved:boolean};
 export type EvaluationPlan={phase:'local_rejected'|'review_ready';reason?:GroundingFailure;unit?:number;referenceIssue?:ReferenceIssue;literalDiagnostic?:LiteralDiagnostic;memoryIssue?:'malformed_progress'|'invalid_progress_relation';plan?:ResponsePlan;versionIds?:string[];evidence?:EvidenceSnapshot['catalog']};
 export type AgentOptions={previewTurn?:{userMessageId:string;stage:(preview:PreparedPreview)=>void};continuesActiveSubject?:boolean;evaluationPlanObserver?:(event:EvaluationPlan)=>void;verifyEvidence?:boolean;executeInterpretedLookup?:boolean;investigation?:InvestigationDraft;semantic?:SemanticTurn;semanticTurnStatus?:SemanticTurnResult['status'];budget?:AgentBudget;subjectCandidates?:string[];evaluationObserver?:(event:EvaluationReview)=>void};
+/** A guided first turn can legitimately be just the documented condition
+ * question. If the model omits the factual unit, attach the best authorized
+ * catalog span by lexical overlap. This selects existing documentation; it
+ * never invents content, and it fails closed when no span is supported. */
+function groundGuidedQuestionOnlyPlan(raw:unknown,snapshot:EvidenceSnapshot,question:string,previous?:{pending?:{instruction?:string}|null}):unknown{
+ if(!raw||typeof raw!=='object'||Array.isArray(raw))return raw;
+ const plan=raw as {operation?:unknown;coverage?:unknown;units?:unknown;progress?:unknown};
+ if(!Array.isArray(plan.units))return raw;
+ const units=plan.units.filter(item=>item&&typeof item==='object') as {kind?:unknown;text?:unknown;refs?:unknown}[];
+ if(units.some(item=>item.kind!=='question'))return raw;
+ const questionUnit=units.find(item=>item.kind==='question');
+ if(!questionUnit||typeof questionUnit.text!=='string')return raw;
+ const normalize=(value:string)=>value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+ const strip=(value:string)=>value.replace(/^(?:\d+[.)]|[-*+])\s+/,'').trim();
+ const bestFor=(value:string)=>{
+  const terms=[...new Set(normalize(value).split(' ').filter(term=>term.length>=4))];
+  if(!terms.length)return null;
+  let best:{id:string;text:string;score:number;condition:boolean}|null=null;
+  for(const catalog of snapshot.catalog){
+   for(const span of catalog.spans){
+    if(/^#/.test(span.text.trim()))continue;
+    const normalized=normalize(span.text);
+    const score=terms.filter(term=>normalized.includes(term)).length;
+    if(score<2)continue;
+    const condition=/^(?:antes de|antes da|antes do|somente|apenas se|caso|se |confirme|verifique)\b/i.test(span.text.trim());
+    if(!best||score>best.score||(score===best.score&&condition&&!best.condition))best={id:span.id,text:strip(span.text),score,condition};
+   }
+  }
+  return best?.text?best:null;
+ };
+ const progress=plan.progress as {previousResult?:unknown}|null|undefined;
+ if(progress&&typeof progress==='object'&&progress.previousResult){
+  // A progress-only turn still needs a grounded factual unit. Reuse the
+  // documented instruction of the step the user is reporting, never a new fact.
+  const instruction=previous?.pending?.instruction;
+  const span=instruction?bestFor(instruction):null;
+  if(!span)return raw;
+  return {...plan,units:[{kind:'instruction',text:span.text,refs:[span.id]},...units]};
+ }
+ const span=bestFor(questionUnit.text+' '+question);
+ if(!span)return raw;
+ return {...plan,coverage:'sufficient',units:[{kind:'instruction',text:span.text,refs:[span.id],condition:true},...units],progress:null};
+}
+
 export async function respond(actor:Actor,conversationId:string,userMessage:string,history:{role:'user'|'assistant';content:string}[],provider:OpenAI|null=client,knowledgeSearch:typeof searchKnowledge=searchKnowledge,options:AgentOptions={}):Promise<AgentOutput>{
  const sources:Source[]=[];
  const historicalSources:Source[]=[];
@@ -106,11 +303,11 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  const contextInvestigation=options.investigation?{...options.investigation,progress:previousProgress}:undefined;
  const priorProgress=requirePlannedReply?previousProgress?.pending?.question:
    priorAssistant&&!hasSecrets(priorAssistant)&&!hasInfrastructureSecrets(priorAssistant)?lastProgressQuestion(priorAssistant):undefined;
- const verificationContext=semantic?JSON.stringify({message:userMessage,decision:semanticContext(semantic),
+ const verificationContext=semantic?JSON.stringify({message:userMessage,decision:semanticDecisionData(semantic),
    supportMode:effectiveMode,focused,responseGoal:responseGoalOf(semantic),previousProgressQuestion:priorProgress??null,
    previousAssistant:priorAssistant&&!hasSecrets(priorAssistant)&&!hasInfrastructureSecrets(priorAssistant)?priorAssistant.slice(0,1400):null,
    reportedHistory:history.filter(m=>m.role==='user'&&!hasSecrets(m.content)&&!hasInfrastructureSecrets(m.content)).slice(-6).map(m=>m.content.slice(0,400)),
-   investigation:contextInvestigation?investigationContextMessage(contextInvestigation):null,subjects:options.subjectCandidates??[]}):undefined;
+   investigation:contextInvestigation?investigationContextData(contextInvestigation):null,subjects:options.subjectCandidates??[]}):undefined;
  let lastVerifierFailure:GroundingFailure|undefined;
  const verifierFailures:Partial<Record<GroundingFailure,number>>={};
  const referenceFailures:Partial<Record<ReferenceIssue,number>>={};
@@ -121,6 +318,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  let lastEntailmentDiagnostics:EntailmentDiagnostic[]=[];
  const entailmentDiagnostics:NonNullable<AgentMetrics['entailmentDiagnostics']>=[];
  const unitReviewDiagnostics:NonNullable<AgentMetrics['unitReviewDiagnostics']>=[];
+ const coverageReviews:NonNullable<AgentMetrics['coverageReviews']>=[];
  const recordVerifierFailure=(reason:GroundingFailure)=>{verifierRejections++;lastVerifierFailure=reason;verifierFailures[reason]=(verifierFailures[reason]??0)+1;if(semanticRejectionReasons.has(reason))semanticRejectionSeen=true;};
  const auditGrounding=async(p:OpenAI,result:GroundingResult,units:readonly EntailmentUnit[],candidate:string):Promise<GroundingResult>=>{
    lastEntailmentDiagnostics=[];
@@ -156,12 +354,12 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      reason='unsafe_answer';
    }else result={...result,sources:safeSources.filter((s):s is Source=>s!==null)};
    return ({
-   ...result,metrics:{...budget.metrics(reason),...plan.metrics(),promptContract:PROMPT_CONTRACT_IDENTITY,...(retrievalDiagnostics.length?{retrievalDiagnostics:[...retrievalDiagnostics]}:{}),verifierChecks,verifierRejections,verifierRepairs,sourceAlignedReviews,entailmentChecks,entailmentRejections,plannedResponses,plannedResponseRejections,plannedResponseAccepted,interpretedLookups,memoryProposalsDiscarded,completeProcedureVerified,recoverySearches,literalFallbacks,adaptiveRewrites,nonclaimsRemoved,unsupportedUnits,supportPreference:preference,
+   ...result,metrics:{...budget.metrics(reason),...plan.metrics(),promptContract:PROMPT_CONTRACT_IDENTITY,chatModel:configuredChatModel(),...(retrievalDiagnostics.length?{retrievalDiagnostics:[...retrievalDiagnostics]}:{}),verifierChecks,verifierRejections,verifierRepairs,sourceAlignedReviews,entailmentChecks,entailmentRejections,plannedResponses,plannedResponseRejections,plannedResponseAccepted,interpretedLookups,memoryProposalsDiscarded,completeProcedureVerified,recoverySearches,literalFallbacks,adaptiveRewrites,nonclaimsRemoved,unsupportedUnits,supportPreference:preference,
      ...(options.semanticTurnStatus?{semanticTurnStatus:options.semanticTurnStatus}:{}),...(semantic?{semanticRoute:semantic.route,semanticIntent:semantic.intent,semanticObservations:semantic.observations.length,semanticResponseGoal:responseGoalOf(semantic),...(semantic.subjectRelation?{semanticSubjectRelation:semantic.subjectRelation}:{})}:{}),
      selectionRequired,conflictRecoveries,clarificationChecks,
      knowledgeSelectionAttempts,knowledgeSelections,knowledgeSelectionRejections,knowledgeSelectionInvalidations,
      selectedKnowledgeVersions:selection?.versionIds.length??0,...(selection?{knowledgeSufficiency:selection.sufficiency}:{}),
-     verifierFailures,...(entailmentDiagnostics.length?{entailmentDiagnostics}:{}),...(unitReviewDiagnostics.length?{unitReviewDiagnostics}:{}),...(requirePlannedReply&&scopeMismatchSeen&&!plannedResponseAccepted?{unresolvedScope:true}:{}),...(Object.keys(referenceFailures).length?{referenceFailures}:{}),...(lastVerifierFailure?{lastVerifierFailure}:{}),...(fallbackReason?{fallbackReason}:{})}
+     verifierFailures,...(entailmentDiagnostics.length?{entailmentDiagnostics}:{}),...(unitReviewDiagnostics.length?{unitReviewDiagnostics}:{}),...(coverageReviews.length?{coverageReviews}:{}),...(requirePlannedReply&&scopeMismatchSeen&&!plannedResponseAccepted?{unresolvedScope:true}:{}),...(Object.keys(referenceFailures).length?{referenceFailures}:{}),...(lastVerifierFailure?{lastVerifierFailure}:{}),...(fallbackReason?{fallbackReason}:{})}
  });
  };
  const budgetReply=(reason:AgentStopReason):AgentOutput=>tryFallback(reason)??done({
@@ -176,13 +374,18 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  let clarificationRecoveryAttempted=false;
  let synthesisRecoveryAttempted=false;
  let rejectedPlanFingerprint:string|undefined;
+ let literalRebuild:{operation:string;coverage:ResponsePlan['coverage'];units:PlannedUnit[];progress:import('./investigation-progress.js').ProgressProposal|null}|null=null;
+ let literalRebuildAttempted=false;
+ // This report is a provisional hint from the first review, never persisted
+ // or treated as evidence. A repaired proposal must validate it again.
+ let repairReportedResult:NonNullable<import('./investigation-progress.js').ProgressProposal['previousResult']>|undefined;
  // Remember exact rejected assertions and supporting excerpts across the
  // single bounded repair. Changing progress/coverage or citation order is
  // not a correction. New wording or materially new evidence still receives
  // the full independent review.
  const rejectedEntailmentUnits=new Set<string>();
  const entailmentUnitKey=(unit:import('./grounding-entailment.js').EntailmentUnit)=>
-   JSON.stringify([unit.statement.trim(),[...new Set(unit.quotes.map(q=>q.trim()))].sort()]);
+   JSON.stringify([unit.statement.trim(),[...new Set(unit.quotes.map((q,i)=>JSON.stringify([q.trim(),unit.sourceContext?.[i]??null])))].sort()]);
  const olderMemory=buildConversationMemory(history);
  const tryFallback=(reason:GroundingFailure|AgentStopReason):AgentOutput|null=>{
    const all=[...sources,...historicalSources];
@@ -367,12 +570,15 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    const requestMessages=planningAvailable?withAuthorizedEvidenceCatalog(messages,snapshot.catalog):messages;
    let completion:OpenAI.Chat.Completions.ChatCompletion;
    const promptCharacters=JSON.stringify(requestMessages).length;
-   try {
+   if(literalRebuild){
+     const rebuilt=literalRebuild;literalRebuild=null;
+     completion={choices:[{message:{role:'assistant',content:null,tool_calls:[{id:'literal-rebuild',type:'function',function:{name:'compose_grounded_answer',arguments:JSON.stringify(rebuilt)}}]},finish_reason:'tool_calls'}],usage:{prompt_tokens:0,completion_tokens:0}} as unknown as OpenAI.Chat.Completions.ChatCompletion;
+   }else try {
      completion=await provider.chat.completions.create({
-       model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',messages:requestMessages,
-       tools:availableTools,tool_choice:toolChoice,...(planningAvailable?{parallel_tool_calls:false}:{}),temperature:AGENT_GENERATION_TEMPERATURE,
-       max_tokens:turnBudget.maxTokens
-     },{timeout:turnBudget.timeoutMs,maxRetries:0,signal:AbortSignal.timeout(turnBudget.timeoutMs)});
+       ...chatModelParameters(configuredChatModel(),turnBudget.maxTokens,generationTemperature()),
+       messages:requestMessages,
+       tools:availableTools,tool_choice:toolChoice,...(planningAvailable?{parallel_tool_calls:false}:{})
+     },{...evalCall({timeout:turnBudget.timeoutMs,maxRetries:0,signal:AbortSignal.timeout(turnBudget.timeoutMs),evalOperation:'generation'})});
    }catch(error){
      const timeout=isDeadlineError(error);
      return unresolvedReply()??tryFallback(timeout?'model_timeout':'provider_failure')??done({answer:timeout?'A consulta à IA excedeu o prazo. Tente novamente.':
@@ -422,6 +628,8 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      let failure:GroundingFailure='mixed_terminal_calls',issue:GroundingReviewIssue|undefined;
      let failedUnit:number|undefined;let referenceIssue:ReferenceIssue|undefined;let literalDiagnostic:LiteralDiagnostic|undefined;let observedLocal=false;
      let entailmentRepair:(EntailmentDiagnostic&{refs:string[]})[]=[];
+     let memoryRepair:EvaluationPlan['memoryIssue'];
+     let reviewDimensions:Pick<VerificationTrace,'applicability'|'scope'|'providerDecision'|'coverageReview'>|undefined;
      let unitReviewRepair:(import('./response-plan.js').UnitReviewDiagnostic&{refs:string[]})[]=[];
      lastEntailmentDiagnostics=[];
      if(planningAvailable&&message.tool_calls?.length===1&&proposedAnswer.type==='function'){
@@ -429,11 +637,46 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
        let raw:unknown;
        try{raw=JSON.parse(proposedAnswer.function.arguments);}catch{failure='invalid_json';}
        let reviewSnapshot=snapshot;
-       let resolution:PlanResolution=resolveResponsePlanDetailed(raw,reviewSnapshot);
+       const requireComplete=preference==='complete'&&!focused;
+       const plannedRaw=preference==='guided'?groundGuidedQuestionOnlyPlan(raw,reviewSnapshot,contextualQuery,previousProgress):raw;
+       let resolution:PlanResolution=resolveResponsePlanDetailed(plannedRaw,reviewSnapshot,{guided:preference==='guided',progressRequired:!!semantic&&responseGoalOf(semantic)==='guided'});
        let proposed=resolution.ok?resolution.value:null;
        if(!resolution.ok){failure=raw===undefined?'invalid_json':resolution.reason;failedUnit=resolution.unit;referenceIssue=resolution.referenceIssue;}
+       if(!resolution.ok&&requireComplete&&resolution.reason==='no_supported_claim'){
+         // A complete request whose proposal has no factual unit still has the
+         // authorized document. Read it in full and rebuild the documented
+         // procedure for independent review; never synthesize a step.
+         const selected=sources.find(source=>!source.historical);
+         if(selected){
+           try{
+             let full=fullDocumentPassage(reviewSnapshot,selected.documentId,selected.versionId);
+             if(!full&&plan.beginRead('document',selected.documentId)){
+               try{
+                 const doc=await readDocument(selected.documentId);
+                 if(doc&&doc.versionId===selected.versionId){
+                   const added=collect(sources,[documentToSource(doc)],budget.limits.maxSources);
+                   plan.recordRead(added?'evidence':'unchanged',added);
+                 }else plan.recordRead('inaccessible');
+               }catch(error){readFailure(error,true);}
+               reviewSnapshot=evidenceIndex.snapshot([...sources,...historicalSources]);
+               full=fullDocumentPassage(reviewSnapshot,selected.documentId,selected.versionId);
+             }
+             if(full){
+               const catalog=reviewSnapshot.catalog[full.index];
+               const first=catalog?.spans.find(span=>!/^#/.test(span.text.trim()));
+               const rawPlan=raw as {operation?:unknown}|undefined;
+               const operation=typeof rawPlan?.operation==='string'&&rawPlan.operation.trim()?rawPlan.operation.trim():'Responder com o procedimento completo documentado';
+               if(first){
+                 const placeholder:ResolvedResponsePlan={plan:{operation,coverage:'sufficient',units:[{kind:'instruction',text:first.text,refs:[first.id]}],progress:null},
+                   answer:first.text,units:[{text:first.text,end:first.text.length}],claims:[{unit:1,kind:'current',refs:[]}],versionIds:[selected.versionId]};
+                 const rebuilt=literalCompleteRebuild(placeholder,reviewSnapshot);
+                 if(rebuilt){literalRebuild=rebuilt;literalRebuildAttempted=true;continue;}
+               }
+             }
+           }catch{/* fail closed below */}
+         }
+       }
        if(proposed){
-         const requireComplete=preference==='complete'&&!focused;
          // The model's cited version choice, not ranking, determines which
          // full documents to read for a complete response. No extra LLM step.
          if(requireComplete){
@@ -459,22 +702,19 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
             literalDiagnostic=local.literalDiagnostic;
             if(literalDiagnostic)failedUnit=literalDiagnostic.unit;
            let memoryIssue:EvaluationPlan['memoryIssue']=resolution.ok?resolution.memoryIssue:undefined;
-           let progress=proposedProgress(proposed,reviewSnapshot,userMessage,previousProgress);
-           if(!progress.valid){
-             // Invalid auxiliary metadata is not a technical claim. Discard it
-             // before review; never persist the invalid state or skip review.
-             memoryIssue='invalid_progress_relation';
-             const next=proposed.plan.progress?.next;
-             // A stale/invalid report must not confirm a step, but need not
-             // erase an independently valid new recommendation.
-             proposed={...proposed,plan:{...proposed.plan,progress:next?{previousResult:null,next}:null}};
-             progress=proposedProgress(proposed,reviewSnapshot,userMessage,previousProgress);
-             if(!progress.valid){
-               proposed={...proposed,plan:{...proposed.plan,progress:null}};
-               progress=proposedProgress(proposed,reviewSnapshot,userMessage,previousProgress);
-             }
+           let preparedProgress=prepareProgressForReview(proposed,reviewSnapshot,userMessage,previousProgress);
+           const shortReport=explicitProgressOutcome(userMessage);
+           if(shortReport&&previousProgress?.pending&&!preparedProgress.resolved.plan.progress?.previousResult){
+            const current=preparedProgress.resolved.plan.progress;
+            const reported={...preparedProgress.resolved,plan:{...preparedProgress.resolved.plan,
+             progress:{previousResult:{outcome:shortReport,quote:userMessage.trim()},next:current?.next??null}}};
+            const retry=prepareProgressForReview(reported,reviewSnapshot,userMessage,previousProgress);
+            if(!retry.discarded)preparedProgress=retry;
            }
-           if(memoryIssue)memoryProposalsDiscarded++;
+           proposed=preparedProgress.resolved;
+           const progress=preparedProgress.progress;
+           if(preparedProgress.discarded)memoryIssue='invalid_progress_relation';
+           if(memoryIssue){memoryProposalsDiscarded++;memoryRepair=memoryIssue;}
            let review:GroundingResult=local.result;
            const fingerprint=JSON.stringify({plan:proposed.plan,evidence:reviewSnapshot.catalog});
            if(rejectedPlanFingerprint===fingerprint||local.entailmentUnits.some(unit=>rejectedEntailmentUnits.has(entailmentUnitKey(unit))))review={verdict:'unsupported',reason:'repeated_rejected_plan'};
@@ -497,10 +737,23 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
                const started=Date.now(),p=budget.promptTokens,c=budget.completionTokens;
                let usage:{prompt_tokens?:number|null;completion_tokens?:number|null}|undefined;
                let diagnostic:VerificationTrace={};
-               review=await verifyPlannedGrounding(provider,userMessage,proposed,reviewSnapshot,local,
+               if(budget.remainingMs()<1_000)return budgetReply('time_budget');
+               if(process.env.EVAL_REVIEW_CONSENSUS==='1'){
+                review=await verifyPlannedGroundingConsensus(provider,userMessage,proposed,reviewSnapshot,local,
                  Math.min(10_000,allocation.timeoutMs),allocation.maxTokens,u=>{usage=u;},verificationContext??userMessage,requireComplete,
-                 trace=>{diagnostic={...diagnostic,...trace};},previousProgress,progress.valid?progress.state:undefined);
-               if(review.verdict!=='supported'&&diagnostic.scope==='mismatch')scopeMismatchSeen=true;
+                 trace=>{diagnostic={...diagnostic,...trace};},previousProgress,progress.valid?progress.state:undefined,{mode:effectiveMode,repairReportedResult},
+                 {remainingMs:()=>budget.remainingMs()});
+               }else{
+                review=await verifyPlannedGrounding(provider,userMessage,proposed,reviewSnapshot,local,
+                 Math.min(10_000,allocation.timeoutMs),allocation.maxTokens,u=>{usage=u;},verificationContext??userMessage,requireComplete,
+                 trace=>{diagnostic={...diagnostic,...trace};},previousProgress,progress.valid?progress.state:undefined,{mode:effectiveMode,repairReportedResult},
+                 {remainingMs:()=>budget.remainingMs()});
+               }
+               if(diagnostic.coverageReview)coverageReviews.push({attempt:plannedResponses,...diagnostic.coverageReview});
+               if(review.verdict!=='supported'){
+                 reviewDimensions={applicability:diagnostic.applicability,scope:diagnostic.scope,providerDecision:diagnostic.providerDecision,coverageReview:diagnostic.coverageReview};
+                 if(diagnostic.scope==='mismatch')scopeMismatchSeen=true;
+               }
                 if(diagnostic.unitReviewDiagnostics?.length){
                   unitReviewDiagnostics.push({attempt:plannedResponses,units:diagnostic.unitReviewDiagnostics});
                   unitReviewRepair=diagnostic.unitReviewDiagnostics.map(d=>({...d,refs:[...proposed!.plan.units[d.unit-1].refs]}));
@@ -509,7 +762,11 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
                if(process.env.NODE_ENV==='test')options.evaluationObserver?.({candidate:proposed.answer,proposedVersionIds:proposed.versionIds,verdict:review.verdict,
                  ...(review.verdict!=='supported'?{reason:review.reason,...(review.issue?{issue:review.issue}:{})}:{}),diagnostic,
                  durationMs:Date.now()-started,promptTokens:budget.promptTokens-p,completionTokens:budget.completionTokens-c,usageObserved:usage!==undefined});
-               if(review.verdict==='supported')review=await auditGrounding(provider,review,local.entailmentUnits,proposed.answer);
+               if(review.verdict==='supported'){
+                 const reported=progress.valid&&previousProgress?.pending?proposed.plan.progress?.previousResult:null;
+                 review=await auditGrounding(provider,review,local.entailmentUnits,proposed.answer);
+                 if(review.verdict!=='supported'&&reported)repairReportedResult={...reported};
+               }
              }
            }
            if(review.verdict==='supported'){
@@ -526,7 +783,59 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
               entailmentRepair=lastEntailmentDiagnostics.map(d=>({...d,refs:[...proposed!.plan.units[d.unit-1].refs]}));
               for(const unit of local.entailmentUnits)if(lastEntailmentDiagnostics.some(d=>d.unit===unit.unit))rejectedEntailmentUnits.add(entailmentUnitKey(unit));
             }
-           if(['model_rejected','conflicting_evidence','entailment_rejected','unsupported_literal','incomplete_procedure'].includes(failure))rejectedPlanFingerprint=fingerprint;
+           if(['model_rejected','model_uncertain','invalid_question','conflicting_evidence','entailment_rejected','unsupported_literal','incomplete_procedure'].includes(failure))rejectedPlanFingerprint=fingerprint;
+            if(requireComplete&&!literalRebuildAttempted&&['incomplete_procedure','model_rejected','model_uncertain','entailment_rejected'].includes(failure)){
+             const rebuilt=literalCompleteRebuild(proposed!,reviewSnapshot);
+             if(rebuilt){literalRebuildAttempted=true;literalRebuild=rebuilt;rejectedPlanFingerprint=undefined;}
+             else if(failure==='incomplete_procedure'){
+              // The full document may not have been read yet. Read the cited
+              // current source in full and rebuild the documented procedure;
+              // the rebuilt plan still goes through independent review.
+              const selected=proposed!.versionIds.map(id=>sources.find(source=>source.versionId===id)).find(Boolean)??sources.find(source=>!source.historical);
+              if(selected&&plan.beginRead('document',selected.documentId)){
+               try{
+                const doc=await readDocument(selected.documentId);
+                if(doc&&doc.versionId===selected.versionId){
+                 const added=collect(sources,[documentToSource(doc)],budget.limits.maxSources);
+                 plan.recordRead(added?'evidence':'unchanged',added);
+                 reviewSnapshot=evidenceIndex.snapshot([...sources,...historicalSources]);
+                 const retry=literalCompleteRebuild(proposed!,reviewSnapshot);
+                 if(retry){literalRebuildAttempted=true;literalRebuild=retry;rejectedPlanFingerprint=undefined;}
+                }else plan.recordRead('inaccessible');
+               }catch(error){readFailure(error,true);}
+              }
+             }
+            }
+            if(requireComplete&&failure==='incomplete_procedure'&&!literalRebuildAttempted&&reviewDimensions?.coverageReview?.status==='documented_omission'){
+             const rebuilt=literalGapCompletion(proposed!,reviewSnapshot,reviewDimensions.coverageReview.gaps??[]);
+             if(rebuilt){literalRebuildAttempted=true;literalRebuild=rebuilt;rejectedPlanFingerprint=undefined;}
+            }
+            if(!requireComplete&&preference==='guided'&&failure==='incomplete_procedure'&&!literalRebuildAttempted&&
+               reviewDimensions?.coverageReview?.status==='documented_omission'){
+             // The reviewer identified a condition the guided stage skipped. Ask
+             // only that condition; do not let the generator expand the whole
+             // procedure into the same turn.
+             const gap=(reviewDimensions.coverageReview.gaps??[]).find(item=>item.ref&&['condition','prerequisite'].includes(item.kind));
+             const entry=gap?.ref?reviewSnapshot.entries.get(gap.ref):undefined;
+             const text=entry?entry.quote.replace(/^(?:\d+[.)]|[-*+])\s+/,'').replace(/^\[[ xX]\]\s+/,'').trim():'';
+             if(gap?.ref&&entry&&text&&text.length<=700&&!/[\r\n]/.test(text)){
+              literalRebuildAttempted=true;rejectedPlanFingerprint=undefined;
+              literalRebuild={operation:proposed!.plan.operation,coverage:'sufficient',units:[
+               {kind:'instruction',text,refs:[gap.ref],condition:true},
+               {kind:'question',text:conditionQuestion(text),refs:[]}],progress:null};
+             }
+            }
+            const rejectionDiagnostics=[...lastEntailmentDiagnostics,...unitReviewRepair];
+            const globalLiteralRebuild=(failure==='model_rejected'||failure==='model_uncertain')&&!rejectionDiagnostics.length;
+            const rebuildInput=globalLiteralRebuild?proposed!.plan.units.map((unit,index)=>({unit:index+1,issue:'uncertain'}))
+             .filter((entry)=>proposed!.plan.units[entry.unit-1]?.kind!=='question'):rejectionDiagnostics;
+            if((failure==='entailment_rejected'||failure==='model_uncertain'||failure==='model_rejected')&&!literalRebuildAttempted&&rebuildInput.length){
+             const rebuilt=literalUnitRebuild(proposed!,reviewSnapshot,rebuildInput,{
+              guided:preference==='guided',
+              previousResult:repairReportedResult??(progress.valid&&previousProgress?.pending?proposed!.plan.progress?.previousResult??null:null)
+             });
+             if(rebuilt){literalRebuildAttempted=true;literalRebuild=rebuilt;rejectedPlanFingerprint=undefined;}
+            }
          }
        }
      }
@@ -537,7 +846,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      if(!synthesisRecoveryAttempted&&budget.steps+3<=budget.limits.maxSteps&&!budget.stopCause()){
        synthesisRecoveryAttempted=true;recoveryReadOnly=true;selection=undefined;
        for(const call of message.tool_calls??[])messages.push({role:'tool',tool_call_id:call.id,content:JSON.stringify({
-         error:'Proposta não aprovada',reason:failure,...(issue?{issue}:{}),...(failedUnit?{unit:failedUnit}:{}),...(referenceIssue?{referenceIssue}:{}),...(literalDiagnostic?{literalDiagnostic}:{}),...(entailmentRepair.length?{entailmentRepair}:{}),...(unitReviewRepair.length?{unitReviewRepair}:{}),note:plannedRecoveryInstruction(failure,issue)})});
+         error:'Proposta não aprovada',reason:failure,...(issue?{issue}:{}),...(failedUnit?{unit:failedUnit}:{}),...(referenceIssue?{referenceIssue}:{}),...(literalDiagnostic?{literalDiagnostic}:{}),...(entailmentRepair.length?{entailmentRepair}:{}),...(unitReviewRepair.length?{unitReviewRepair}:{}),...(memoryRepair?{memoryRepair}:{}),...(reviewDimensions?{reviewDimensions}:{}),...(repairReportedResult?{repairReportedResult,noteProgress:'Relato provisório do usuário associado à pergunta elegível; preserve e revalide no novo plano. Não volte à etapa relatada como concluída sem razão material. A proposta anterior não foi entregue.'}:{}),note:plannedRecoveryInstruction(failure,issue)})});
        finalAnswerNext=budget.steps+3===budget.limits.maxSteps||['invalid_question','invalid_plan_shape','invalid_reference','missing_reference','mixed_terminal_calls','plan_required'].includes(failure);continue;
      }
      return failure==='conflicting_evidence'?done({answer:'Encontrei orientações divergentes. Qual é o ambiente ou a versão em uso?',sources:[],pendingActions},'source_conflict'):fallbackReply();

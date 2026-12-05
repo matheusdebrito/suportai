@@ -1,4 +1,6 @@
 import {AGENT_GENERATION_TEMPERATURE} from './agent.js';
+import {configuredChatModel} from './llm.js';
+import {evalGuardConfig,withEvalSpendGuard} from './eval-spend-ledger.js';
 import {resolveAgentLimits} from './agent-budget.js';
 import OpenAI from 'openai';
 import {randomUUID} from 'node:crypto';
@@ -472,7 +474,7 @@ export interface RealEvaluationRecord{
   latencyMs:number;
   promptTokens:number;
   completionTokens:number;
-  estimatedCostUsd:number;
+  estimatedCostUsd:number|null;
   toolsUsed:string[];
   sourcesReturned:string[];
   stopReason:string;
@@ -490,6 +492,11 @@ export interface RealEvaluationOptions{
   includeDetails?:boolean;
 }
 
+/** Historical pricing is an estimate only for the model it described.
+ * Unknown model tariffs must never appear as zero or legacy-model charges. */
+export function estimateEvaluationCost(model:string,promptTokens:number,completionTokens:number):number|null{
+ return model==='gpt-4.1-mini'?(promptTokens*0.00000015)+(completionTokens*0.0000006):null;
+}
 export async function executeSyntheticEvaluation(provider:OpenAI){
   const records=[];
   for(const item of syntheticCases){
@@ -505,7 +512,7 @@ export async function executeSyntheticEvaluation(provider:OpenAI){
 
 export async function executeRealEvaluation(provider:OpenAI,options:RealEvaluationOptions={}){
   const cases=options.cases??(syntheticCases.filter(c=>c.split==='validation'));
-  const modelVersion=options.modelVersion??(process.env.OPENAI_CHAT_MODEL||'unknown');
+  const modelVersion=options.modelVersion??(configuredChatModel());
   const config={temperature:AGENT_GENERATION_TEMPERATURE,maxTokensPerCall:resolveAgentLimits().maxTokensPerCall,topP:null,verifierTemperature:0};
   const records:RealEvaluationRecord[]=[];
   let totalPromptTokens=0;
@@ -526,7 +533,7 @@ export async function executeRealEvaluation(provider:OpenAI,options:RealEvaluati
     const evaluation=gradeEvaluation(item,result.answer,result.sources.map(x=>x.versionId),result.pendingActions.length);
     const promptTokens=result.metrics?.promptTokens??0;
     const completionTokens=result.metrics?.completionTokens??0;
-    const estimatedCostUsd=(promptTokens*0.00000015)+(completionTokens*0.0000006);
+    const estimatedCostUsd=estimateEvaluationCost(configuredChatModel(),promptTokens,completionTokens);
     totalPromptTokens+=promptTokens;
     totalCompletionTokens+=completionTokens;
 
@@ -536,7 +543,7 @@ export async function executeRealEvaluation(provider:OpenAI,options:RealEvaluati
 
     const record:RealEvaluationRecord={
       caseId:item.id,
-      model:process.env.OPENAI_CHAT_MODEL||'unknown',
+      model:configuredChatModel(),
       modelVersion,
       config,
       latencyMs,
@@ -579,11 +586,11 @@ export async function executeRealEvaluation(provider:OpenAI,options:RealEvaluati
     avgLatencyMs:records.reduce((s,r)=>s+r.latencyMs,0)/cases.length,
     totalPromptTokens,
     totalCompletionTokens,
-    totalEstimatedCostUsd:(totalPromptTokens*0.00000015)+(totalCompletionTokens*0.0000006),
+    totalEstimatedCostUsd:estimateEvaluationCost(configuredChatModel(),totalPromptTokens,totalCompletionTokens),
     byExpectation:{} as Record<string,{total:number;passed:number}>,
     bySplit:{} as Record<string,{total:number;passed:number}>,
     byTag:{} as Record<string,{total:number;passed:number}>,
-    model:process.env.OPENAI_CHAT_MODEL||'unknown',
+    model:configuredChatModel(),
     modelVersion,
     config,
     timestamp:new Date().toISOString()
@@ -639,10 +646,10 @@ if(invoked){
   }else{
     if(process.env.EVAL_SYNTHETIC_LLM_APPROVED!=='true'||!process.env.OPENAI_API_KEY?.trim())
       throw new Error('Avaliacao externa nao autorizada. Exige EVAL_SYNTHETIC_LLM_APPROVED=true e OPENAI_API_KEY.');
-    const provider=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:20_000,maxRetries:0});
+    const provider=withEvalSpendGuard(new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:20_000,maxRetries:0}),evalGuardConfig());
     if(grounding){
       benchmarkGrounding(provider).then(report=>{
-        process.stdout.write(JSON.stringify({mode:'synthetic-grounding',model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',...report},null,2)+'\n');
+        process.stdout.write(JSON.stringify({mode:'synthetic-grounding',model:configuredChatModel(),...report},null,2)+'\n');
         if(report.metrics.falseAccepted||report.metrics.falseBlocked)process.exitCode=1;
       }).catch(()=>{
         process.stderr.write('Falha na avaliacao de grounding. Verifique a autorizacao, o provedor e a conexao.\n');
@@ -653,7 +660,7 @@ if(invoked){
       if(!cases.length)throw new Error('Nenhum caso sintetico corresponde ao filtro');
       const evalReport=await executeRealEvaluation(provider,{
         cases,
-        modelVersion:process.env.OPENAI_CHAT_MODEL||'unknown',
+        modelVersion:configuredChatModel(),
         outputFile:process.argv.find(arg=>arg.startsWith('--output-file='))?.split('=')[1],
         jsonOutput:process.argv.includes('--json-output'),
         includeDetails:process.argv.includes('--include-details')
@@ -672,19 +679,19 @@ if(invoked){
           process.exitCode=1;
         }
       }else if(baselineSave){
-        const baseline=generateBaselineFromRecords(evalReport.records,evalReport.summary,process.env.OPENAI_CHAT_MODEL||'unknown',baselineVersion);
+        const baseline=generateBaselineFromRecords(evalReport.records,evalReport.summary,configuredChatModel(),baselineVersion);
         saveBaseline(baseline);
         process.stdout.write(`Baseline salvo como ${baselineVersion} (${evalReport.records.length} casos, passRate=${(evalReport.summary.overallPassRate*100).toFixed(2)}%)\n`);
       }else{
         if(!process.argv.includes('--json-output')){
-          process.stdout.write(JSON.stringify({mode:'synthetic-real-model-detailed',model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',...evalReport},null,2)+'\n');
+          process.stdout.write(JSON.stringify({mode:'synthetic-real-model-detailed',model:configuredChatModel(),...evalReport},null,2)+'\n');
         }
         if(evalReport.summary.failed>0||evalReport.summary.errors>0)process.exitCode=1;
       }
     }else{
       executeSyntheticEvaluation(provider).then(rows=>{
         const investigation=summarizeInvestigationMetrics(rows.flatMap(row=>row.metrics?[row.metrics]:[]));
-        process.stdout.write(JSON.stringify({mode:'synthetic-real-model',model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',investigation,rows},null,2)+'\n');
+        process.stdout.write(JSON.stringify({mode:'synthetic-real-model',model:configuredChatModel(),investigation,rows},null,2)+'\n');
         if(rows.some(x=>!x.pass))process.exitCode=1;
       }).catch(error=>{
         process.stderr.write('Falha na avaliacao sintetica. Verifique a autorizacao, o provedor e a conexao.\n');

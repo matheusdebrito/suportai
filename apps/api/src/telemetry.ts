@@ -12,6 +12,7 @@ export type TurnTelemetry={
   timestamp:string;
   latencyMs:number;
   httpStatus:number;
+  chatModel?:string;
   agentMetrics?:AgentMetrics&InvestigationMetrics;
   errorType?:string;
   idempotentHit?:boolean;
@@ -143,6 +144,7 @@ export async function recordTurnTelemetry(data:{
   userId:string;
   latencyMs:number;
   httpStatus:number;
+  chatModel?:string;
   agentMetrics?:AgentMetrics&InvestigationMetrics;
   errorType?:string;
   idempotentHit?:boolean;

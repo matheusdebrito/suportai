@@ -46,3 +46,11 @@ test('comparison refuses a changed credential policy fixture even when other inp
  assert.equal(changed.comparable,false);assert.deepEqual(changed.mismatches,['fixtureVersion']);assert.equal(changed.delta.repeatedLines,null);
  assert.equal(compareEpisodeReports({...current,commit:'baseline'},current).comparable,true);
 });
+
+test('LUNA-21: effective generation temperature is required for comparable new reports',()=>{
+ const current={...report,temperature:0,temperatureIdentity:'effective-generation-v1',commit:'current'};
+ const old=compareEpisodeReports(report,current);
+ assert.equal(old.comparable,false);assert.ok(old.mismatches.includes('temperature'));assert.ok(old.mismatches.includes('temperatureIdentity'));
+ assert.equal(compareEpisodeReports({...report,temperature:0},current).comparable,false);
+ assert.equal(compareEpisodeReports({...current,commit:'baseline'},current).comparable,true);
+});
