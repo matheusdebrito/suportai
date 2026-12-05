@@ -712,7 +712,23 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
             if(!retry.discarded)preparedProgress=retry;
            }
            proposed=preparedProgress.resolved;
-           const progress=preparedProgress.progress;
+           let progress=preparedProgress.progress;
+           // A report answers the pending question; re-asking exactly that
+           // question contradicts the report the user just gave. The closing
+           // question becomes neutral and is revalidated before the review.
+           const reportedNow=progress.valid&&previousProgress?.pending&&
+            proposed.plan.units.at(-1)?.kind==='question'&&
+            proposed.plan.units.at(-1)?.text===previousProgress.pending.question&&
+            JSON.stringify(progress.state?.reports??[])!==JSON.stringify(previousProgress.reports??[]);
+           if(reportedNow){
+            const neutral='Conseguiu concluir esta etapa?';
+            const last=proposed.plan.units[proposed.plan.units.length-1];
+            const units=[...proposed.plan.units.slice(0,-1),{...last,text:neutral}];
+            const answer=proposed.answer.endsWith(last.text)?proposed.answer.slice(0,-last.text.length)+neutral:proposed.answer;
+            const rewritten={...proposed,plan:{...proposed.plan,units},answer};
+            const retried=prepareProgressForReview(rewritten,reviewSnapshot,userMessage,previousProgress);
+            if(retried.progress.valid){proposed=retried.resolved;progress=retried.progress;}
+           }
            if(preparedProgress.discarded)memoryIssue='invalid_progress_relation';
            if(memoryIssue){memoryProposalsDiscarded++;memoryRepair=memoryIssue;}
            let review:GroundingResult=local.result;
