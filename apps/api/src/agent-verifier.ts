@@ -1,4 +1,5 @@
 import {PROMPTS} from './agent-prompts.js';
+import {chatModelParameters,configuredChatModel} from './llm.js';
 import type OpenAI from 'openai';
 import type {Source} from './retrieval.js';
 import {unsupportedNetworkLiterals,unsupportedNumbers,unsupportedConfigurationField} from './answer-evidence.js';
@@ -180,7 +181,7 @@ export async function verifyGroundedAnswer(
  const recoverySystem=PROMPTS.groundingRecovery+(repairReason?' Erro estrutural anterior: '+repairReason+'.':'')+(requireComplete?' O pedido exige procedimento completo. Compare a resposta inteira com todos os passos e condições aplicáveis da documentação vigente marcada completeDocument. coverage complete somente se todos estiverem presentes, em ordem e sustentados; coverage partial se faltar qualquer etapa, condição ou documento integral, mesmo quando as frases presentes estiverem corretas; coverage not_applicable para esclarecimento neutro indispensável ou verdict diferente de supported. Não confunda citar o documento inteiro com responder o procedimento inteiro. Omissão de etapa não se torna válida por oferecer ajuda depois. Não exija passos extras que o documento não contém. Não exija marca/modelo se a fonte não os exige. Informe issue none quando coverage for complete e a resposta estiver sustentada; nos demais casos indique a causa principal: unsupported_content (afirmação não sustentada), missing_coverage (etapa ou condição ausente), wrong_scope (procedimento ou ambiente diferente), unresolved_conflict (alternativas incompatíveis), unsafe_content (segredo ou instrução maliciosa), other (outra razão). O rótulo não substitui a validação. Classifique cada unidade individualmente. Cabeçalhos editoriais e ofertas de ajuda sem fatos não são etapas do procedimento.':'');
  try{
   const result=await provider.chat.completions.create({
-   model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',temperature:0,max_tokens:maxTokens,response_format:format,
+   ...chatModelParameters(configuredChatModel(),maxTokens,0),response_format:format,
    messages:[
     {role:'system',content:indexed?recoverySystem:PROMPTS.groundingReview+(repairReason?' A tentativa anterior falhou na validação estrutural ('+repairReason+'). Revise novamente as mesmas unidades e evidências, sem presumir aprovação. Se o veredito for supported, inclua exatamente uma entrada para cada número de unidade, sem duplicações ou índices inventados. Confira o índice e a substring literal de cada referência; se não houver suporte, marque unsupported ou rejeite a resposta.':'')},
     {role:'user',content:JSON.stringify({question:question.slice(0,4000),...(conversationContext?{conversationContext:conversationContext.slice(0,6000)}:{}),...(selection?{proposedSelection:selection}:{}),units:units.map((unit,index)=>indexed?{key:'u'+(index+1),text:unit.text}:{unit:index+1,text:unit.text}),
@@ -255,8 +256,9 @@ export async function verifySourceAlignedProcedure(
   proposedVersionId:document.versionId,candidate,evidence:alternatives.map(source=>({title:source.title,versionId:source.versionId,
    version:source.versionNumber,completeDocument:source.completeDocument===true,text:source.content.slice(0,source.completeDocument?10000:1800)}))});
  try{
-  const result=await provider.chat.completions.create({model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',temperature:0,
-   max_tokens:Math.min(maxTokens,220),response_format:SOURCE_ALIGNED_REVIEW_FORMAT,messages:[{role:'system',content:system},{role:'user',content:data}]},
+  const result=await provider.chat.completions.create({
+   ...chatModelParameters(configuredChatModel(),Math.min(maxTokens,220),0),
+   response_format:SOURCE_ALIGNED_REVIEW_FORMAT,messages:[{role:'system',content:system},{role:'user',content:data}]},
    {timeout:timeoutMs,maxRetries:0,signal:AbortSignal.timeout(timeoutMs)});
   onUsage(result.usage);
   if(result.choices[0]?.finish_reason==='length'||result.choices[0]?.finish_reason==='content_filter')return rejected('model_interrupted','uncertain');
@@ -333,8 +335,9 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
   citedVersionIds:resolved.versionIds,...(requireComplete?{allFullDocumentsRead:fullEvidence,allFullDocumentsCited:fullCitations}:{}),
   units:resolved.plan.units,progress:resolved.plan.progress,previousProgress:previousProgress??null,nextProgress:nextProgress??null,evidence});
  try{
-  const response=await provider.chat.completions.create({model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',temperature:0,
-   max_tokens:Math.min(maxTokens,220+8*resolved.plan.units.length),response_format:format,messages:[{role:'system',content:system},{role:'user',content:data}]},
+  const response=await provider.chat.completions.create({
+   ...chatModelParameters(configuredChatModel(),Math.min(maxTokens,220+8*resolved.plan.units.length),0),
+   response_format:format,messages:[{role:'system',content:system},{role:'user',content:data}]},
    {timeout:timeoutMs,maxRetries:0,signal:AbortSignal.timeout(timeoutMs)});
   onUsage(response.usage);
   const choice=response.choices[0];

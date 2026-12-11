@@ -1,4 +1,5 @@
 import {PROMPTS} from './agent-prompts.js';
+import {chatModelParameters,configuredChatModel} from './llm.js';
 import type OpenAI from 'openai';
 import type {AgentBudget} from './agent-budget.js';
 
@@ -57,8 +58,9 @@ export async function reviewEntailment(provider:OpenAI,budget:AgentBudget,units:
  const system=PROMPTS.entailment;
  const data=JSON.stringify(units.map(u=>({key:'u'+u.unit,statement:u.statement,quotes:u.quotes,...(u.sourceContext?{sourceContext:u.sourceContext}:{})})));
  try{
-  const response=await provider.chat.completions.create({model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',temperature:0,
-   max_tokens:Math.min(turn.maxTokens,500),response_format:entailmentFormat(units),
+  const response=await provider.chat.completions.create({
+   ...chatModelParameters(configuredChatModel(),Math.min(turn.maxTokens,500),0),
+   response_format:entailmentFormat(units),
    messages:[{role:'system',content:system},{role:'user',content:data}]},
    {timeout:Math.min(turn.timeoutMs,10000),maxRetries:0,signal:AbortSignal.timeout(Math.min(turn.timeoutMs,10000))});
   const choice=response.choices[0];

@@ -1,3 +1,4 @@
+import {chatModelParameters,completionFailure,configuredChatModel} from './llm.js';
 import {PROMPTS} from './agent-prompts.js';
 import type OpenAI from 'openai';
 import type {HistoryMessage} from './conversation-memory.js';
@@ -14,15 +15,16 @@ export async function reviewDraftIntent(
 ):Promise<IntentDecision>{
  try{
   const completion=await provider.chat.completions.create({
-   model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',
-   temperature:0,max_tokens:150,response_format:{type:'json_object'},
+   ...chatModelParameters(configuredChatModel(),150,0),
+   response_format:{type:'json_object'},
    messages:[
     {role:'system',content:PROMPTS.editorialIntent},
     ...history.slice(-3).map(m=>({role:m.role,content:m.content.slice(0,1000)})),
     {role:'user',content:message.slice(0,4000)}
    ]
   },{timeout:timeoutMs,maxRetries:0,signal:AbortSignal.timeout(timeoutMs)});
-  const parsed=JSON.parse(completion.choices[0]?.message?.content??'{}') as {requested?:unknown};
+  if(completionFailure(completion.choices[0]))return {allowed:false,verified:false};
+  const parsed=JSON.parse(completion.choices[0]?.message?.content??'') as {requested?:unknown};
   return {allowed:parsed.requested===true,verified:true};
  }catch{
   return {allowed:false,verified:false};

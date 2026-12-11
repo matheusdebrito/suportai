@@ -1,5 +1,5 @@
 import {PROMPTS,PROMPT_CONTRACT_IDENTITY,buildAgentSystemMessage,buildInitialAgentMessages,withAuthorizedEvidenceCatalog} from './agent-prompts.js';
-import {client} from './llm.js';
+import {client,chatModelParameters,configuredChatModel} from './llm.js';
 import {randomUUID} from 'node:crypto';
 import {persistPreparedPreview,turnPreviewId,type PreparedPreview} from './pending-preview.js';
 import {query,transaction} from './db.js';
@@ -156,7 +156,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      reason='unsafe_answer';
    }else result={...result,sources:safeSources.filter((s):s is Source=>s!==null)};
    return ({
-   ...result,metrics:{...budget.metrics(reason),...plan.metrics(),promptContract:PROMPT_CONTRACT_IDENTITY,...(retrievalDiagnostics.length?{retrievalDiagnostics:[...retrievalDiagnostics]}:{}),verifierChecks,verifierRejections,verifierRepairs,sourceAlignedReviews,entailmentChecks,entailmentRejections,plannedResponses,plannedResponseRejections,plannedResponseAccepted,interpretedLookups,memoryProposalsDiscarded,completeProcedureVerified,recoverySearches,literalFallbacks,adaptiveRewrites,nonclaimsRemoved,unsupportedUnits,supportPreference:preference,
+   ...result,metrics:{...budget.metrics(reason),...plan.metrics(),promptContract:PROMPT_CONTRACT_IDENTITY,chatModel:configuredChatModel(),...(retrievalDiagnostics.length?{retrievalDiagnostics:[...retrievalDiagnostics]}:{}),verifierChecks,verifierRejections,verifierRepairs,sourceAlignedReviews,entailmentChecks,entailmentRejections,plannedResponses,plannedResponseRejections,plannedResponseAccepted,interpretedLookups,memoryProposalsDiscarded,completeProcedureVerified,recoverySearches,literalFallbacks,adaptiveRewrites,nonclaimsRemoved,unsupportedUnits,supportPreference:preference,
      ...(options.semanticTurnStatus?{semanticTurnStatus:options.semanticTurnStatus}:{}),...(semantic?{semanticRoute:semantic.route,semanticIntent:semantic.intent,semanticObservations:semantic.observations.length,semanticResponseGoal:responseGoalOf(semantic),...(semantic.subjectRelation?{semanticSubjectRelation:semantic.subjectRelation}:{})}:{}),
      selectionRequired,conflictRecoveries,clarificationChecks,
      knowledgeSelectionAttempts,knowledgeSelections,knowledgeSelectionRejections,knowledgeSelectionInvalidations,
@@ -376,9 +376,8 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    const promptCharacters=JSON.stringify(requestMessages).length;
    try {
      completion=await provider.chat.completions.create({
-       model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',messages:requestMessages,
-       tools:availableTools,tool_choice:toolChoice,...(planningAvailable?{parallel_tool_calls:false}:{}),temperature:AGENT_GENERATION_TEMPERATURE,
-       max_tokens:turnBudget.maxTokens
+       ...chatModelParameters(configuredChatModel(),turnBudget.maxTokens,AGENT_GENERATION_TEMPERATURE),messages:requestMessages,
+       tools:availableTools,tool_choice:toolChoice,...(planningAvailable?{parallel_tool_calls:false}:{})
      },{timeout:turnBudget.timeoutMs,maxRetries:0,signal:AbortSignal.timeout(turnBudget.timeoutMs)});
    }catch(error){
      const timeout=isDeadlineError(error);

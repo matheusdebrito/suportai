@@ -12,6 +12,39 @@ export type EmbeddingOutcome=
  {status:'disabled'}|
  {status:'failed';reason:'provider_error'|'invalid_response'};
 
+// The legacy model remains the default; GPT-6 Luna is opt-in through the
+// environment so a migration can be evaluated without a code revert.
+export const DEFAULT_CHAT_MODEL='gpt-4.1-mini';
+export function configuredChatModel(){return process.env.OPENAI_CHAT_MODEL||DEFAULT_CHAT_MODEL;}
+type ChatCreateParams=OpenAI.Chat.Completions.ChatCompletionCreateParams;
+// The pinned SDK predates the `none` effort accepted by the GPT-6 family.
+// Keep the cast local until a dependency review authorizes a wider SDK upgrade.
+const GPT6_REASONING_NONE='none' as unknown as ChatCreateParams['reasoning_effort'];
+export type ChatModelParameters=Pick<ChatCreateParams,
+ 'model'|'temperature'|'max_tokens'|'max_completion_tokens'|'reasoning_effort'>;
+export function chatModelParameters(model:string,maxOutputTokens:number,
+ temperature?:number):ChatModelParameters{
+ const gpt6=/^gpt-6(?:[.-]|$)/.test(model);
+ return {
+  model,
+  ...(gpt6
+   ? {reasoning_effort:GPT6_REASONING_NONE,max_completion_tokens:maxOutputTokens}
+   : {max_tokens:maxOutputTokens}),
+  ...(temperature===undefined?{}:{temperature})
+ };
+}
+export type CompletionFailure='model_interrupted'|'model_refusal'|'empty_response';
+/** Guard for non-tool JSON/review calls: a successful HTTP status is not a
+ * valid answer when the model returned no content or stopped on its limit. */
+export function completionFailure(choice:{finish_reason?:string|null;
+ message?:{content?:string|null;refusal?:unknown}}|undefined):CompletionFailure|null{
+ if(!choice)return 'empty_response';
+ if(choice.finish_reason==='length'||choice.finish_reason==='content_filter')return 'model_interrupted';
+ if(choice.message?.refusal)return 'model_refusal';
+ if(!String(choice.message?.content??'').trim())return 'empty_response';
+ return null;
+}
+
 // The PostgreSQL column is vector(1536); the provider request below pins the
 // same dimension. A different model must not silently reuse this index.
 export const EMBEDDING_DIMENSIONS=1536;
