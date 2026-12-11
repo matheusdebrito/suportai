@@ -3,6 +3,7 @@ import type OpenAI from 'openai';
 import type {AgentBudget} from './agent-budget.js';
 import type {Source} from './retrieval.js';
 import {hasSecrets,hasInfrastructureSecrets} from './knowledge.js';
+import {chatModelParameters,configuredChatModel} from './llm.js';
 import {unsupportedNetworkLiterals,unsupportedNumbers} from './answer-evidence.js';
 
 /** A shape/safety prefilter, not a semantic classifier. The separate model
@@ -29,8 +30,9 @@ export async function reviewDialogueReply(provider:OpenAI,budget:AgentBudget,kin
  const system=PROMPTS.dialogueReview;
  const data=JSON.stringify({kind,answer,context,evidence:sources.filter(s=>!s.historical).map(s=>({title:s.title,text:s.content.slice(0,1800)}))});
  try{
-  const response=await provider.chat.completions.create({model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',temperature:0,
-   max_tokens:Math.min(turn.maxTokens,150),response_format:DIALOGUE_REVIEW_FORMAT,
+  const response=await provider.chat.completions.create({
+   ...chatModelParameters(configuredChatModel(),Math.min(turn.maxTokens,150),0),
+   response_format:DIALOGUE_REVIEW_FORMAT,
    messages:[{role:'system',content:system},{role:'user',content:data}]},
    {timeout:turn.timeoutMs,maxRetries:0,signal:AbortSignal.timeout(turn.timeoutMs)});
   const choice=response.choices[0];
