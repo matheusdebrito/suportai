@@ -11,7 +11,10 @@ param(
     [switch]$SkipInstall,
     [switch]$DatabaseSmoke,
     [switch]$ConversationOnly,
-    [string]$BaselineReport
+    [string]$BaselineReport,
+    [string]$SpendMission,
+    [string]$SpendLimitNanoUsd,
+    [string]$SpendLedger
 )
 $ErrorActionPreference = 'Stop'
 # Native nonzero exit codes are handled explicitly, including on PowerShell 7.
@@ -22,6 +25,14 @@ if ($DatabaseSmoke -and ($ApproveExternalAI -or $ConversationOnly)) {
 }
 if (-not $ApproveExternalAI -and -not $DatabaseSmoke) {
     Write-Host 'A avaliacao usa fixtures sinteticas e uma chave de API com cobranca. Execute com -ApproveExternalAI se estiver autorizado.'
+    exit 2
+}
+if ([bool]$SpendMission -ne [bool]$SpendLimitNanoUsd) {
+    Write-Host 'Informe -SpendMission e -SpendLimitNanoUsd juntos.'
+    exit 2
+}
+if ($SpendLimitNanoUsd -and $SpendLimitNanoUsd -notmatch '^[0-9]+$') {
+    Write-Host '-SpendLimitNanoUsd deve ser um inteiro em nanodolares (1 USD = 1000000000).'
     exit 2
 }
 
@@ -169,6 +180,9 @@ try {
         $apiKey = $apiKey.Trim()
         Confirm-EvalModelAccess -Key $apiKey -Models @($summary.chatModel, $summary.embeddingModel)
         $summary.stages.apiPreflight = 0
+        if (-not $SpendMission) {
+            Write-Warning 'Guard financeiro desligado: informe -SpendMission e -SpendLimitNanoUsd para habilitar o teto acumulado.'
+        }
     }
 
     $runId = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $commit.Substring(0,7) + '-' + [guid]::NewGuid().ToString('N').Substring(0,8)
@@ -237,6 +251,20 @@ try {
         RAG_RERANK_SEMANTIC_MINIMUM = '0.56'
         RAG_RERANK_DIVERSITY_PENALTY = '0.18'
         RAG_RERANK_LEXICAL_MINIMUM = '0'
+    }
+    if (-not $DatabaseSmoke -and $SpendMission -and $SpendLimitNanoUsd) {
+        $spendLedgerPath = if ($SpendLedger) { $SpendLedger } else { Join-Path $reportDir 'eval-spend-ledger.json' }
+        & node --import tsx (Join-Path $root 'apps/api/src/eval-spend-cli.ts') --init-mission --mission $SpendMission --limit-nano $SpendLimitNanoUsd --ledger $spendLedgerPath | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Falha ao inicializar o ledger financeiro da avaliacao.' }
+        $settings.EVAL_SPEND_GUARD = 'true'
+        $settings.EVAL_SPEND_MISSION_ID = $SpendMission
+        $settings.EVAL_SPEND_LIMIT_NANO_USD = $SpendLimitNanoUsd
+        $settings.EVAL_SPEND_LEDGER = $spendLedgerPath
+        $summary.financial = [ordered]@{
+            mission = $SpendMission
+            limitNanoUsd = [int64]$SpendLimitNanoUsd
+            ledger = $(if ($SpendLedger) { 'external' } else { 'eval-spend-ledger.json' })
+        }
     }
     foreach ($name in $settings.Keys) { Set-EvalEnv $name $settings[$name] }
     Require-Success (Invoke-Logged $npm @('run','db:migrate') 'migrate.log') 'migrate'
