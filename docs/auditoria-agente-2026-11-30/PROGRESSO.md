@@ -53,6 +53,14 @@ CI 46549246558 em e8b69e3 aprovado: 481 testes, 475 pass, 6 opt-in skip, E2E 3/3
 
 Decisões documentais desta sessão: roadmap oficial mantém detalhes SA delegados (sem fila concorrente), PROGRESSO é estado único; histórico preservado com aviso; H-T020 explicitamente reaberta conforme revisão de 26/11; procedimento de testes incrementais prevalece sobre instrução histórica de testar no final. Limite de duas tentativas sem evidência nova é convenção de desenvolvimento; não altera orçamento do produto.
 
+## Correção determinística — ficha de acesso no caminho planejado (11/12/2026)
+
+- **Sintoma reproduzido:** em "preciso gerar um voucher wifi", o turno terminou em "Não consegui concluir uma orientação validada nesta consulta", sem fonte, embora o artigo publicado `Gerar voucher wifi` tenha sido recuperado (`retrievalDiagnostics` híbrido, 1 resultado) e o usuário tivesse leitura no espaço restrito.
+- **Primeira causa:** o artigo é uma ficha de acesso (IP/login/senha, sem etapas). Em `agent.ts`, o caminho HTTP planejado (`requirePlannedReply`) excluía `accessNoteGroundingFallback`; duas propostas foram rejeitadas localmente (`invalid_question` e `unsupported_literal`, `verifierChecks=0`) e `fallbackReply` caiu na mensagem genérica.
+- **Mudança:** `tryFallback` do caminho semântico tenta o fallback determinístico de ficha de acesso antes do guard de rejeição, usando `contextualQuery` e, se necessário, `fallbackQuery`. O auto-guard existente permanece: catálogo inteiro access-only, mesmo IP, sem histórico/conflito, sem expor login/senha, sem inventar etapas.
+- **Evidência determinística:** `response-planning-integration.test.ts` cobre plano rejeitado + catálogo access-only (endereço + lacuna, `literalFallbacks=1`, excerpt só do IP). Suíte local com `NODE_ENV=test` e `DATABASE_URL` do Compose: 490 testes, 472 aprovados, 8 skips opt-in, 10 falhas exclusivamente de ambiente Windows (7 socket Unix do parser PDF e 3 de scripts Bash); `npm run typecheck` aprovado. CI do candidato será conferido após o push.
+- **Limites:** não conclui SA02.2/SA00.5 nem homologação real; o artigo `Gerar voucher wifi` continua sem as etapas do procedimento, o que precisa ser corrigido no conhecimento publicado. Nenhuma migration, dependência, chamada paga adicional, merge ou deploy.
+
 ## Evidência de entrega SA01.1 / SA02.1 / SA03.1
 
 - Baseline e8b69e3: 481 testes, 475 aprovados, 6 opt-in, 0 falhas; E2E 3/3.

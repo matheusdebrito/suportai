@@ -188,6 +188,13 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    const all=[...sources,...historicalSources];
    const available=selection?.versionIds.length?all.filter(source=>source.historical||selection!.versionIds.includes(source.versionId)):all;
    if(semantic&&provider){
+     // A rejected plan cannot turn an access-only catalog into a procedure.
+     // The server-authored address reply is safer and more useful than a dead
+     // end, and still refuses to expose login, password or invented steps.
+     const accessOnly=!pendingActions.length&&!plan.metrics().conflicts&&
+       (accessNoteGroundingFallback(contextualQuery,available,preference==='complete')??
+        (contextualQuery===fallbackQuery?null:accessNoteGroundingFallback(fallbackQuery,available,preference==='complete')));
+     if(accessOnly){literalFallbacks++;fallbackReason=reason;return done({...accessOnly,pendingActions},'answered');}
      // Never replace a semantic rejection/conflict with a lexical guess.
      const deterministicReasons=['provider_failure','model_timeout','model_interrupted','provider_error','provider_incompatible','invalid_json','schema_invalid','claim_shape'];
      if(focused)deterministicReasons.push('invalid_reference','missing_reference');

@@ -370,3 +370,20 @@ test('repair can preserve a useful supported unit and disclose the missing cover
  assert.equal(out.metrics?.completeProcedureVerified,false);assert.match(out.answer,/Confira a luz de estado/);
  assert.match(out.answer,/limita à parte documentada/);assert.doesNotMatch(out.answer,/reinicie/);
 });
+test('rejected planned proposals on an access-only catalog return the documented address instead of a dead end',async()=>{
+ const doc=source('Gerar voucher wifi','IP: 192.0.2.53\nlogin: conta-fixture\nsenha: valor-fixture');
+ const calls:any[]=[];
+ const out=await respond(actor,randomUUID(),'preciso gerar um voucher wifi',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Gerar voucher Wi-Fi',coverage:'sufficient',progress:null,units:[
+   {kind:'question',text:'Qual equipamento você usa?',refs:[]},
+   {kind:'current',text:'IP: 192.0.2.53',refs:[catalog(req)[0].spans[0].id]}]}),
+  req=>plan('Acesse o painel do roteador em 192.0.2.53.',[catalog(req)[0].spans[0].id])
+ ],calls),async()=>[doc],{semantic:decision({query:'gerar voucher wifi',mode:'adaptive'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.plannedResponseAccepted,0);
+ assert.equal(out.metrics?.stopReason,'answered');
+ assert.equal(out.metrics?.literalFallbacks,1);
+ assert.match(out.answer,/192\.0\.2\.53/);
+ assert.match(out.answer,/não descreve as etapas/);
+ assert.deepEqual(out.sources[0]?.excerpts,['IP: 192.0.2.53']);
+ assert.doesNotMatch(out.answer,/conta-fixture|valor-fixture/);
+});
