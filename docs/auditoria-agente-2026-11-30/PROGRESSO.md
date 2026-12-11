@@ -143,3 +143,11 @@ Decisões documentais desta sessão: roadmap oficial mantém detalhes SA delegad
 - **Documentação:** `docs/avaliacao-financeira.md`, com configuração, CLI, tarifas, semântica de reserva/reconciliação e limites; link no protocolo de avaliação.
 - **Evidência:** `npm run typecheck` e `npm run build` aprovados; `eval-spend-ledger.test.ts` 12/12; foco `llm`/agente/integração 158/158 em PostgreSQL 17 descartável; suíte completa 537 testes, 520 aprovados, 6 skips e 11 falhas (10 exclusivamente de ambiente Windows e 1 flake concorrente do `integration.test.ts` por título semelhante criado por outro teste no mesmo banco; o arquivo isolado passa). CI do PR pendente.
 - **Limites:** guard opt-in; tarifas verificadas em 01/12/2026; nenhuma chamada paga; o default do modelo continua `gpt-4.1-mini`; o A/B real de três rodadas continua exigindo autorização de custo.
+
+## Fechamento guiado e vínculo de progresso — PR #88 (11/12/2026)
+
+- **Branch:** `feat/guided-progress-contract`, base `main`. Extrai do #85 a regra determinística de fechamento guiado e vínculo de progresso, sem troca de modelo ou de prompts.
+- **Mudança:** `resolveResponsePlanDetailed` aceita `{guided, progressRequired}`. Um plano guiado suficiente sem pergunta final recebe a pergunta neutra "Conseguiu concluir esta etapa?"; uma pergunta final malformada (curta/longa, `;`/`!`, mais de um `?`, sem `?` final) é substituída pela neutra; um `progress.next` ausente ou inválido é reconstruído com as unidades atuais e a pergunta final. A revisão independente continua obrigatória: nada é aprovado automaticamente.
+- **Integração:** `agent.ts` passa as opções nos dois pontos de resolução (inicial e após leitura integral); a fixture de `investigation-chat.test.ts` foi atualizada para revisar todas as unidades do plano guiado (u1/u2).
+- **Evidência:** `npm run typecheck` e `npm run build` aprovados; suíte completa em PostgreSQL 17 descartável: 539 testes, 523 aprovados, 6 skips e 10 falhas exclusivamente de ambiente Windows (sockets Unix/Bash). CI do PR pendente.
+- **Limites:** sem mudança de modelo, prompt, thresholds, ACL, RAG, embeddings, schema ou dependência; sem chamadas pagas. A A/B real de três rodadas continua pendente de autorização.

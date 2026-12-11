@@ -103,8 +103,20 @@ export type ResolvedResponsePlan={plan:ResponsePlan;answer:string;units:{text:st
 export type PlanFailure='invalid_plan_shape'|'invalid_plan_unit'|'invalid_question'|'invalid_reference'|'missing_reference'|'fabricated_citation'|'answer_limit'|'no_supported_claim'|'injected_directive';
 export type ReferenceIssue='unknown_id'|'unavailable_id'|'duplicate_id'|'too_many_refs'|'invalid_id_type'|'question_has_refs';
 export type PlanResolution={ok:true;value:ResolvedResponsePlan;memoryIssue?:'malformed_progress'}|{ok:false;reason:PlanFailure;unit?:number;referenceIssue?:ReferenceIssue};
+/** Guided plans must bind the pending result question to a progress step. */
+export type PlanResolutionOptions={guided?:boolean;progressRequired?:boolean};
+/** A progress binding is only usable when it points at the final question and
+ * at documented action units before it. An unusable binding is metadata, not
+ * content: the server replaces it instead of losing the guided thread. */
+function validNextStep(next:{instructionUnits:number[];questionUnit:number}|null|undefined,units:PlannedUnit[]):boolean{
+ if(!next)return false;
+ if(next.questionUnit!==units.length||units[next.questionUnit-1]?.kind!=='question')return false;
+ if(!Array.isArray(next.instructionUnits)||!next.instructionUnits.length)return false;
+ return next.instructionUnits.every(index=>Number.isInteger(index)&&index>=1&&index<next.questionUnit&&
+  ['current','instruction'].includes(units[index-1]?.kind??''));
+}
 /** Validate structure, not meaning. Quarantine optional memory metadata. */
-export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapshot):PlanResolution{
+export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapshot,options:PlanResolutionOptions={}):PlanResolution{
  const fail=(reason:PlanFailure,unit?:number,referenceIssue?:ReferenceIssue):PlanResolution=>({ok:false,reason,...(unit===undefined?{}:{unit}),...(referenceIssue?{referenceIssue}:{})});
  if(!exact(raw,['operation','coverage','units','progress'])||typeof raw.operation!=='string'||
     !['sufficient','partial'].includes(raw.coverage as string)||!Array.isArray(raw.units))return fail('invalid_plan_shape');
@@ -114,7 +126,8 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
  if(raw.units.length<1||raw.units.length>MAX_PLAN_UNITS)return fail('answer_limit');
  const parsedProgress=parseProgressProposal(raw.progress);
  const units:PlannedUnit[]=[],claims:GroundingClaim[]=[],offsets:ResolvedResponsePlan['units']=[];
- const versions=new Set<string>();let answer='',questions=0,facts=0;
+ const versions=new Set<string>();let answer='',questions=0,facts=0,questionUnit=0;
+ const unitKinds:UnitKind[]=[];
  for(const [i,item] of raw.units.entries()){
   if(!exact(item,['kind','text','refs'])||!kinds.includes(item.kind as UnitKind)||typeof item.text!=='string'||!Array.isArray(item.refs))return fail('invalid_plan_unit',i+1);
   let text=item.text.trim();
@@ -130,7 +143,15 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
   if(literal&&item.refs.length!==1)return fail('invalid_plan_unit',i+1);
   if(kind==='question'){
    if(item.refs.length)return fail('invalid_question',i+1,'question_has_refs');
-   if(++questions>1||i!==raw.units.length-1||(!neutralQuestionCandidate(text)&&!safeProgressQuestion(text)))return fail('invalid_question',i+1);
+   if(++questions>1||i!==raw.units.length-1)return fail('invalid_question',i+1);
+   if(!neutralQuestionCandidate(text)&&!safeProgressQuestion(text)){
+    const shapeInvalid=text.length<8||text.length>300||/[;!]/.test(text)||(text.match(/\?/g)?.length??0)!==1||!text.endsWith('?');
+    // Only a malformed trailing question is replaced by the neutral closing
+    // question; a question rejected for secrets or commands keeps blocking.
+    if(!shapeInvalid)return fail('invalid_question',i+1);
+    text='Conseguiu concluir esta etapa?';
+   }
+   questionUnit=i+1;
   }else{
    if(!item.refs.length)return fail('missing_reference',i+1);
    facts++;
@@ -154,16 +175,35 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
    }
   }
   const unit={kind,text,refs:item.refs as string[]};
-  units.push(unit);claims.push({unit:i+1,kind:literal||kind==='instruction'?'current':kind,refs});
+  units.push(unit);unitKinds.push(kind);claims.push({unit:i+1,kind:literal||kind==='instruction'?'current':kind,refs});
   answer+=(i?'\n':'')+unit.text;offsets.push({text:unit.text,end:answer.length});
  }
  if(!facts)return fail('no_supported_claim');
+ // Guided service must close with a result question. When the generator omits
+ // it, the server supplies a neutral closing question and lets the independent
+ // reviewer judge the whole plan; rejecting twice only produced abstention.
+ if(options.progressRequired&&!questionUnit&&unitKinds.some(kind=>kind==='current'||kind==='instruction')){
+  const closing='Conseguiu concluir esta etapa?';
+  units.push({kind:'question',text:closing,refs:[]});
+  claims.push({unit:units.length,kind:'question',refs:[]});
+  unitKinds.push('question');
+  answer+=(answer?'\n':'')+closing;offsets.push({text:closing,end:answer.length});
+  questionUnit=units.length;
+ }
+ // When the generator emits the question without the progress binding, the
+ // server completes the metadata it omitted: the binding is still validated
+ // structurally and judged by the independent reviewer.
+ let progressValue=parsedProgress??null;
+ if(options.guided&&questionUnit&&facts>0&&!validNextStep(progressValue?.next,units)){
+  const instructionUnits=unitKinds.map((kind,index)=>['current','instruction'].includes(kind)?index+1:0).filter(index=>index>0);
+  if(instructionUnits.length)progressValue={previousResult:progressValue?.previousResult??null,next:{instructionUnits,questionUnit}};
+ }
  if(answer.length>3500||versions.size>4)return fail('answer_limit');
- return {ok:true,value:{plan:{operation,coverage:raw.coverage as ResponsePlan['coverage'],units,progress:parsedProgress??null},answer,units:offsets,claims,versionIds:[...versions]},
-  ...(parsedProgress===undefined?{memoryIssue:'malformed_progress' as const}:{})};
+ return {ok:true,value:{plan:{operation,coverage:raw.coverage as ResponsePlan['coverage'],units,progress:progressValue},answer,units:offsets,claims,versionIds:[...versions]},
+  ...(parsedProgress===undefined&&!progressValue?{memoryIssue:'malformed_progress' as const}:{})};
 }
-export function resolveResponsePlan(raw:unknown,snapshot:EvidenceSnapshot):ResolvedResponsePlan|null{
- const result=resolveResponsePlanDetailed(raw,snapshot);
+export function resolveResponsePlan(raw:unknown,snapshot:EvidenceSnapshot,options:PlanResolutionOptions={}):ResolvedResponsePlan|null{
+ const result=resolveResponsePlanDetailed(raw,snapshot,options);
  return result.ok?result.value:null;
 }
 

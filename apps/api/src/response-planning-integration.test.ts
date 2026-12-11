@@ -387,3 +387,14 @@ test('rejected planned proposals on an access-only catalog return the documented
  assert.deepEqual(out.sources[0]?.excerpts,['IP: 192.0.2.53']);
  assert.doesNotMatch(out.answer,/conta-fixture|valor-fixture/);
 });
+
+test('a guided plan without a closing question receives a neutral question and persists progress',async()=>{
+ const doc=source('Inspecao','Confira a luz de estado.');
+ const out=await respond(actor,randomUUID(),'Como inspeciono?',[],scripted([
+  req=>plan('Confira a luz de estado.',[catalog(req)[0].spans[0].id]),
+  req=>review(req)
+ ]),async()=>[doc],{semantic:decision({mode:'guided'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.match(out.answer,/Conseguiu concluir esta etapa\?/);
+ assert.equal(out.progress?.pending?.question,'Conseguiu concluir esta etapa?');
+ assert.equal(out.metrics?.plannedResponseAccepted,1);
+});
