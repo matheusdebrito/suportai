@@ -61,6 +61,15 @@ Decisões documentais desta sessão: roadmap oficial mantém detalhes SA delegad
 - **Evidência determinística:** `response-planning-integration.test.ts` cobre plano rejeitado + catálogo access-only (endereço + lacuna, `literalFallbacks=1`, excerpt só do IP). Suíte local com `NODE_ENV=test` e `DATABASE_URL` do Compose: 490 testes, 472 aprovados, 8 skips opt-in, 10 falhas exclusivamente de ambiente Windows (7 socket Unix do parser PDF e 3 de scripts Bash); `npm run typecheck` aprovado. CI do candidato será conferido após o push.
 - **Limites:** não conclui SA02.2/SA00.5 nem homologação real; o artigo `Gerar voucher wifi` continua sem as etapas do procedimento, o que precisa ser corrigido no conhecimento publicado. Nenhuma migration, dependência, chamada paga adicional, merge ou deploy.
 
+## Página administrativa de usuários e departamentos (11/12/2026)
+
+- **Entrega:** branch `feat/admin-users-page`, empilhada sobre `natural-support-responses` (PR #84). Separação de escopo para não misturar a correção de resposta com a reformulação administrativa.
+- **Backend:** `GET /admin/users` aceita `query`, `role`, `page` e `pageSize` (1–100; UI 10/25/50/100), com total e ordem estável por e-mail; novo `GET /admin/users/:id/permissions` retorna o grant bruto e o `effective` por espaço/perfil do alvo. Sem migration.
+- **Frontend:** página extraída para `apps/web/src/users-page.tsx` (tabela compacta, busca com debounce, filtro de perfil, paginação, ações no menu `⋯`, diálogos de novo usuário/código temporário/perfil/departamentos/permissões). `departments-settings.tsx` redesigna a lista da aba Configurações com paginação no cliente e menu de ações; `ui.tsx` encapsula Radix Dialog/DropdownMenu já presente no `package.json`; CSS escopado em `styles.css`.
+- **Permissões:** o diálogo mostra o modo atual por espaço — compartilhado inicia em "Leitura automática"; restrito inicia em "Sem acesso" — e salva apenas as linhas alteradas. O aviso de encerramento de sessões permanece explícito.
+- **Evidência determinística:** `integration.test.ts` cobre paginação/ordenação/busca/filtro/limites/403 e o endpoint de permissões (compartilhado, restrito e aprovação); executado em PostgreSQL 17 descartável com pgvector (container local na porta 55434), 1/1 aprovado. E2E em banco descartável e IA externa desabilitada: 4/4 aprovados (fluxo completo, editorial com worker real, responsivo e paginação/ações). `npm run typecheck` e `npm run build -w @suportai/web` aprovados. CI pendente de push.
+- **Limites:** não há exclusão de usuários; alterações de departamento/permissão invalidam as sessões do alvo (avisado no diálogo); o novo E2E cria 11 contas no banco descartável; nenhuma migração, dependência nova, chamada paga, merge ou deploy.
+
 ## Evidência de entrega SA01.1 / SA02.1 / SA03.1
 
 - Baseline e8b69e3: 481 testes, 475 aprovados, 6 opt-in, 0 falhas; E2E 3/3.

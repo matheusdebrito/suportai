@@ -1,7 +1,12 @@
 import React,{useEffect,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {BrainCircuit,MessageCircle,BookOpen,ShieldCheck,Users,Send,Plus,LogOut,FileUp,Check,RotateCcw,LoaderCircle,ThumbsUp,ThumbsDown,Trash2,Menu,X,Settings,Search} from 'lucide-react';
+import {BrainCircuit,MessageCircle,BookOpen,ShieldCheck,Users,Send,Plus,LogOut,FileUp,Check,RotateCcw,LoaderCircle,ThumbsUp,ThumbsDown,Trash2,Menu,X,Settings} from 'lucide-react';
 import './styles.css';
+import {api} from './api';
+import type {RequestError} from './api';
+import type {Department,Space} from './types';
+import {UsersPage} from './users-page';
+import {DepartmentsSettings} from './departments-settings';
 type User={id:string;email:string;role:'ADMIN'|'APPROVER'|'USER';mustChangePassword:boolean};
 type Operations={
  observedAt:string;externalAiEnabled:boolean;
@@ -10,15 +15,11 @@ type Operations={
  conversation:{answers_7d:number;questions_7d:number};
  feedback:{good_7d:number;bad_7d:number};
 };
-type Space={id:string;name:string;visibility:string;can_read:boolean;can_edit:boolean;can_approve:boolean};
-type Department={id:string;name:string;active:boolean;members:number};
-type AdminUser={id:string;email:string;role:string;active:boolean;department_ids:string[]};
 type Doc={id:string;title:string;kind:string;space_name:string};
 type Message={id?:string;role:'user'|'assistant';content:string;sources?:{documentId:string;versionId:string;versionNumber?:number;title:string;historical?:boolean;excerpts?:string[]}[];feedback_rating?:'GOOD'|'BAD'|null;feedback_comment?:string|null};
 type Pending={id:string;title:string;content:string;spaceName?:string;documentId?:string;beforeContent?:string};
 type TurnRequest={conversationId:string;key:string;message:string};
 type TurnReply={id:string;answer:string;sources:Message['sources'];pendingActions:Pending[];idempotent?:boolean;previewRecovery?:'recovered'|'unavailable_or_unlinked'};
-type RequestError=Error&{status?:number;retryAfter?:string|null;code?:string};
 // getRandomValues also works on internal HTTP origins without randomUUID.
 function turnKey():string{
  const bytes=crypto.getRandomValues(new Uint8Array(16));
@@ -47,19 +48,6 @@ function textDiff(before:string,after:string){
  const newText=b.slice(prefix,b.length-suffix).join('\n');
  return {removed:oldText.slice(0,4000),added:newText.slice(0,4000),unchanged:oldText===newText};
 }
-async function api<T=any>(path:string,init:RequestInit={}):Promise<T> {
- const headers=new Headers(init.headers);
- // Empty POSTs (logout, new conversation, submit for review) must have no
- // JSON content type, otherwise Fastify rejects an absent request body.
- if(typeof init.body==='string'&&!headers.has('Content-Type'))
-   headers.set('Content-Type','application/json');
- const response=await fetch(path,{...init,credentials:'include',headers});
- const result=await response.json().catch(()=>({error:'Resposta inválida do servidor'}));
- if(!response.ok) throw Object.assign(new Error(result.error||'Falha na operação'),
-   {status:response.status,retryAfter:response.headers.get('Retry-After'),code:typeof result.code==='string'?result.code:undefined,
-    matches:Array.isArray(result.matches)?result.matches:undefined});
- return result;
-}
 function App(){
  const [user,setUser]=useState<User|null>(null);
  const [loading,setLoading]=useState(true);
@@ -70,7 +58,6 @@ function App(){
  const [newPassword,setNewPassword]=useState('');
  const [tab,setTab]=useState<'chat'|'knowledge'|'reviews'|'admin'|'settings'>('chat');
  const [sidebarOpen,setSidebarOpen]=useState(false);
- const [userSearch,setUserSearch]=useState('');
  const [spaces,setSpaces]=useState<Space[]>([]);
  const [docs,setDocs]=useState<Doc[]>([]);
  const [messages,setMessages]=useState<Message[]>([]);
@@ -100,14 +87,8 @@ function App(){
  const [correctionOf,setCorrectionOf]=useState<string|null>(null);
  const [reviewDecision,setReviewDecision]=useState<{id:string;action:'reject'|'request-changes'}|null>(null);
  const [reviewNote,setReviewNote]=useState('');
- const [users,setUsers]=useState<AdminUser[]>([]);
  const [departments,setDepartments]=useState<Department[]>([]);
- const [departmentName,setDepartmentName]=useState('');
- const [editingDepartment,setEditingDepartment]=useState<{id:string;name:string}|null>(null);
  const [operations,setOperations]=useState<Operations|null>(null);
- const [newEmail,setNewEmail]=useState('');
- const [newRole,setNewRole]=useState<'USER'|'APPROVER'|'ADMIN'>('USER');
- const [temporary,setTemporary]=useState('');
  useEffect(()=>{if(!sidebarOpen)return;const close=(event:KeyboardEvent)=>{if(event.key==='Escape')setSidebarOpen(false);};window.addEventListener('keydown',close);return()=>window.removeEventListener('keydown',close);},[sidebarOpen]);
  useEffect(()=>{api<User>('/auth/me').then(setUser).catch(()=>{}).finally(()=>setLoading(false));},[]);
  useEffect(()=>{setUnconfirmedTurn(null);if(!user||user.mustChangePassword)return;void refresh().catch(failed);void refreshConversations().catch(failed);},[user]);
@@ -119,11 +100,11 @@ function App(){
    setReview(reviews.reviews);setArchived(hidden.documents);
   }
   if(user?.role==='ADMIN'){
-   const [accounts,health,departmentsResponse]=await Promise.all([
-     api<{users:AdminUser[]}>('/admin/users'),api<Operations>('/admin/operations'),
+   const [health,departmentsResponse]=await Promise.all([
+     api<Operations>('/admin/operations'),
      api<{departments:Department[]}>('/admin/departments')
    ]);
-   setUsers(accounts.users);setOperations(health);setDepartments(departmentsResponse.departments);
+   setOperations(health);setDepartments(departmentsResponse.departments);
   }
  }
  function failed(e:unknown){setError(e instanceof Error?e.message:'Falha desconhecida');}
@@ -156,30 +137,6 @@ function App(){
    }catch(error){failed(error);}
  }
 
- async function createDepartment(event:React.FormEvent){
-   event.preventDefault();setError('');
-   try{
-     await api('/admin/departments',{method:'POST',body:JSON.stringify({name:departmentName})});
-     setDepartmentName('');await refresh();
-   }catch(error){failed(error);}
- }
- async function updateDepartment(id:string,updates:{name?:string;active?:boolean}){
-   setError('');
-   try{
-     await api('/admin/departments/'+id,{method:'PATCH',body:JSON.stringify(updates)});
-     setEditingDepartment(null);await refresh();
-   }catch(error){failed(error);}
- }
- async function assignDepartments(userId:string,departmentIds:string[]){
-   setError('');
-   try{
-     await api('/admin/users/'+userId+'/departments',{
-       method:'PUT',body:JSON.stringify({departmentIds})
-     });
-     await refresh();
-     if(userId===user?.id){setUser(null);setError('Sua sessão foi encerrada após a alteração de departamentos. Entre novamente.');}
-   }catch(error){failed(error);}
- }
  async function refreshConversations(){
   const result=await api<{conversations:Conversation[]}>('/conversations');
   setConversations(result.conversations);
@@ -380,22 +337,6 @@ function App(){
   setSelectedDoc(await api(`/knowledge/documents/${documentId}/versions/${versionId}`));
   setTab('knowledge');
  }catch(e){failed(e);}}
- async function createUser(e:React.FormEvent){e.preventDefault();setError('');try{
-  const r=await api<{resetToken:string}>('/admin/users',{method:'POST',body:JSON.stringify({email:newEmail,role:newRole})});
-  setTemporary(r.resetToken);setNewEmail('');await refresh();
- }catch(e){failed(e);}}
- async function resetUser(id:string){try{const r=await api<{resetToken:string}>(`/admin/users/${id}/reset-password`,{method:'POST'});setTemporary(r.resetToken);}catch(e){failed(e);}}
- async function updateUser(id:string,update:{active?:boolean;role?:'USER'|'APPROVER'|'ADMIN'}){
-  setError('');
-  try{
-   await api(`/admin/users/${id}`,{method:'PATCH',body:JSON.stringify(update)});
-   await refresh();
-  }catch(e){failed(e);}
- }
- async function grant(userId:string,space:string,mode:string){try{
-  await api(`/admin/spaces/${space}/grants`,{method:'POST',body:JSON.stringify({userId,read:mode!=='NONE',edit:mode==='EDIT'||mode==='APPROVE',approve:mode==='APPROVE'})});
-  await refresh();
- }catch(e){failed(e);}}
  if(loading)return <div className="center"><LoaderCircle className="spin"/> Carregando...</div>;
  if(!user)return <main className="login-page"><div className="login-card"><div className="logo"><BrainCircuit/> SuportAI</div><h1>Seu conhecimento, mais acessível.</h1><p>Assistente inteligente para o dia a dia da TI.</p>{showReset?<form onSubmit={changePassword}><label>Código temporário<input value={resetToken} onChange={e=>setResetToken(e.target.value)} required/></label><label>Nova senha (12+ caracteres)<input type="password" minLength={12} value={newPassword} onChange={e=>setNewPassword(e.target.value)} required/></label><button>Ativar minha conta / trocar senha</button></form>:<form onSubmit={login}><label>E-mail<input type="email" required value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Senha<input type="password" required value={password} onChange={e=>setPassword(e.target.value)}/></label><button>Entrar</button></form>}<button className="secondary" style={{width:'100%',marginTop:12}} onClick={()=>{setShowReset(!showReset);setError('');}}>{showReset?'Voltar ao login':'Tenho um código temporário'}</button><p className="hint">Contas são criadas pelo administrador.</p>{error&&<p className="error" role="alert">{error}</p>}</div></main>;
  if(user.mustChangePassword)return <main className="login-page"><div className="login-card"><h2>Troca de senha obrigatória</h2><p>Utilize o código temporário fornecido pelo administrador.</p><form onSubmit={changePassword}><label>Código temporário<input value={resetToken} onChange={e=>setResetToken(e.target.value)} required/></label><label>Nova senha (12+ caracteres)<input type="password" minLength={12} value={newPassword} onChange={e=>setNewPassword(e.target.value)} required/></label><button>Alterar senha</button></form>{error&&<p className="error">{error}</p>}</div></main>;
@@ -484,34 +425,8 @@ function App(){
   <button className="secondary" onClick={()=>void restoreDoc(item.id)}>Restaurar versão publicada</button>
  </div>)}
  </section>}
- {tab==='admin'&&user.role==='ADMIN'&&<div className="columns user-management"><section className="panel"><h2>Cadastrar colaborador</h2><form onSubmit={createUser}><label>E-mail<input required type="email" value={newEmail} onChange={e=>setNewEmail(e.target.value)}/></label><label>Perfil<select value={newRole} onChange={e=>setNewRole(e.target.value as typeof newRole)}><option value="USER">Colaborador</option><option value="APPROVER">Aprovador de conhecimento</option><option value="ADMIN">Administrador</option></select></label><button>Criar usuário</button></form>{temporary&&<div className="pending"><strong>Código temporário (visível apenas agora)</strong><code>{temporary}</code><p className="hint">Entregue ao usuário por canal seguro. Válido por 15 minutos.</p><button className="secondary" onClick={()=>{void navigator.clipboard.writeText(temporary);}}>Copiar</button></div>}</section><section className="panel users-list"><h2>Usuários</h2><label className="user-search"><Search size={16}/> Buscar usuário<input type="search" placeholder="Buscar por e-mail ou perfil" value={userSearch} onChange={e=>setUserSearch(e.target.value)}/></label>{users.filter(u=>(u.email+" "+u.role).toLowerCase().includes(userSearch.trim().toLowerCase())).length===0&&<p className="hint">Nenhum usuário encontrado.</p>}{users.filter(u=>(u.email+" "+u.role).toLowerCase().includes(userSearch.trim().toLowerCase())).map(u=><div className="item user-item" key={u.id}><span>{u.email}<small>{u.active?'Ativo':'Inativo'} · {u.role}</small></span><button className="secondary" onClick={()=>resetUser(u.id)} disabled={u.id===user.id}><RotateCcw size={14}/> Redefinir</button><select aria-label={'Perfil de '+u.email} value={u.role} disabled={u.id===user.id} onChange={e=>void updateUser(u.id,{role:e.target.value as 'USER'|'APPROVER'|'ADMIN'})}><option value="USER">Colaborador</option><option value="APPROVER">Aprovador</option><option value="ADMIN">Administrador</option></select><button className="secondary" disabled={u.id===user.id} onClick={()=>{if(u.active&&!window.confirm('Desativar '+u.email+' e invalidar as sessões existentes?'))return;void updateUser(u.id,{active:!u.active});}}>{u.active?'Desativar':'Ativar'}</button><label>Departamentos (Ctrl/Shift para múltiplos)
- <select multiple size={Math.min(4,Math.max(2,departments.filter(d=>d.active).length))}
-   aria-label={'Departamentos de '+u.email} value={u.department_ids||[]}
-   onChange={e=>void assignDepartments(u.id,Array.from(e.currentTarget.selectedOptions).map(option=>option.value))}>
-   {departments.filter(d=>d.active||(u.department_ids||[]).includes(d.id))
-     .map(d=><option key={d.id} value={d.id}>{d.name}{d.active?'':' (inativo)'}</option>)}
- </select></label>
- <select aria-label={'Conceder acesso a '+u.email} defaultValue="" onChange={e=>{if(e.target.value){const [space,mode]=e.target.value.split('|');void grant(u.id,space,mode);}e.target.value='';}}><option value="">Alterar permissões do conhecimento...</option>{spaces.flatMap(s=>([['READ','Somente leitura'],['EDIT','Leitura e edição'],['APPROVE','Leitura, edição e aprovação'],['NONE','Revogar acesso']] as const).map(([mode,label])=><option key={s.id+mode} value={s.id+'|'+mode}>{s.name} — {label}</option>))}</select></div>)}</section></div>}
- {tab==='settings'&&user.role==='ADMIN'&&<div className="columns"><section className="panel"><h2>Departamentos</h2>
- <p className="hint">O vínculo com um departamento não concede acesso a conteúdo restrito.</p>
- <form onSubmit={createDepartment}><label>Nome do departamento
- <input minLength={3} maxLength={80} required value={departmentName}
-   onChange={e=>setDepartmentName(e.target.value)}/></label><button>Criar departamento</button></form>
- {departments.map(d=><div className="item" key={d.id}>
-   {editingDepartment?.id===d.id?
-     <form onSubmit={e=>{e.preventDefault();void updateDepartment(d.id,{name:editingDepartment.name});}}>
-       <input aria-label={'Renomear departamento '+d.name} required minLength={3} maxLength={80}
-         value={editingDepartment.name}
-         onChange={e=>setEditingDepartment({id:d.id,name:e.target.value})}/>
-       <button>Salvar</button><button type="button" className="secondary" onClick={()=>setEditingDepartment(null)}>Cancelar</button>
-     </form>:
-     <span>{d.name}<small>{d.members} colaborador(es) · {d.active?'Ativo':'Inativo'}</small></span>}
-   <button className="secondary" type="button" onClick={()=>setEditingDepartment({id:d.id,name:d.name})}>Editar</button>
-   <button className="secondary" type="button" onClick={()=>void updateDepartment(d.id,{active:!d.active})}>
-     {d.active?'Desativar':'Ativar'}
-   </button>
- </div>)}
- </section><section className="panel"><div className="drafts-header"><h2>Operação do SuportAI</h2><button className="secondary" onClick={()=>void refresh().catch(failed)}><RotateCcw size={14}/> Atualizar</button></div>
+ {tab==='admin'&&user.role==='ADMIN'&&<UsersPage departments={departments} currentUserId={user.id} onError={failed} onSessionEnded={message=>{setUser(null);setError(message);}}/>}
+ {tab==='settings'&&user.role==='ADMIN'&&<div className="columns"><DepartmentsSettings departments={departments} onChanged={setDepartments} onError={failed}/><section className="panel"><div className="drafts-header"><h2>Operação do SuportAI</h2><button className="secondary" onClick={()=>void refresh().catch(failed)}><RotateCcw size={14}/> Atualizar</button></div>
  {operations?<><div className="ops-grid">
   <div><strong>{operations.knowledge.published}</strong><small>Documentos publicados</small></div>
   <div><strong>{operations.knowledge.archived}</strong><small>Arquivados</small></div>
