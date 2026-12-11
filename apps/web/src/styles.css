@@ -1387,6 +1387,26 @@ input,textarea,select{border-color:#dedede;color:#202124;min-width:0}
  .dept-row{flex-wrap:wrap}
 }
 
-.users-toolbar>button,.panel-heading>button{background:#2463c5;color:#fff;font-weight:600;border-radius:8px;padding:9px 14px;font-size:13px}
-.users-toolbar>button:hover,.panel-heading>button:hover{background:#1f56ac}
+.users-toolbar>button,.panel-heading>button{border-radius:8px;padding:9px 14px;font-size:13px}
+.users-toolbar>button:not(.secondary),.panel-heading>button:not(.secondary){background:#2463c5;color:#fff;font-weight:600}
+.users-toolbar>button:not(.secondary):hover,.panel-heading>button:not(.secondary):hover{background:#1f56ac}
 .panel-heading>button{padding:8px 12px}
+.ui-modal-footer button:not(.secondary){background:#2463c5;color:#fff;font-weight:600}
+.ui-modal-footer button:not(.secondary):hover{background:#1f56ac}
+.upload{position:relative;cursor:pointer}
+.upload input[type=file]{position:absolute;width:1px;height:1px;padding:0;opacity:0;overflow:hidden}
+
+/* Knowledge lists */
+.knowledge-page{display:flex;flex-direction:column}
+.knowledge-table .user-email{display:block;min-width:220px}
+.badge.kind{background:#eef3fb;color:#24538f}
+.badge.warn{background:#fff4dd;color:#8a5a00}
+.error-text{display:block;margin-top:3px;color:#a83232;font-size:12px;overflow-wrap:anywhere}
+.review-text{display:block;margin-top:3px;color:#6f829c;font-size:12px;overflow-wrap:anywhere}
+.index-line{display:block;margin-top:4px;color:#7c8ca3;font-size:11px}
+.drafts-table .badge{white-space:nowrap}
+.document{margin:0}
+.document .formatted{max-height:none}
+@media(max-width:760px){
+ .knowledge-table .user-email{min-width:0}
+}

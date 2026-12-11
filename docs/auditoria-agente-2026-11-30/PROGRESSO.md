@@ -70,6 +70,14 @@ Decisões documentais desta sessão: roadmap oficial mantém detalhes SA delegad
 - **Evidência determinística:** `integration.test.ts` cobre paginação/ordenação/busca/filtro/limites/403 e o endpoint de permissões (compartilhado, restrito e aprovação); executado em PostgreSQL 17 descartável com pgvector (container local na porta 55434), 1/1 aprovado. E2E em banco descartável e IA externa desabilitada: 4/4 aprovados (fluxo completo, editorial com worker real, responsivo e paginação/ações). `npm run typecheck` e `npm run build -w @suportai/web` aprovados. CI pendente de push.
 - **Limites:** não há exclusão de usuários; alterações de departamento/permissão invalidam as sessões do alvo (avisado no diálogo); o novo E2E cria 11 contas no banco descartável; nenhuma migração, dependência nova, chamada paga, merge ou deploy.
 
+## Conhecimento publicado e rascunhos em lista (11/12/2026)
+
+- **Entrega:** branch `feat/knowledge-page`, empilhada sobre `feat/admin-users-page`.
+- **Backend:** `GET /knowledge/documents` aceita `query`, `spaceId`, `page` e `pageSize` (1–100) e devolve `documents` com `space_id`, `space_name`, `version_number` e `updated_at`, além de `total/page/pageSize`. Mantém ACL, somente versão vigente publicada, exclusão de arquivados e não envia conteúdo na lista; parâmetros inválidos retornam 400.
+- **Frontend:** `knowledge-page.tsx` com `PublishedKnowledge` (tabela, busca por título, filtro por espaço, paginação no servidor, menu de ações e atualização por `refreshKey`) e `MyDrafts` (tabela, paginação no cliente e menu). O formulário foi movido para o diálogo "Novo conhecimento"; o painel de duplicidade ficou dentro dele. Conteúdo publicado e rascunho abrem em modais; erros aparecem dentro do modal quando ele está aberto. Ações publicadas: Ver conteúdo, Criar revisão do artigo, Enviar nova versão do PDF e Arquivar documento; rascunhos: Ver texto, Enviar para revisão, Preparar correção, Enviar PDF corrigido e Reprocessar.
+- **Evidência determinística:** `integration.test.ts` cobre paginação, busca, filtro de espaço, ACL, ausência de conteúdo na lista, campos novos e 400; executado em PostgreSQL 17 descartável (porta 55436), 1/1 aprovado. E2E em banco descartável com IA externa desabilitada: 4/4 (fluxo completo, editorial com publicação/duplicidade/revisões/correção/arquivamento/restauração, responsivo e lista de usuários). `npm run typecheck` e `npm run build -w @suportai/web` aprovados. Verificação visual manual das listas e modais.
+- **Limites:** filtro por espaço (não por departamento); sem exclusão de conhecimento; rascunhos paginados no cliente dentro do limite atual de 100; sem migration, dependência nova, chamada paga, merge ou deploy.
+
 ## Evidência de entrega SA01.1 / SA02.1 / SA03.1
 
 - Baseline e8b69e3: 481 testes, 475 aprovados, 6 opt-in, 0 falhas; E2E 3/3.

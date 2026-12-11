@@ -15,6 +15,7 @@ async function readPdfBytes(file:{mimetype:string;filename:string;toBuffer:()=>P
  return bytes;
 }
 export {chunks} from './chunking.js';
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 async function createVersion(actor:Actor,spaceId:string,title:string,content:string,kind:'ARTICLE'|'PDF',pdfBytes?:Buffer,documentId?:string,baseVersionId?:string,duplicateReason?:string) {
  const p=await spacePermission(actor,spaceId);
  if(!p?.edit) throw Object.assign(new Error('Sem permissão para escrever neste espaço'),{statusCode:403});
@@ -64,15 +65,37 @@ async function authorizedDoc(actor:Actor,documentId:string) {
  return {doc,p};
 }
 export function registerKnowledge(app:FastifyInstance) {
- app.get('/knowledge/documents',async req=>{
+ app.get('/knowledge/documents',async(req,reply)=>{
    const a=await requireActor(req);
-   const r=await query(`SELECT d.id,d.title,d.kind,d.current_version_id,s.name AS space_name
-   FROM documents d JOIN spaces s ON s.id=d.space_id
-   LEFT JOIN space_grants g ON g.space_id=s.id AND g.user_id=$1
-   WHERE d.current_version_id IS NOT NULL AND d.archived_at IS NULL
-    AND (s.visibility='SHARED' OR COALESCE(g.can_read,false))
-   ORDER BY d.created_at DESC LIMIT 150`,[a.id]);
-   return {documents:r.rows};
+   const input=req.query as {query?:unknown;spaceId?:unknown;page?:unknown;pageSize?:unknown};
+   const search=typeof input.query==='string'?input.query.trim():'';
+   if(search.length>100)return reply.code(400).send({error:'Busca inválida'});
+   const spaceId=typeof input.spaceId==='string'?input.spaceId:'';
+   if(spaceId&&!uuid.test(spaceId))return reply.code(400).send({error:'Espaço inválido'});
+   const page=input.page===undefined?1:Number(input.page);
+   const pageSize=input.pageSize===undefined?10:Number(input.pageSize);
+   if(!Number.isInteger(page)||page<1||!Number.isInteger(pageSize)||pageSize<1||pageSize>100)
+    return reply.code(400).send({error:'Paginação inválida'});
+   const pattern=search?`%${search.replace(/[!%_]/g,'!$&')}%`:null;
+   const filter=`WHERE d.current_version_id IS NOT NULL AND d.archived_at IS NULL
+     AND (s.visibility='SHARED' OR COALESCE(g.can_read,false))
+     AND ($2::text IS NULL OR d.title ILIKE $2 ESCAPE '!')
+     AND ($3::uuid IS NULL OR d.space_id=$3)`;
+   const [counted,rows]=await Promise.all([
+    query(`SELECT count(*)::int AS total
+      FROM documents d JOIN spaces s ON s.id=d.space_id
+      LEFT JOIN space_grants g ON g.space_id=s.id AND g.user_id=$1
+      ${filter}`,[a.id,pattern,spaceId||null]),
+    query(`SELECT d.id,d.title,d.kind,d.current_version_id,d.space_id,s.name AS space_name,
+       v.version_number,v.created_at AS updated_at
+      FROM documents d JOIN spaces s ON s.id=d.space_id
+      JOIN document_versions v ON v.id=d.current_version_id
+      LEFT JOIN space_grants g ON g.space_id=s.id AND g.user_id=$1
+      ${filter}
+      ORDER BY lower(d.title),d.id LIMIT $4 OFFSET $5`,
+      [a.id,pattern,spaceId||null,pageSize,(page-1)*pageSize])
+   ]);
+   return {documents:rows.rows,total:counted.rows[0]?.total??0,page,pageSize};
  });
  app.get('/knowledge/mine',async req=>{
    const a=await requireActor(req);
