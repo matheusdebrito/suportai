@@ -68,7 +68,7 @@ if(!process.env.TEST_DATABASE_URL){
    const assigned=await app.inject({method:'PUT',url:'/admin/users/'+reader.id+'/departments',
      headers:auth(admin.cookie),payload:{departmentIds:[departmentId]}});
    assert.equal(assigned.statusCode,200,assigned.body);
-   const accountDepartments=await app.inject({method:'GET',url:'/admin/users',headers:auth(admin.cookie)});
+   const accountDepartments=await app.inject({method:'GET',url:'/admin/users?query='+encodeURIComponent(reader.email),headers:auth(admin.cookie)});
    assert.deepEqual(accountDepartments.json().users.find((u:any)=>u.id===reader.id).department_ids,[departmentId]);
    const duplicateAssignment=await app.inject({method:'PUT',url:'/admin/users/'+reader.id+'/departments',
      headers:auth(admin.cookie),payload:{departmentIds:[departmentId,departmentId]}});
@@ -118,6 +118,50 @@ if(!process.env.TEST_DATABASE_URL){
    assert.doesNotMatch(secretTitle.body,/Senha#Segura2026!/);
    const reviewerSpaces=await app.inject({method:'GET',url:'/spaces',headers:auth(reviewer.cookie)});
    assert.equal(reviewerSpaces.json().spaces.find((x:any)=>x.id===shared).can_approve,true);
+   // Paginated administration list: stable order, search, role filter and limits.
+   const firstPage=await app.inject({method:'GET',url:'/admin/users?page=1&pageSize=1',headers:auth(admin.cookie)});
+   assert.equal(firstPage.statusCode,200,firstPage.body);
+   const firstPageBody=firstPage.json() as {users:any[];total:number;page:number;pageSize:number};
+   assert.equal(firstPageBody.page,1);assert.equal(firstPageBody.pageSize,1);assert.equal(firstPageBody.users.length,1);
+   assert.ok(firstPageBody.total>=3);
+   const secondPage=await app.inject({method:'GET',url:'/admin/users?page=2&pageSize=1',headers:auth(admin.cookie)});
+   assert.equal(secondPage.statusCode,200,secondPage.body);
+   const secondPageBody=secondPage.json() as {users:any[];total:number};
+   assert.equal(secondPageBody.total,firstPageBody.total);
+   assert.notEqual(secondPageBody.users[0].id,firstPageBody.users[0].id);
+   assert.ok(String(firstPageBody.users[0].email).localeCompare(String(secondPageBody.users[0].email))<0,'Lista permanece ordenada por e-mail');
+   const searchedUsers=await app.inject({method:'GET',url:'/admin/users?query='+encodeURIComponent(reader.email),headers:auth(admin.cookie)});
+   assert.equal(searchedUsers.statusCode,200);
+   assert.equal(searchedUsers.json().total,1);assert.equal(searchedUsers.json().users[0].id,reader.id);
+   const approverUsers=await app.inject({method:'GET',url:'/admin/users?role=APPROVER&pageSize=100',headers:auth(admin.cookie)});
+   assert.equal(approverUsers.statusCode,200);
+   assert.ok(approverUsers.json().users.every((u:any)=>u.role==='APPROVER'));
+   for(const url of ['/admin/users?page=0','/admin/users?pageSize=101','/admin/users?role=OWNER','/admin/users?query='+'x'.repeat(101)]){
+     const invalid=await app.inject({method:'GET',url,headers:auth(admin.cookie)});
+     assert.equal(invalid.statusCode,400,url);
+   }
+   const deniedUsers=await app.inject({method:'GET',url:'/admin/users',headers:auth(reader.cookie)});
+   assert.equal(deniedUsers.statusCode,403);
+   // Current effective permissions per user, including automatic shared read.
+   const readerPermissions=await app.inject({method:'GET',url:'/admin/users/'+reader.id+'/permissions',headers:auth(admin.cookie)});
+   assert.equal(readerPermissions.statusCode,200,readerPermissions.body);
+   const readerSpaces=readerPermissions.json().spaces as Array<{id:string;visibility:string;grant:any;effective:any}>;
+   const sharedForReader=readerSpaces.find(space=>space.id===shared)!;
+   assert.deepEqual(sharedForReader.grant,{read:true,edit:true,approve:false});
+   assert.deepEqual(sharedForReader.effective,{read:true,edit:true,approve:false});
+   const restrictedForReader=readerSpaces.find(space=>space.id===restricted)!;
+   assert.equal(restrictedForReader.grant,null);
+   assert.deepEqual(restrictedForReader.effective,{read:false,edit:false,approve:false});
+   const reviewerPermissions=await app.inject({method:'GET',url:'/admin/users/'+reviewer.id+'/permissions',headers:auth(admin.cookie)});
+   assert.equal(reviewerPermissions.statusCode,200);
+   assert.deepEqual(reviewerPermissions.json().spaces.find((space:any)=>space.id===shared).effective,
+     {read:true,edit:true,approve:true});
+   const deniedPermissions=await app.inject({method:'GET',url:'/admin/users/'+reviewer.id+'/permissions',headers:auth(reader.cookie)});
+   assert.equal(deniedPermissions.statusCode,403);
+   const missingPermissions=await app.inject({method:'GET',url:'/admin/users/'+randomUUID()+'/permissions',headers:auth(admin.cookie)});
+   assert.equal(missingPermissions.statusCode,404);
+   const invalidPermissions=await app.inject({method:'GET',url:'/admin/users/not-a-uuid/permissions',headers:auth(admin.cookie)});
+   assert.equal(invalidPermissions.statusCode,400);
 
    const badGrant=await app.inject({method:'POST',url:'/admin/spaces/'+shared+'/grants',
      headers:auth(admin.cookie),payload:{userId:'malformed-id',read:true,edit:true,approve:false}});

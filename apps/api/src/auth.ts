@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import argon2 from 'argon2';
 import { query, transaction } from './db.js';
-import { actorForSession, requireCurrentActor, token, hashToken, type Actor } from './security.js';
+import { actorForSession, requireCurrentActor, canRead, canEdit, canApprove, token, hashToken, type Actor } from './security.js';
 export const COOKIE = 'suportai_session';
 const isProd = process.env.NODE_ENV==='production';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -185,17 +185,56 @@ export function registerAuth(app:FastifyInstance) {
    if(outcome==='INVALID_DEPARTMENT')return reply.code(400).send({error:'Departamento inexistente ou inativo'});
    return {ok:true};
  });
- app.get('/admin/users',async req=>{
+ app.get('/admin/users',async(req,reply)=>{
    const a=await requireActor(req);requireAdmin(a);
-   const users=await transaction(async c=>{
+   const input=req.query as {query?:unknown;role?:unknown;page?:unknown;pageSize?:unknown};
+   const search=typeof input.query==='string'?input.query.trim():'';
+   if(search.length>100)return reply.code(400).send({error:'Busca inválida'});
+   const role=typeof input.role==='string'?input.role:'';
+   if(role&&!['USER','APPROVER','ADMIN'].includes(role))return reply.code(400).send({error:'Perfil inválido'});
+   const page=input.page===undefined?1:Number(input.page);
+   const pageSize=input.pageSize===undefined?10:Number(input.pageSize);
+   if(!Number.isInteger(page)||page<1||!Number.isInteger(pageSize)||pageSize<1||pageSize>100)
+    return reply.code(400).send({error:'Paginação inválida'});
+   const result=await transaction(async c=>{
      await requireCurrentActor(c,a);
+     const pattern=search?`%${search.replace(/[!%_]/g,'!$&')}%`:null;
+     const filter=`WHERE ($1::text IS NULL OR u.email ILIKE $1 ESCAPE '!')
+       AND ($2::text IS NULL OR u.role=$2)`;
+     const counted=await c.query(`SELECT count(*)::int AS total FROM users u ${filter}`,[pattern,role||null]);
      const r=await c.query(`SELECT u.id,u.email,u.role,u.active,u.must_change_password,
        (SELECT COALESCE(array_agg(ud.department_id ORDER BY ud.department_id),'{}'::uuid[])
         FROM user_departments ud WHERE ud.user_id=u.id) AS department_ids
-       FROM users u ORDER BY u.created_at DESC LIMIT 200`);
-     return r.rows;
+       FROM users u ${filter}
+       ORDER BY lower(u.email),u.id LIMIT $3 OFFSET $4`,[pattern,role||null,pageSize,(page-1)*pageSize]);
+     return {users:r.rows,total:counted.rows[0]?.total??0};
    });
-   return {users};
+   return {users:result.users,total:result.total,page,pageSize};
+ });
+ app.get('/admin/users/:id/permissions',async(req,reply)=>{
+   const a=await requireActor(req);requireAdmin(a);
+   const id=(req.params as {id:string}).id;
+   if(!uuid.test(id))return reply.code(400).send({error:'Usuário inválido'});
+   const result=await transaction(async c=>{
+     await requireCurrentActor(c,a);
+     const account=await c.query('SELECT id,email,role,active FROM users WHERE id=$1',[id]);
+     if(!account.rowCount)return null;
+     const user=account.rows[0] as {id:string;email:string;role:'USER'|'APPROVER'|'ADMIN';active:boolean};
+     const spaces=await c.query(`SELECT s.id,s.name,s.visibility,g.can_read,g.can_edit,g.can_approve
+       FROM spaces s LEFT JOIN space_grants g ON g.space_id=s.id AND g.user_id=$1
+       ORDER BY lower(s.name),s.id`,[id]);
+     return {
+       user:{id:user.id,email:user.email,role:user.role,active:user.active},
+       spaces:spaces.rows.map(row=>{
+         const grant=row.can_read===null&&row.can_edit===null&&row.can_approve===null
+           ?null:{read:row.can_read===true,edit:row.can_edit===true,approve:row.can_approve===true};
+         const flags={can_read:grant?.read,can_edit:grant?.edit,can_approve:grant?.approve};
+         return {id:row.id,name:row.name,visibility:row.visibility,grant,
+           effective:{read:canRead(row.visibility,flags),edit:canEdit(row.visibility,flags),approve:canApprove(user.role,row.visibility,flags)}};
+       })
+     };
+   });
+   return result??reply.code(404).send({error:'Usuário não encontrado'});
  });
  app.post('/admin/users',async(req,reply)=>{
    const a=await requireActor(req);requireAdmin(a);
