@@ -305,3 +305,32 @@ test('a truncated configuration line cannot be rendered as a complete literal',(
  const raw={operation:'Configuração',coverage:'partial',units:[{kind:'configuration_value',text:'',refs:[snap.catalog[0].spans[0].id]}],progress:null};
  assert.equal(resolveResponsePlan(raw,snap),null);
 });
+
+test('a guided result question receives the progress binding the generator omitted',()=>{
+ const snap=new TurnEvidenceIndex().snapshot([source('A','Abra o painel.')]);
+ const id=snap.catalog[0].spans[0].id;
+ const raw={...proposal('Abra o painel.',[id]),units:[
+  {kind:'instruction',text:'Abra o painel.',refs:[id]},
+  {kind:'question',text:'Conseguiu abrir o painel?',refs:[]}],progress:null};
+ const guided=resolveResponsePlanDetailed(raw,snap,{guided:true});
+ assert.equal(guided.ok,true);
+ assert.deepEqual(guided.ok?guided.value.plan.progress:null,{previousResult:null,next:{instructionUnits:[1],questionUnit:2}});
+ const plain=resolveResponsePlanDetailed(raw,snap);
+ assert.equal(plain.ok?plain.value.plan.progress:null,null);
+ const invalidBinding=resolveResponsePlanDetailed({...raw,progress:{previousResult:null,next:{instructionUnits:[1],questionUnit:5}}},snap,{guided:true});
+ assert.equal(invalidBinding.ok,true);
+ assert.deepEqual(invalidBinding.ok?invalidBinding.value.plan.progress:null,{previousResult:null,next:{instructionUnits:[1],questionUnit:2}});
+ const withoutQuestion=resolveResponsePlanDetailed({...proposal('Abra o painel.',[id]),units:[
+  {kind:'instruction',text:'Abra o painel.',refs:[id]}],progress:null},snap,{guided:true,progressRequired:true});
+ assert.equal(withoutQuestion.ok,true);
+ assert.equal(withoutQuestion.ok?withoutQuestion.value.plan.units.length:0,2);
+ assert.equal(withoutQuestion.ok?withoutQuestion.value.plan.units[1]?.kind:'','question');
+ assert.equal(withoutQuestion.ok?withoutQuestion.value.plan.units[1]?.text:'','Conseguiu concluir esta etapa?');
+ assert.equal(resolveResponsePlanDetailed({...proposal('Abra o painel.',[id]),units:[
+  {kind:'instruction',text:'Abra o painel.',refs:[id]}],progress:null},snap,{guided:true}).ok,true);
+ const malformed=resolveResponsePlanDetailed({...proposal('Abra o painel.',[id]),units:[
+  {kind:'instruction',text:'Abra o painel.',refs:[id]},
+  {kind:'question',text:'Abra o painel agora?;',refs:[]}],progress:null},snap,{guided:true});
+ assert.equal(malformed.ok,true);
+ assert.equal(malformed.ok?malformed.value.plan.units.at(-1)?.text:'','Conseguiu concluir esta etapa?');
+});

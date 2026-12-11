@@ -97,6 +97,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
   : '';
  const plannedSupportPolicy=PROMPTS.plannedSupport;
  const effectiveMode=focused?'direct':preference;
+ const planResolutionOptions={guided:preference==='guided',progressRequired:!!semantic&&responseGoalOf(semantic)==='guided'};
  const responseContract=(requirePlannedReply?plannedSupportPolicy:SUPPORT_POLICY)+'\nMODO ATUAL: '+effectiveMode+focusedAnswerPolicy+
   (preference!=='complete'&&!focused?'\nCONTINUIDADE: em pedido aberto de ajuda com configuração, comece pela primeira etapa útil e pergunte pelo resultado concreto, não por uma oferta genérica de ajuda. Em resposta afirmativa a uma oferta de ajuda, comece a orientação; em confirmação de uma etapa, avance somente quando o relato confirmar o resultado. Não repita o manual ou a pergunta anterior.':'')+
   (preference==='complete'&&!focused?'\nMODO COMPLETO: entregue os passos documentados com suas condições, em ordem. Evite introduções e encerramentos genéricos, promessas de ajuda ou perguntas de progresso. Não acrescente ações implícitas; se faltar uma condição de aplicabilidade ou parte do procedimento, indique a lacuna em vez de apresentar a resposta como completa.':'');
@@ -436,7 +437,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
        let raw:unknown;
        try{raw=JSON.parse(proposedAnswer.function.arguments);}catch{failure='invalid_json';}
        let reviewSnapshot=snapshot;
-       let resolution:PlanResolution=resolveResponsePlanDetailed(raw,reviewSnapshot);
+       let resolution:PlanResolution=resolveResponsePlanDetailed(raw,reviewSnapshot,planResolutionOptions);
        let proposed=resolution.ok?resolution.value:null;
        if(!resolution.ok){failure=raw===undefined?'invalid_json':resolution.reason;failedUnit=resolution.unit;referenceIssue=resolution.referenceIssue;}
        if(proposed){
@@ -457,7 +458,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
              }
            }
            reviewSnapshot=evidenceIndex.snapshot([...sources,...historicalSources]);
-           resolution=resolveResponsePlanDetailed(raw,reviewSnapshot);
+           resolution=resolveResponsePlanDetailed(raw,reviewSnapshot,planResolutionOptions);
            proposed=resolution.ok?resolution.value:null;
            if(!resolution.ok){failure=resolution.reason;failedUnit=resolution.unit;referenceIssue=resolution.referenceIssue;}
          }
