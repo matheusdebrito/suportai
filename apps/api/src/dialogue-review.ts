@@ -4,6 +4,7 @@ import type {AgentBudget} from './agent-budget.js';
 import type {Source} from './retrieval.js';
 import {hasSecrets,hasInfrastructureSecrets} from './knowledge.js';
 import {chatModelParameters,configuredChatModel} from './llm.js';
+import {evalCall} from './eval-spend-ledger.js';
 import {unsupportedNetworkLiterals,unsupportedNumbers} from './answer-evidence.js';
 
 /** A shape/safety prefilter, not a semantic classifier. The separate model
@@ -34,7 +35,7 @@ export async function reviewDialogueReply(provider:OpenAI,budget:AgentBudget,kin
    ...chatModelParameters(configuredChatModel(),Math.min(turn.maxTokens,150),0),
    response_format:DIALOGUE_REVIEW_FORMAT,
    messages:[{role:'system',content:system},{role:'user',content:data}]},
-   {timeout:turn.timeoutMs,maxRetries:0,signal:AbortSignal.timeout(turn.timeoutMs)});
+   {...evalCall({timeout:turn.timeoutMs,maxRetries:0,signal:AbortSignal.timeout(turn.timeoutMs),evalOperation:'independent_review'})});
   const choice=response.choices[0];
   budget.recordModelUsage(response.usage,system.length+data.length,choice?.message?.content?.length??0);
   if(choice?.message?.refusal||choice?.finish_reason==='length'||choice?.finish_reason==='content_filter')return false;

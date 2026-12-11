@@ -1,5 +1,6 @@
 import {PROMPTS} from './agent-prompts.js';
 import {chatModelParameters,configuredChatModel} from './llm.js';
+import {evalCall} from './eval-spend-ledger.js';
 import type OpenAI from 'openai';
 import type {AgentBudget} from './agent-budget.js';
 
@@ -62,7 +63,7 @@ export async function reviewEntailment(provider:OpenAI,budget:AgentBudget,units:
    ...chatModelParameters(configuredChatModel(),Math.min(turn.maxTokens,500),0),
    response_format:entailmentFormat(units),
    messages:[{role:'system',content:system},{role:'user',content:data}]},
-   {timeout:Math.min(turn.timeoutMs,10000),maxRetries:0,signal:AbortSignal.timeout(Math.min(turn.timeoutMs,10000))});
+   {...evalCall({timeout:Math.min(turn.timeoutMs,10000),maxRetries:0,signal:AbortSignal.timeout(Math.min(turn.timeoutMs,10000)),evalOperation:'entailment_audit'})});
   const choice=response.choices[0];
   usageObserved=typeof response.usage?.prompt_tokens==='number'&&typeof response.usage?.completion_tokens==='number';
   budget.recordModelUsage(response.usage,system.length+data.length,choice?.message?.content?.length??0);

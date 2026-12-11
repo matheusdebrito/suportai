@@ -8,6 +8,7 @@ import {unsupportedNetworkLiterals} from './answer-evidence.js';
 import type {Actor} from './security.js';
 import {benchmarkGrounding,groundingCases} from './grounding-benchmark.js';
 import {loadBaseline,saveBaseline,generateBaselineFromRecords,compareWithBaseline,DEFAULT_REGRESSION_THRESHOLDS,formatRegressionReport,type BaselineMetrics,type RegressionThresholds,type CurrentSummary} from './evaluation-baseline.js';
+import {withEvalSpendGuard} from './eval-spend-ledger.js';
 
 // These are the ONLY excerpts and questions sent by this tool. Never read
 // production databases, personal documents, user files or environment content.
@@ -639,7 +640,7 @@ if(invoked){
   }else{
     if(process.env.EVAL_SYNTHETIC_LLM_APPROVED!=='true'||!process.env.OPENAI_API_KEY?.trim())
       throw new Error('Avaliacao externa nao autorizada. Exige EVAL_SYNTHETIC_LLM_APPROVED=true e OPENAI_API_KEY.');
-    const provider=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:20_000,maxRetries:0});
+    const provider=withEvalSpendGuard(new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:20_000,maxRetries:0}));
     if(grounding){
       benchmarkGrounding(provider).then(report=>{
         process.stdout.write(JSON.stringify({mode:'synthetic-grounding',model:process.env.OPENAI_CHAT_MODEL||'gpt-4.1-mini',...report},null,2)+'\n');

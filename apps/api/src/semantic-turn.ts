@@ -1,5 +1,6 @@
 import {PROMPTS} from './agent-prompts.js';
 import {chatModelParameters,configuredChatModel} from './llm.js';
+import {evalCall} from './eval-spend-ledger.js';
 import type OpenAI from 'openai';
 import type {AgentBudget,AgentStopReason} from './agent-budget.js';
 import {isDeadlineError} from './agent-deadline.js';
@@ -212,7 +213,7 @@ export async function interpretSemanticTurn(provider:OpenAI|null,input:SemanticT
    const response=await provider.chat.completions.create({
     ...chatModelParameters(configuredChatModel(),Math.min(allocation.maxTokens,850),0),
     response_format:SEMANTIC_TURN_FORMAT,messages:[{role:'system',content:instructions},{role:'user',content:payload}]},
-    {timeout:allocation.timeoutMs,maxRetries:0,signal});
+    {...evalCall({timeout:allocation.timeoutMs,maxRetries:0,signal,evalOperation:'semantic_interpretation'})});
    const choice=response.choices[0];
    budget.recordModelUsage(response.usage,instructions.length+payload.length,choice?.message?.content?.length??0);
    if(choice?.message?.refusal||choice?.finish_reason==='length'||choice?.finish_reason==='content_filter')return {status:'unavailable',reason:'provider_interrupted'};
