@@ -4,9 +4,11 @@ import {BrainCircuit,MessageCircle,BookOpen,ShieldCheck,Users,Send,Plus,LogOut,F
 import './styles.css';
 import {api} from './api';
 import type {RequestError} from './api';
-import type {Department,Space} from './types';
+import type {Department,Draft,DraftDetail,KnowledgeListItem,Space} from './types';
 import {UsersPage} from './users-page';
 import {DepartmentsSettings} from './departments-settings';
+import {PublishedKnowledge,MyDrafts} from './knowledge-page';
+import {Modal} from './ui';
 type User={id:string;email:string;role:'ADMIN'|'APPROVER'|'USER';mustChangePassword:boolean};
 type Operations={
  observedAt:string;externalAiEnabled:boolean;
@@ -15,7 +17,6 @@ type Operations={
  conversation:{answers_7d:number;questions_7d:number};
  feedback:{good_7d:number;bad_7d:number};
 };
-type Doc={id:string;title:string;kind:string;space_name:string};
 type Message={id?:string;role:'user'|'assistant';content:string;sources?:{documentId:string;versionId:string;versionNumber?:number;title:string;historical?:boolean;excerpts?:string[]}[];feedback_rating?:'GOOD'|'BAD'|null;feedback_comment?:string|null};
 type Pending={id:string;title:string;content:string;spaceName?:string;documentId?:string;beforeContent?:string};
 type TurnRequest={conversationId:string;key:string;message:string};
@@ -31,8 +32,6 @@ type SimilarArticle={id:string;title:string;kind:'ARTICLE'|'PDF'};
 type DuplicatePrompt={source:'panel'|'pending';matches:SimilarArticle[];title:string;spaceId?:string;content?:string;pendingId?:string};
 type DuplicateResponseError=Error&{code?:string;matches?:SimilarArticle[]};
 type Conversation={id:string;title:string;updated_at:string};
-type Draft={version_id:string;document_id:string;title:string;kind:'ARTICLE'|'PDF';version_number:number;status:'DRAFT'|'IN_REVIEW'|'CHANGES_REQUESTED'|'REJECTED';index_status:'READY'|'PENDING'|'FAILED';space_name:string;ingestion_error?:string;review_note?:string};
-type DraftDetail=Draft&{content:string;space_id:string};
 type DocDetail={id:string;title:string;kind:'ARTICLE'|'PDF';space_id:string;isCurrent?:boolean;version:{id:string;content:string;version_number:number;status:string}};
 type Editing={documentId:string;baseVersionId:string};
 type PdfTarget={kind:'revision'|'correction';id:string;baseVersionId?:string;title:string};
@@ -59,7 +58,7 @@ function App(){
  const [tab,setTab]=useState<'chat'|'knowledge'|'reviews'|'admin'|'settings'>('chat');
  const [sidebarOpen,setSidebarOpen]=useState(false);
  const [spaces,setSpaces]=useState<Space[]>([]);
- const [docs,setDocs]=useState<Doc[]>([]);
+
  const [messages,setMessages]=useState<Message[]>([]);
  const [feedbackEditor,setFeedbackEditor]=useState<{messageId:string;rating:'GOOD'|'BAD';comment:string}|null>(null);
  const [feedbackSaving,setFeedbackSaving]=useState<string|null>(null);
@@ -81,7 +80,11 @@ function App(){
  const [duplicateReason,setDuplicateReason]=useState('');
  const [drafts,setDrafts]=useState<Draft[]>([]);
  const [draftView,setDraftView]=useState<DraftDetail|null>(null);
+ const [draftOpen,setDraftOpen]=useState(false);
  const [selectedDoc,setSelectedDoc]=useState<DocDetail|null>(null);
+ const [contentOpen,setContentOpen]=useState(false);
+ const [editorOpen,setEditorOpen]=useState(false);
+ const [knowledgeRefresh,setKnowledgeRefresh]=useState(0);
  const [editing,setEditing]=useState<Editing|null>(null);
  const [pdfTarget,setPdfTarget]=useState<PdfTarget|null>(null);
  const [correctionOf,setCorrectionOf]=useState<string|null>(null);
@@ -93,8 +96,8 @@ function App(){
  useEffect(()=>{api<User>('/auth/me').then(setUser).catch(()=>{}).finally(()=>setLoading(false));},[]);
  useEffect(()=>{setUnconfirmedTurn(null);if(!user||user.mustChangePassword)return;void refresh().catch(failed);void refreshConversations().catch(failed);},[user]);
  async function refresh(){
-  const [s,d,mine]=await Promise.all([api<{spaces:Space[]}>('/spaces'),api<{documents:Doc[]}>('/knowledge/documents'),api<{drafts:Draft[]}>('/knowledge/mine')]);
-  setSpaces(s.spaces);setDocs(d.documents);setDrafts(mine.drafts);setSpaceId(prev=>prev||s.spaces.find(x=>x.can_edit)?.id||'');
+  const [s,mine]=await Promise.all([api<{spaces:Space[]}>('/spaces'),api<{drafts:Draft[]}>('/knowledge/mine')]);
+  setSpaces(s.spaces);setDrafts(mine.drafts);setSpaceId(prev=>prev||s.spaces.find(x=>x.can_edit)?.id||'');
   if((user?.role==='APPROVER'||user?.role==='ADMIN')){
    const [reviews,hidden]=await Promise.all([api<{reviews:Review[]}>('/knowledge/reviews'),api<{documents:ArchivedDoc[]}>('/knowledge/archived')]);
    setReview(reviews.reviews);setArchived(hidden.documents);
@@ -125,6 +128,7 @@ function App(){
          })
        });
        setTitle('');setContent('');setLastDraft(created.versionId);
+       setEditing(null);setCorrectionOf(null);setEditorOpen(false);
      }else{
        const created=await api<{versionId:string}>('/knowledge/pending/'+duplicatePrompt.pendingId+'/confirm',{
          method:'POST',body:JSON.stringify({duplicateReason:duplicateReason.trim()})
@@ -169,28 +173,32 @@ function App(){
  }
  async function viewDraft(versionId:string){
   setError('');
-  try{setDraftView(await api<DraftDetail>(`/knowledge/drafts/${versionId}`));}
+  try{setDraftView(await api<DraftDetail>(`/knowledge/drafts/${versionId}`));setDraftOpen(true);}
   catch(e){failed(e);}
  }
- function startEditing(){
-  if(!selectedDoc||selectedDoc.kind!=='ARTICLE'||selectedDoc.isCurrent===false)return;
-  if(!spaces.some(s=>s.id===selectedDoc.space_id&&s.can_edit))return;
+ function startEditing(source?:DocDetail){
+  const doc=source??selectedDoc;
+  if(!doc||doc.kind!=='ARTICLE'||doc.isCurrent===false)return;
+  if(!spaces.some(s=>s.id===doc.space_id&&s.can_edit))return;
   setPdfTarget(null);setCorrectionOf(null);
-  setEditing({documentId:selectedDoc.id,baseVersionId:selectedDoc.version.id});
-  setTitle(selectedDoc.title);setContent(selectedDoc.version.content);setSpaceId(selectedDoc.space_id);
-  setLastDraft(null);
+  setEditing({documentId:doc.id,baseVersionId:doc.version.id});
+  setTitle(doc.title);setContent(doc.version.content);setSpaceId(doc.space_id);
+  setLastDraft(null);setContentOpen(false);setEditorOpen(true);
  }
- function startPdfRevision(){
-   if(!selectedDoc||selectedDoc.kind!=='PDF'||selectedDoc.isCurrent===false
-     ||!spaces.some(s=>s.id===selectedDoc.space_id&&s.can_edit))return;
+ function startPdfRevision(source?:DocDetail){
+   const doc=source??selectedDoc;
+   if(!doc||doc.kind!=='PDF'||doc.isCurrent===false
+     ||!spaces.some(s=>s.id===doc.space_id&&s.can_edit))return;
    setEditing(null);setCorrectionOf(null);setLastDraft(null);
-   setSpaceId(selectedDoc.space_id);
-   setPdfTarget({kind:'revision',id:selectedDoc.id,baseVersionId:selectedDoc.version.id,title:selectedDoc.title});
+   setSpaceId(doc.space_id);
+   setPdfTarget({kind:'revision',id:doc.id,baseVersionId:doc.version.id,title:doc.title});
+   setContentOpen(false);setEditorOpen(true);
  }
  function startPdfCorrection(draft:Draft){
    if(draft.kind!=='PDF'||draft.status!=='CHANGES_REQUESTED')return;
    setEditing(null);setCorrectionOf(null);setLastDraft(null);
    setPdfTarget({kind:'correction',id:draft.version_id,title:draft.title});
+   setDraftOpen(false);setEditorOpen(true);
  }
  async function startCorrection(versionId:string){
    setError('');
@@ -199,10 +207,27 @@ function App(){
      if(original.status!=='CHANGES_REQUESTED'||original.kind!=='ARTICLE')throw new Error('Este artigo não está disponível para correção');
      setPdfTarget(null);setEditing(null);setCorrectionOf(original.version_id);
      setTitle(original.title);setContent(original.content);setSpaceId(original.space_id);
-     setTab('knowledge');setLastDraft(null);
+     setTab('knowledge');setLastDraft(null);setDraftOpen(false);setEditorOpen(true);
    }catch(e){failed(e);}
  }
- function cancelEditing(){setEditing(null);setCorrectionOf(null);setPdfTarget(null);setTitle('');setContent('');setLastDraft(null);}
+ function openEditor(){
+  setEditing(null);setCorrectionOf(null);setPdfTarget(null);setTitle('');setContent('');
+  setSpaceId(prev=>editable.some(space=>space.id===prev)?prev:editable[0]?.id||'');
+  setLastDraft(null);setDuplicatePrompt(null);setDuplicateReason('');setError('');setEditorOpen(true);
+ }
+ async function editPublished(document:KnowledgeListItem){
+  try{
+   const doc=await api<DocDetail>(`/knowledge/documents/${document.id}`);
+   setSelectedDoc(doc);startEditing(doc);
+  }catch(e){failed(e);}
+ }
+ async function pdfPublished(document:KnowledgeListItem){
+  try{
+   const doc=await api<DocDetail>(`/knowledge/documents/${document.id}`);
+   setSelectedDoc(doc);startPdfRevision(doc);
+  }catch(e){failed(e);}
+ }
+ function cancelEditing(){setEditing(null);setCorrectionOf(null);setPdfTarget(null);setTitle('');setContent('');setLastDraft(null);setEditorOpen(false);setDuplicatePrompt(null);setDuplicateReason('');setError('');}
 
  async function login(e:React.FormEvent){e.preventDefault();setError('');try{const r=await api<{user:User}>('/auth/login',{method:'POST',body:JSON.stringify({email,password})});setPassword('');setUser(r.user);}catch(e){failed(e);}}
  async function changePassword(e:React.FormEvent){e.preventDefault();setError('');try{await api('/auth/change-password',{method:'POST',body:JSON.stringify({resetToken,newPassword})});const u=await api<User>('/auth/me');setUser(u);setResetToken('');setNewPassword('');setShowReset(false);}catch(e){failed(e);}}
@@ -284,7 +309,8 @@ function App(){
      : editing
        ? await api<{versionId:string}>('/knowledge/documents/'+editing.documentId+'/versions',{method:'POST',body:JSON.stringify({content,baseVersionId:editing.baseVersionId})})
        : await api<{versionId:string}>('/knowledge/articles',{method:'POST',body:JSON.stringify({spaceId,title,content})});
-   setLastDraft(r.versionId);setEditing(null);setCorrectionOf(null);setTitle('');setContent('');await refresh();
+   setLastDraft(r.versionId);setEditing(null);setCorrectionOf(null);setTitle('');setContent('');
+   setEditorOpen(false);setDuplicatePrompt(null);setDuplicateReason('');await refresh();
  }catch(error){
    if(!editing&&!correctionOf&&duplicateDetected(error,{source:'panel',spaceId,title,content}))return;
    failed(error);
@@ -300,7 +326,7 @@ function App(){
        ? '/knowledge/documents/'+pdfTarget.id+'/pdf-versions'
        : '/knowledge/versions/'+pdfTarget.id+'/correct-pdf';
      const result=await api<{versionId:string}>(url,{method:'POST',body:form});
-     setPdfTarget(null);setLastDraft(result.versionId);
+     setPdfTarget(null);setLastDraft(result.versionId);setEditorOpen(false);
      await refresh();
    }catch(err){failed(err);}finally{e.target.value='';}
  }
@@ -323,7 +349,7 @@ function App(){
  async function archiveDoc(id:string){
    if(!window.confirm('Arquivar este documento? Ele deixará de aparecer no cérebro e nas buscas oficiais.'))return;
    setError('');
-   try{await api('/knowledge/documents/'+id+'/archive',{method:'POST',body:JSON.stringify({confirm:true})});setSelectedDoc(null);await refresh();}
+   try{await api('/knowledge/documents/'+id+'/archive',{method:'POST',body:JSON.stringify({confirm:true})});setSelectedDoc(null);setContentOpen(false);setKnowledgeRefresh(value=>value+1);await refresh();}
    catch(e){failed(e);}
  }
  async function restoreDoc(id:string){
@@ -332,15 +358,21 @@ function App(){
    try{await api('/knowledge/documents/'+id+'/restore',{method:'POST',body:JSON.stringify({confirm:true})});await refresh();}
    catch(e){failed(e);}
  }
- async function openDoc(id:string){try{setSelectedDoc(await api(`/knowledge/documents/${id}`));setTab('knowledge');}catch(e){failed(e);}}
+ async function openDoc(id:string){try{setSelectedDoc(await api(`/knowledge/documents/${id}`));setContentOpen(true);setTab('knowledge');}catch(e){failed(e);}}
  async function openSource(documentId:string,versionId:string){try{
   setSelectedDoc(await api(`/knowledge/documents/${documentId}/versions/${versionId}`));
-  setTab('knowledge');
+  setContentOpen(true);setTab('knowledge');
  }catch(e){failed(e);}}
  if(loading)return <div className="center"><LoaderCircle className="spin"/> Carregando...</div>;
  if(!user)return <main className="login-page"><div className="login-card"><div className="logo"><BrainCircuit/> SuportAI</div><h1>Seu conhecimento, mais acessível.</h1><p>Assistente inteligente para o dia a dia da TI.</p>{showReset?<form onSubmit={changePassword}><label>Código temporário<input value={resetToken} onChange={e=>setResetToken(e.target.value)} required/></label><label>Nova senha (12+ caracteres)<input type="password" minLength={12} value={newPassword} onChange={e=>setNewPassword(e.target.value)} required/></label><button>Ativar minha conta / trocar senha</button></form>:<form onSubmit={login}><label>E-mail<input type="email" required value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Senha<input type="password" required value={password} onChange={e=>setPassword(e.target.value)}/></label><button>Entrar</button></form>}<button className="secondary" style={{width:'100%',marginTop:12}} onClick={()=>{setShowReset(!showReset);setError('');}}>{showReset?'Voltar ao login':'Tenho um código temporário'}</button><p className="hint">Contas são criadas pelo administrador.</p>{error&&<p className="error" role="alert">{error}</p>}</div></main>;
  if(user.mustChangePassword)return <main className="login-page"><div className="login-card"><h2>Troca de senha obrigatória</h2><p>Utilize o código temporário fornecido pelo administrador.</p><form onSubmit={changePassword}><label>Código temporário<input value={resetToken} onChange={e=>setResetToken(e.target.value)} required/></label><label>Nova senha (12+ caracteres)<input type="password" minLength={12} value={newPassword} onChange={e=>setNewPassword(e.target.value)} required/></label><button>Alterar senha</button></form>{error&&<p className="error">{error}</p>}</div></main>;
  const editable=spaces.filter(x=>x.can_edit);
+ const editorTitle=pdfTarget?'Enviar versão de PDF':correctionOf?'Corrigir proposta':editing?'Propor atualização':'Novo conhecimento';
+ const editorHint=pdfTarget?'O novo arquivo será processado como rascunho. O PDF publicado continuará disponível até a aprovação.':
+  correctionOf?'A correção será uma nova versão em rascunho.':
+  editing?'A revisão só substituirá o artigo publicado após aprovação.':
+  'Crie um artigo ou importe um PDF. O conteúdo só ficará público após revisão.';
+ const spaceName=(id:string)=>spaces.find(space=>space.id===id)?.name??'';
  return <div className={"app "+(tab==='chat'?'chat-page':'')}><button type="button" aria-label="Fechar menu" className={"sidebar-backdrop "+(sidebarOpen?'open':'')} onClick={()=>setSidebarOpen(false)}/><aside id="app-sidebar" className={"sidebar "+(sidebarOpen?'open':'')}><div className="sidebar-brand"><div className="logo"><BrainCircuit/> SuportAI</div><button type="button" className="sidebar-close" aria-label="Fechar navegação" onClick={()=>setSidebarOpen(false)}><X size={20}/></button></div><button className="new-chat" disabled={busy||conversationLoading} onClick={()=>{newConversation();setSidebarOpen(false);}}><Plus size={18}/> Nova conversa</button><nav aria-label="Navegação principal">
   <button className={tab==='chat'?'active':''} onClick={()=>{setTab('chat');setSidebarOpen(false);}}><MessageCircle size={18}/> Assistente</button>
   <button className={tab==='knowledge'?'active':''} onClick={()=>{setTab('knowledge');setSidebarOpen(false);}}><BookOpen size={18}/> Conhecimento</button>
@@ -348,21 +380,7 @@ function App(){
   {user.role==='ADMIN'&&<button className={tab==='admin'?'active':''} onClick={()=>{setTab('admin');setSidebarOpen(false);}}><Users size={18}/> Usuários</button>}
   {user.role==='ADMIN'&&<button className={tab==='settings'?'active':''} onClick={()=>{setTab('settings');setSidebarOpen(false);}}><Settings size={18}/> Configurações</button>}</nav><aside className="conversations-panel"><div className="conversations-heading"><strong>Conversas</strong><button className="secondary" disabled={busy||conversationLoading} onClick={()=>void refreshConversations().catch(failed)} aria-label="Atualizar conversas"><RotateCcw size={15}/></button></div>{conversations.length===0?<p className="hint">Suas conversas aparecem aqui depois da primeira mensagem.</p>:conversations.map(c=><div className="conversation-row" key={c.id}><button disabled={busy||conversationLoading} className={'conversation-item '+(conversationId===c.id?'selected':'')} onClick={()=>{setSidebarOpen(false);void openConversation(c.id);}}><span>{c.title}</span><small>{new Date(c.updated_at).toLocaleDateString('pt-BR',{day:'2-digit',month:'short'})}</small></button><button type="button" className="conversation-remove" disabled={busy||conversationLoading} aria-label={'Excluir conversa '+c.title} title="Excluir conversa" onClick={()=>void deleteConversation(c.id)}><Trash2 size={15}/></button></div>)}</aside><div className="sidebar-footer"><div className="identity">{user.email}<small>{user.role==='ADMIN'?'Administrador':user.role==='APPROVER'?'Aprovador de conhecimento':'Colaborador'}</small></div><button onClick={logout}><LogOut size={17}/> Sair</button></div></aside>
  <main className="main"><header><button type="button" className="mobile-menu-btn" aria-label="Abrir menu" aria-expanded={sidebarOpen} aria-controls="app-sidebar" onClick={()=>setSidebarOpen(true)}><Menu size={22}/></button><div><strong>{tab==='chat'?'Assistente':tab==='knowledge'?'Base de conhecimento':tab==='reviews'?'Central de revisão':tab==='admin'?'Gerenciar usuários':'Configurações'}</strong><p>{tab==='chat'?'Pergunte, investigue e registre soluções com segurança.':'Conhecimento revisado, rastreável e acessível.'}</p></div></header>
- {error&&<div className="error" role="alert">{error}<button className="ghost" onClick={()=>setError('')}>Fechar</button></div>}
- {duplicatePrompt&&<section className="panel duplicate-panel" aria-label="Possíveis artigos duplicados">
-  <h3>Encontramos artigos semelhantes a “{duplicatePrompt.title}”</h3>
-  <p className="hint">Evite criar um procedimento duplicado. Você pode abrir o conteúdo existente e propor uma atualização, ou justificar a criação de um artigo diferente.</p>
-  <div className="duplicates-list">{duplicatePrompt.matches.map(match=><div key={match.id} className="duplicate-item"><span><BookOpen size={16}/>{match.title}</span><button className="secondary" onClick={()=>{void openDoc(match.id);setDuplicatePrompt(null);}}>Abrir artigo</button></div>)}</div>
-  <form onSubmit={continueDuplicate}>
-    <label>Por que é necessário criar outro artigo?
-      <textarea required minLength={15} maxLength={500} rows={2} value={duplicateReason}
-        onChange={e=>setDuplicateReason(e.target.value)} placeholder="Explique a diferença do novo procedimento..."/>
-    </label>
-    <div className="actions"><button>Criar novo artigo com justificativa</button>
-      <button type="button" className="secondary" onClick={()=>{setDuplicatePrompt(null);setDuplicateReason('');}}>Cancelar</button>
-    </div>
-  </form>
- </section>}
+ {error&&!editorOpen&&!contentOpen&&!draftOpen&&<div className="error" role="alert">{error}<button className="ghost" onClick={()=>setError('')}>Fechar</button></div>}
  {tab==='chat'&&<div className="chat-layout"><section className="chat"><div className="chat-history">{conversationLoading&&<p className="hint"><LoaderCircle className="spin" size={16}/> Abrindo conversa...</p>}{messages.length===0&&<div className="empty"><BrainCircuit size={40}/><h2>Como posso ajudar?</h2><p>Consulte procedimentos, investigue problemas ou peça para preparar um artigo no cérebro.</p><div className="suggestions">{['Como consultar procedimentos de rede?','Como registrar um procedimento novo?','O que fazer quando um servidor não responde?'].map(x=><button key={x} onClick={()=>setInput(x)}>{x}</button>)}</div></div>}
   {messages.map((m,i)=><div className={'bubble '+m.role} key={m.id||i}><div className="bubble-role">{m.role==='user'?'Você':'SuportAI'}</div><div className="formatted">{m.content}</div>{Boolean(m.sources?.length)&&<div className="sources"><strong>Fontes consultadas</strong>{m.sources!.map((s,j)=><button key={j} onClick={()=>openSource(s.documentId,s.versionId)} title={s.excerpts?.join('\n')}>{s.excerpts?.length?`[${j+1}] `:''}{s.title} · versão {s.versionNumber??s.versionId.slice(0,8)}{s.historical?' · histórica':''}</button>)}</div>}
  {m.role==='assistant'&&m.id&&<div className="feedback-area">
@@ -386,20 +404,78 @@ function App(){
   return changes.unchanged?<p className="hint">O conteúdo proposto não apresenta diferenças.</p>:<div className="diff-columns"><div><strong>Anterior</strong><pre className="diff-removed">{changes.removed||'Nenhum trecho removido'}</pre></div><div><strong>Proposto</strong><pre className="diff-added">{changes.added||'Nenhum trecho adicionado'}</pre></div></div>;
  })()}</details><button className="secondary" type="button" onClick={()=>void openDoc(p.documentId!)}>Abrir artigo publicado</button></>:<p>{p.content.slice(0,900)}</p>}<button onClick={()=>confirmPending(p.id)}><Check size={16}/> {p.documentId?'Confirmar proposta de atualização':'Confirmar criação de rascunho'}</button></div>)}
   </div><form className="composer" onSubmit={send}><textarea placeholder="Digite sua pergunta..." value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();void send(e as unknown as React.FormEvent);}}}/><button disabled={busy||conversationLoading||!!unconfirmedTurn||!input.trim()} aria-label="Enviar mensagem"><Send size={19}/></button></form></section></div>}
- {tab==='knowledge'&&<div className="columns"><section className="panel"><h2>Artigos e documentos publicados</h2>{docs.length===0?<p className="hint">Nenhum documento publicado ainda.</p>:docs.map(d=><button className="item" key={d.id} onClick={()=>openDoc(d.id)}><BookOpen size={17}/><span>{d.title}<small>{d.space_name} · {d.kind}</small></span></button>)}
- {selectedDoc&&<article className="document"><h3>{selectedDoc.title}</h3><small>Versão {selectedDoc.version.version_number}</small><div className="formatted">{selectedDoc.version.content}</div>{selectedDoc.kind==='ARTICLE'&&selectedDoc.isCurrent!==false&&spaces.some(s=>s.id===selectedDoc.space_id&&s.can_edit)&&<button className="secondary" onClick={startEditing}>Criar revisão deste artigo</button>}{selectedDoc.kind==='PDF'&&selectedDoc.isCurrent!==false&&spaces.some(s=>s.id===selectedDoc.space_id&&s.can_edit)&&<button className="secondary" onClick={startPdfRevision}>Enviar nova versão deste PDF</button>}{(user.role==='APPROVER'||user.role==='ADMIN')&&selectedDoc.isCurrent!==false&&spaces.some(s=>s.id===selectedDoc.space_id&&s.can_approve)&&<button className="danger" onClick={()=>void archiveDoc(selectedDoc.id)}>Arquivar documento</button>}</article>}
-  <div className="drafts-header"><h2>Meus rascunhos</h2><button className="secondary" onClick={()=>void refresh().catch(failed)}><RotateCcw size={14}/> Atualizar</button></div>
-  {drafts.length===0?<p className="hint">Nenhum rascunho ou revisão pendente.</p>:drafts.map(d=><div className="draft-item" key={d.version_id}><strong>{d.title}</strong><small>{d.space_name} · v{d.version_number} · {d.status==='DRAFT'?'Rascunho':d.status==='IN_REVIEW'?'Em revisão':d.status==='CHANGES_REQUESTED'?'Ajustes solicitados':'Rejeitado'} · Índice: {d.index_status}</small>{d.ingestion_error&&<p className="error">{d.ingestion_error}</p>}{d.review_note&&<p className="review-note"><strong>Parecer:</strong> {d.review_note}</p>}<div className="actions"><button className="secondary" onClick={()=>void viewDraft(d.version_id)}>Ver texto</button>{d.status==='DRAFT'&&d.index_status==='READY'&&<button className="secondary" onClick={()=>void submitVersion(d.version_id)}>Enviar para revisão</button>}{d.status==='CHANGES_REQUESTED'&&d.kind==='ARTICLE'&&<button className="secondary" onClick={()=>void startCorrection(d.version_id)}>Preparar correção</button>}{d.status==='CHANGES_REQUESTED'&&d.kind==='PDF'&&<button className="secondary" onClick={()=>startPdfCorrection(d)}>Enviar PDF corrigido</button>}{d.index_status==='FAILED'&&d.status!=='REJECTED'&&d.status!=='CHANGES_REQUESTED'&&<button className="secondary" onClick={()=>void retryVersion(d.version_id)}>Reprocessar</button>}</div></div>)}
-  {draftView&&<article className="document"><div className="drafts-header"><h3>{draftView.title} · v{draftView.version_number}</h3><button className="ghost" onClick={()=>setDraftView(null)}>Fechar</button></div><small>{draftView.status}</small><div className="formatted">{draftView.content||'Aguardando extração do PDF.'}</div></article>}
-  </section><section className="panel"><h2>{pdfTarget?'Enviar versão de PDF':correctionOf?'Corrigir proposta':editing?'Propor atualização':'Adicionar conhecimento'}</h2><p className="hint">{pdfTarget?'O novo arquivo será processado como rascunho. O PDF publicado continuará disponível até a aprovação.':correctionOf?'A correção será uma nova versão em rascunho.':editing?'A revisão só substituirá o artigo publicado após aprovação.':'Crie um artigo ou importe um PDF. O conteúdo só ficará público após revisão.'}</p>
- {editable.length===0?<p>Você não possui permissão de edição.</p>:<><label>Espaço<select value={spaceId} disabled={Boolean(editing||correctionOf||pdfTarget)} onChange={e=>setSpaceId(e.target.value)}>{editable.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}</select></label>
- {!pdfTarget&&<form onSubmit={saveArticle}><label>Título<input required minLength={3} value={title} readOnly={Boolean(editing||correctionOf)} onChange={e=>setTitle(e.target.value)}/></label><label>Procedimento<textarea required minLength={20} value={content} onChange={e=>setContent(e.target.value)} rows={7}/></label><button><Plus size={17}/> {correctionOf?'Salvar correção em novo rascunho':editing?'Salvar proposta de revisão':'Criar rascunho'}</button>{(editing||correctionOf)&&<button type="button" className="secondary" onClick={cancelEditing}>Cancelar edição</button>}</form>}
- {editing&&<details className="diff-preview"><summary>Comparar alterações com a versão publicada</summary>{(()=>{
-   const changes=textDiff(selectedDoc?.version.content||'',content);
-   return changes.unchanged?<p className="hint">Nenhuma mudança detectada.</p>:<div className="diff-columns"><div><strong>Removido</strong><pre className="diff-removed">{changes.removed||'Nenhum trecho removido'}</pre></div><div><strong>Adicionado</strong><pre className="diff-added">{changes.added||'Nenhum trecho adicionado'}</pre></div></div>;
- })()}</details>}
- {!editing&&!correctionOf&&<><label className="upload"><FileUp size={19}/> {pdfTarget?`Selecionar arquivo corrigido: ${pdfTarget.title}`:'Enviar PDF'}<input type="file" accept="application/pdf,.pdf" onChange={uploadPdf}/></label>{pdfTarget&&<button type="button" className="secondary" onClick={()=>setPdfTarget(null)}>Cancelar envio</button>}</>}
- {lastDraft&&<div className="pending"><p>Rascunho salvo. Aguarde o processamento; consulte “Meus rascunhos” para enviar para revisão quando estiver pronto.</p><button className="secondary" onClick={()=>{setLastDraft(null);void refresh().catch(failed);}}>Atualizar rascunhos</button></div>}</>}</section></div>}
+ {tab==='knowledge'&&<div className="knowledge-page">
+  <PublishedKnowledge
+   spaces={spaces}
+   refreshKey={knowledgeRefresh}
+   onCreate={openEditor}
+   onView={document=>{void openDoc(document.id);}}
+   onEdit={document=>{void editPublished(document);}}
+   onPdfRevision={document=>{void pdfPublished(document);}}
+   onArchive={document=>{void archiveDoc(document.id);}}
+   onError={failed}/>
+  <MyDrafts
+   drafts={drafts}
+   lastDraft={lastDraft}
+   onClearNotice={()=>setLastDraft(null)}
+   onRefresh={()=>{void refresh().catch(failed);}}
+   onView={draft=>{void viewDraft(draft.version_id);}}
+   onSubmit={versionId=>{void submitVersion(versionId);}}
+   onCorrect={versionId=>{void startCorrection(versionId);}}
+   onCorrectPdf={draft=>startPdfCorrection(draft)}
+   onRetry={versionId=>{void retryVersion(versionId);}}/>
+  <Modal open={contentOpen&&selectedDoc!==null} onOpenChange={open=>{if(!open)setContentOpen(false);}}
+   title="Conteúdo do conhecimento"
+   description={selectedDoc?spaceName(selectedDoc.space_id)+' · '+(selectedDoc.kind==='PDF'?'PDF':'Artigo'):undefined} wide>
+   {error&&<div className="error" role="alert">{error}</div>}
+   {selectedDoc&&<article className="document">
+    <h3>{selectedDoc.title}</h3>
+    <small>Versão {selectedDoc.version.version_number}</small>
+    <div className="formatted">{selectedDoc.version.content}</div>
+    <div className="actions">
+     {selectedDoc.kind==='ARTICLE'&&selectedDoc.isCurrent!==false&&spaces.some(s=>s.id===selectedDoc.space_id&&s.can_edit)&&
+      <button className="secondary" onClick={()=>startEditing(selectedDoc)}>Criar revisão deste artigo</button>}
+     {selectedDoc.kind==='PDF'&&selectedDoc.isCurrent!==false&&spaces.some(s=>s.id===selectedDoc.space_id&&s.can_edit)&&
+      <button className="secondary" onClick={()=>startPdfRevision(selectedDoc)}>Enviar nova versão deste PDF</button>}
+     {selectedDoc.isCurrent!==false&&spaces.some(s=>s.id===selectedDoc.space_id&&s.can_approve)&&
+      <button className="danger" onClick={()=>void archiveDoc(selectedDoc.id)}>Arquivar documento</button>}
+    </div>
+   </article>}
+  </Modal>
+  <Modal open={draftOpen&&draftView!==null} onOpenChange={open=>{if(!open)setDraftOpen(false);}}
+   title={draftView?.title??'Rascunho'}
+   description={draftView?`v${draftView.version_number} · ${draftView.status}`:undefined} wide>
+   {draftView&&<article className="document">
+    <div className="formatted">{draftView.content||'Aguardando extração do PDF.'}</div>
+   </article>}
+  </Modal>
+  <Modal open={editorOpen} onOpenChange={open=>{if(!open)cancelEditing();}} title={editorTitle} description={editorHint} wide>
+   {editable.length===0?<p>Você não possui permissão de edição.</p>:<>
+    {error&&!contentOpen&&<div className="error" role="alert">{error}</div>}
+    <label>Espaço<select value={spaceId} disabled={Boolean(editing||correctionOf||pdfTarget)} onChange={e=>setSpaceId(e.target.value)}>{editable.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}</select></label>
+    {!pdfTarget&&<form onSubmit={saveArticle}><label>Título<input required minLength={3} value={title} readOnly={Boolean(editing||correctionOf)} onChange={e=>setTitle(e.target.value)}/></label><label>Procedimento<textarea required minLength={20} value={content} onChange={e=>setContent(e.target.value)} rows={7}/></label><div className="ui-modal-footer"><button type="button" className="secondary" onClick={cancelEditing}>Cancelar</button><button type="submit"><Plus size={17}/> {correctionOf?'Salvar correção em novo rascunho':editing?'Salvar proposta de revisão':'Criar rascunho'}</button></div></form>}
+    {editing&&<details className="diff-preview"><summary>Comparar alterações com a versão publicada</summary>{(()=>{
+     const changes=textDiff(selectedDoc?.version.content||'',content);
+     return changes.unchanged?<p className="hint">Nenhuma mudança detectada.</p>:<div className="diff-columns"><div><strong>Removido</strong><pre className="diff-removed">{changes.removed||'Nenhum trecho removido'}</pre></div><div><strong>Adicionado</strong><pre className="diff-added">{changes.added||'Nenhum trecho adicionado'}</pre></div></div>;
+    })()}</details>}
+    {!editing&&!correctionOf&&<><label className="upload"><FileUp size={19}/> {pdfTarget?`Selecionar arquivo corrigido: ${pdfTarget.title}`:'Enviar PDF'}<input type="file" accept="application/pdf,.pdf" onChange={uploadPdf}/></label>{pdfTarget&&<button type="button" className="secondary" onClick={()=>setPdfTarget(null)}>Cancelar envio</button>}</>}
+    {duplicatePrompt&&<section className="panel duplicate-panel" aria-label="Possíveis artigos duplicados">
+     <h3>Encontramos artigos semelhantes a “{duplicatePrompt.title}”</h3>
+     <p className="hint">Evite criar um procedimento duplicado. Você pode abrir o conteúdo existente e propor uma atualização, ou justificar a criação de um artigo diferente.</p>
+     <div className="duplicates-list">{duplicatePrompt.matches.map(match=><div key={match.id} className="duplicate-item"><span><BookOpen size={16}/>{match.title}</span><button type="button" className="secondary" onClick={()=>{void openDoc(match.id);setDuplicatePrompt(null);}}>Abrir artigo</button></div>)}</div>
+     <form onSubmit={continueDuplicate}>
+      <label>Por que é necessário criar outro artigo?
+       <textarea required minLength={15} maxLength={500} rows={2} value={duplicateReason}
+        onChange={e=>setDuplicateReason(e.target.value)} placeholder="Explique a diferença do novo procedimento..."/>
+      </label>
+      <div className="actions"><button>Criar novo artigo com justificativa</button>
+       <button type="button" className="secondary" onClick={()=>{setDuplicatePrompt(null);setDuplicateReason('');}}>Cancelar</button>
+      </div>
+     </form>
+    </section>}
+   </>}
+  </Modal>
+ </div>}
  {tab==='reviews'&&<section className="panel"><h2>Conteúdos em revisão</h2>{review.length===0?<p className="hint">Nenhum conteúdo pendente.</p>:review.map(r=><div className="review" key={r.version_id}>
   <h3>{r.title}</h3><small>{r.space_name} · {r.status} · Indexação: {r.index_status}</small>
   {r.ingestion_error&&<p className="error">{r.ingestion_error}</p>}

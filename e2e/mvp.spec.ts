@@ -77,17 +77,19 @@ test('cadastro, primeiro acesso, conhecimento, conversa e feedback sobrevivem ao
  await expect(page.getByRole('button',{name:'Revisão',exact:true})).toHaveCount(0);
 
  await page.getByRole('button',{name:'Conhecimento',exact:true}).click();
- await expect(page.getByRole('heading',{name:'Adicionar conhecimento'})).toBeVisible();
- await page.getByLabel('Título').fill(documentTitle);
- await page.getByLabel('Procedimento').fill(
+ await expect(page.getByRole('heading',{name:'Conhecimento publicado'})).toBeVisible();
+ await page.getByRole('button',{name:'Novo conhecimento'}).click();
+ await expect(page.getByRole('dialog')).toBeVisible();
+ await page.getByRole('textbox',{name:'Título'}).fill(documentTitle);
+ await page.getByRole('textbox',{name:'Procedimento'}).fill(
    'Em homologação, valide os servidores DNS e registre a data, a origem, o resultado e o responsável pelo teste.'
  );
  await page.getByRole('button',{name:'Criar rascunho'}).click();
- await expect(page.locator('.draft-item',{hasText:documentTitle})).toBeVisible();
+ await expect(page.locator('.draft-row',{hasText:documentTitle})).toBeVisible();
 
  await page.reload();
  await page.getByRole('button',{name:'Conhecimento',exact:true}).click();
- await expect(page.locator('.draft-item',{hasText:documentTitle})).toBeVisible();
+ await expect(page.locator('.draft-row',{hasText:documentTitle})).toBeVisible();
 
  await page.getByRole('button',{name:'Assistente',exact:true}).click();
  await page.getByPlaceholder('Digite sua pergunta...').fill(question);
@@ -193,25 +195,28 @@ test.describe('fluxo editorial com worker real',()=>{
    };
 
    await page.getByRole('button',{name:'Conhecimento',exact:true}).click();
-   await page.getByLabel('Título').fill(title);
-   await page.getByLabel('Procedimento').fill(
+   await page.getByRole('button',{name:'Novo conhecimento'}).click();
+   await page.getByRole('textbox',{name:'Título'}).fill(title);
+   await page.getByRole('textbox',{name:'Procedimento'}).fill(
      'Confira o DNS em cada ambiente de homologação, registre os endereços consultados e valide os testes de conectividade.'
    );
    await page.getByRole('button',{name:'Criar rascunho'}).click();
    await waitIndexed(title);
    await page.getByRole('button',{name:'Atualizar',exact:true}).click();
-   const draft=page.locator('.draft-item',{hasText:title});
+   const draft=page.locator('.draft-row',{hasText:title});
    await expect(draft).toContainText('READY');
-   await draft.getByRole('button',{name:'Enviar para revisão'}).click();
+   await draft.getByRole('button',{name:'Ações de '+title}).click();
+   await page.getByRole('menuitem',{name:'Enviar para revisão'}).click();
    await page.getByRole('button',{name:'Revisão',exact:true}).click();
    const submitted=page.locator('.review',{hasText:title});
    await expect(submitted).toBeVisible();
    await submitted.getByRole('button',{name:'Publicar'}).click();
 
    await page.getByRole('button',{name:'Conhecimento',exact:true}).click();
-   await expect(page.locator('button.item',{hasText:title})).toBeVisible();
-   await page.getByLabel('Título').fill(title);
-   await page.getByLabel('Procedimento').fill(
+   await expect(page.locator('.knowledge-table tr',{hasText:title})).toBeVisible();
+   await page.getByRole('button',{name:'Novo conhecimento'}).click();
+   await page.getByRole('textbox',{name:'Título'}).fill(title);
+   await page.getByRole('textbox',{name:'Procedimento'}).fill(
      'Este segundo rascunho de DNS tem o mesmo título e deve solicitar reconhecimento explícito de duplicidade.'
    );
    await page.getByRole('button',{name:'Criar rascunho'}).click();
@@ -219,6 +224,9 @@ test.describe('fluxo editorial com worker real',()=>{
    await expect(page.locator('.duplicate-item',{hasText:title})).toBeVisible();
    await page.locator('.duplicate-item',{hasText:title}).getByRole('button',{name:'Abrir artigo'}).click();
    await expect(page.locator('.document')).toContainText(title);
+   await page.keyboard.press('Escape');
+   await page.keyboard.press('Escape');
+   await page.getByRole('button',{name:'Novo conhecimento'}).click();
 
    // Negative uploads exercise the actual browser/API boundary.
    const chooser=page.locator('label.upload input[type=file]');
@@ -236,9 +244,12 @@ test.describe('fluxo editorial com worker real',()=>{
      return result.drafts.find(d=>d.title===blankName)?.index_status;
    },{timeout:30_000}).toBe('FAILED');
    await page.getByRole('button',{name:'Atualizar',exact:true}).click();
-   const blankDraft=page.locator('.draft-item',{hasText:blankName});
+   const blankDraft=page.locator('.draft-row',{hasText:blankName});
    await expect(blankDraft).toContainText('FAILED');
-   await expect(blankDraft.getByRole('button',{name:'Enviar para revisão'})).toHaveCount(0);
+   await blankDraft.getByRole('button',{name:'Ações de '+blankName}).click();
+   await expect(page.getByRole('menuitem',{name:'Enviar para revisão'})).toHaveCount(0);
+   await page.keyboard.press('Escape');
+   await page.getByRole('button',{name:'Novo conhecimento'}).click();
 
    const encryptedName='protegido-'+Date.now()+'.pdf';
    const encrypted=await readFile('apps/api/test-fixtures/encrypted-lab.pdf');
@@ -249,9 +260,12 @@ test.describe('fluxo editorial com worker real',()=>{
      return result.drafts.find(d=>d.title===encryptedName)?.index_status;
    },{timeout:30_000}).toBe('FAILED');
    await page.getByRole('button',{name:'Atualizar',exact:true}).click();
-   const encryptedDraft=page.locator('.draft-item',{hasText:encryptedName});
+   const encryptedDraft=page.locator('.draft-row',{hasText:encryptedName});
    await expect(encryptedDraft).toContainText('FAILED');
-   await expect(encryptedDraft.getByRole('button',{name:'Enviar para revisão'})).toHaveCount(0);
+   await encryptedDraft.getByRole('button',{name:'Ações de '+encryptedName}).click();
+   await expect(page.getByRole('menuitem',{name:'Enviar para revisão'})).toHaveCount(0);
+   await page.keyboard.press('Escape');
+   await page.getByRole('button',{name:'Novo conhecimento'}).click();
 
    const tooLarge=Buffer.alloc(8*1024*1024+8192,0x20);
    tooLarge.write('%PDF-1.7');
@@ -270,28 +284,30 @@ test.describe('fluxo editorial com worker real',()=>{
    });
    await waitIndexed(pdfName);
    await page.getByRole('button',{name:'Atualizar',exact:true}).click();
-   const pdfDraft=page.locator('.draft-item',{hasText:pdfName});
+   const pdfDraft=page.locator('.draft-row',{hasText:pdfName});
    await expect(pdfDraft).toContainText('READY');
-   await pdfDraft.getByRole('button',{name:'Enviar para revisão'}).click();
+   await pdfDraft.getByRole('button',{name:'Ações de '+pdfName}).click();
+   await page.getByRole('menuitem',{name:'Enviar para revisão'}).click();
    await page.getByRole('button',{name:'Revisão',exact:true}).click();
    const pdfReview=page.locator('.review',{hasText:pdfName});
    await expect(pdfReview).toBeVisible();
    await pdfReview.getByRole('button',{name:'Publicar'}).click();
    await page.getByRole('button',{name:'Conhecimento',exact:true}).click();
-   await expect(page.locator('button.item',{hasText:pdfName})).toBeVisible();
+   await expect(page.locator('.knowledge-table tr',{hasText:pdfName})).toBeVisible();
 
    // Revising an article must render its before/after summary without overwriting the live document.
-   await page.locator('button.item',{hasText:title}).click();
-   await page.getByRole('button',{name:'Criar revisão deste artigo'}).click();
-   await page.getByLabel('Procedimento').fill('Revisão para homologação: verifique os servidores DNS, confirme a resolução e registre o resultado na auditoria.');
+   await page.getByRole('button',{name:'Ações de '+title}).click();
+   await page.getByRole('menuitem',{name:'Criar revisão deste artigo'}).click();
+   await page.getByRole('textbox',{name:'Procedimento'}).fill('Revisão para homologação: verifique os servidores DNS, confirme a resolução e registre o resultado na auditoria.');
    await page.getByText('Comparar alterações com a versão publicada').click();
    await expect(page.locator('.diff-added')).toContainText('Revisão para homologação');
    await expect(page.locator('.diff-removed')).toContainText('Confira o DNS');
    await page.getByRole('button',{name:'Salvar proposta de revisão'}).click();
    await waitIndexed(title);
    await page.getByRole('button',{name:'Atualizar',exact:true}).click();
-   const articleDraft=page.locator('.draft-item',{hasText:title});
-   await articleDraft.getByRole('button',{name:'Enviar para revisão'}).click();
+   const articleDraft=page.locator('.draft-row',{hasText:title});
+   await articleDraft.getByRole('button',{name:'Ações de '+title}).click();
+   await page.getByRole('menuitem',{name:'Enviar para revisão'}).click();
    await page.getByRole('button',{name:'Revisão',exact:true}).click();
    const revisionReview=page.locator('.review',{hasText:title});
    await expect(revisionReview).toBeVisible();
@@ -301,8 +317,8 @@ test.describe('fluxo editorial com worker real',()=>{
 
    // A published PDF can be updated in-place while its current version stays visible.
    await page.getByRole('button',{name:'Conhecimento',exact:true}).click();
-   await page.locator('button.item',{hasText:pdfName}).click();
-   await page.getByRole('button',{name:'Enviar nova versão deste PDF'}).click();
+   await page.getByRole('button',{name:'Ações de '+pdfName}).click();
+   await page.getByRole('menuitem',{name:'Enviar nova versão deste PDF'}).click();
    const newPdf=await PDFDocument.create();
    const revisedPdfPage=newPdf.addPage([600,400]);
    const pdfFont=await newPdf.embedFont(StandardFonts.Helvetica);
@@ -315,18 +331,20 @@ test.describe('fluxo editorial com worker real',()=>{
    });
    await waitIndexed(pdfName);
    await page.getByRole('button',{name:'Atualizar',exact:true}).click();
-   const currentPdfDraft=page.locator('.draft-item',{hasText:pdfName});
-   await currentPdfDraft.getByRole('button',{name:'Enviar para revisão'}).click();
+   const currentPdfDraft=page.locator('.draft-row',{hasText:pdfName});
+   await currentPdfDraft.getByRole('button',{name:'Ações de '+pdfName}).click();
+   await page.getByRole('menuitem',{name:'Enviar para revisão'}).click();
    await page.getByRole('button',{name:'Revisão',exact:true}).click();
    const currentPdfReview=page.locator('.review',{hasText:pdfName});
    await currentPdfReview.getByRole('button',{name:'Solicitar ajustes'}).click();
    await currentPdfReview.getByPlaceholder('Escreva um parecer claro para o autor...').fill('Adicione a verificação de integridade dos backups ao checklist de infraestrutura.');
    await currentPdfReview.getByRole('button',{name:'Enviar pedido de ajustes'}).click();
    await page.getByRole('button',{name:'Conhecimento',exact:true}).click();
-   const correctionDraft=page.locator('.draft-item',{hasText:pdfName});
+   const correctionDraft=page.locator('.draft-row',{hasText:pdfName});
    await expect(correctionDraft).toContainText('Ajustes solicitados');
    await expect(correctionDraft).toContainText('verificação de integridade');
-   await correctionDraft.getByRole('button',{name:'Enviar PDF corrigido'}).click();
+   await correctionDraft.getByRole('button',{name:'Ações de '+pdfName}).click();
+   await page.getByRole('menuitem',{name:'Enviar PDF corrigido'}).click();
    await expect(page.getByText('Selecionar arquivo corrigido: '+pdfName)).toBeVisible();
    const finalPdf=await PDFDocument.create();
    const finalPage=finalPdf.addPage([600,400]);
@@ -340,20 +358,24 @@ test.describe('fluxo editorial com worker real',()=>{
    });
    await waitIndexed(pdfName);
    await page.getByRole('button',{name:'Atualizar',exact:true}).click();
-   const finalDraft=page.locator('.draft-item',{hasText:pdfName});
+   const finalDraft=page.locator('.draft-row',{hasText:pdfName});
    await expect(finalDraft).not.toContainText('Ajustes solicitados');
-   await finalDraft.getByRole('button',{name:'Enviar para revisão'}).click();
+   await finalDraft.getByRole('button',{name:'Ações de '+pdfName}).click();
+   await page.getByRole('menuitem',{name:'Enviar para revisão'}).click();
    await page.getByRole('button',{name:'Revisão',exact:true}).click();
    await page.locator('.review',{hasText:pdfName}).getByRole('button',{name:'Publicar'}).click();
    await page.getByRole('button',{name:'Conhecimento',exact:true}).click();
-   await page.locator('button.item',{hasText:pdfName}).click();
+   await page.getByRole('button',{name:'Ações de '+pdfName}).click();
+   await page.getByRole('menuitem',{name:'Ver conteúdo'}).click();
    await expect(page.locator('.document')).toContainText('integridade dos backups');
+   await page.keyboard.press('Escape');
 
    // Archive and restore from the real browser. No archived knowledge can
    // remain visible as a published document between these actions.
    page.once('dialog',dialog=>{void dialog.accept();});
-   await page.getByRole('button',{name:'Arquivar documento'}).click();
-   await expect(page.locator('button.item',{hasText:pdfName})).toHaveCount(0);
+   await page.getByRole('button',{name:'Ações de '+pdfName}).click();
+   await page.getByRole('menuitem',{name:'Arquivar documento'}).click();
+   await expect(page.locator('.knowledge-table tr',{hasText:pdfName})).toHaveCount(0);
 
    await page.getByRole('button',{name:'Revisão',exact:true}).click();
    const archivedPdf=page.locator('.draft-item',{hasText:pdfName});
@@ -363,7 +385,7 @@ test.describe('fluxo editorial com worker real',()=>{
    await expect(archivedPdf).toHaveCount(0);
 
    await page.getByRole('button',{name:'Conhecimento',exact:true}).click();
-   await expect(page.locator('button.item',{hasText:pdfName})).toBeVisible();
+   await expect(page.locator('.knowledge-table tr',{hasText:pdfName})).toBeVisible();
  });
 });
 

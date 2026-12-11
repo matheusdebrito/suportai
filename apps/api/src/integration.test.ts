@@ -379,6 +379,26 @@ if(!process.env.TEST_DATABASE_URL){
    assert.equal(allowedRead.statusCode,200,allowedRead.body);
    assert.equal(allowedRead.json().space_id,shared);
    assert.equal(allowedRead.json().version.id,sharedDoc.versionId);
+   // Paginated knowledge list preserves ACL, search and space filters without
+   // shipping document content in the list payload.
+   const listPage=await app.inject({method:'GET',url:'/knowledge/documents?page=1&pageSize=1',headers:auth(reader.cookie)});
+   assert.equal(listPage.statusCode,200,listPage.body);
+   const listBody=listPage.json() as {documents:any[];total:number;page:number;pageSize:number};
+   assert.equal(listBody.page,1);assert.equal(listBody.pageSize,1);assert.equal(listBody.documents.length,1);
+   assert.ok(listBody.total>=1);
+   assert.equal(Object.hasOwn(listBody.documents[0],'content'),false);
+   assert.ok(listBody.documents[0].space_id&&listBody.documents[0].version_number&&listBody.documents[0].updated_at);
+   const searchList=await app.inject({method:'GET',url:'/knowledge/documents?query='+encodeURIComponent('Procedimento DNS '+id),headers:auth(reader.cookie)});
+   assert.equal(searchList.statusCode,200,searchList.body);
+   assert.equal(searchList.json().total,1);
+   assert.equal(searchList.json().documents[0].id,sharedDoc.documentId);
+   const restrictedList=await app.inject({method:'GET',url:'/knowledge/documents?spaceId='+restricted,headers:auth(reader.cookie)});
+   assert.equal(restrictedList.statusCode,200);
+   assert.equal(restrictedList.json().total,0,'Readers must not see restricted spaces');
+   for(const url of ['/knowledge/documents?page=0','/knowledge/documents?pageSize=101','/knowledge/documents?spaceId=not-a-uuid','/knowledge/documents?query='+'x'.repeat(101)]){
+     const invalidList=await app.inject({method:'GET',url,headers:auth(reader.cookie)});
+     assert.equal(invalidList.statusCode,400,url);
+   }
    // Previously plainto_tsquery('simple') required ALL words from this
    // natural question, including "como" and "empresa", and returned zero.
    const naturalActor=await actorForSession(reader.cookie.split('=')[1]);

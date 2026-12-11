@@ -19,3 +19,28 @@ export type SpacePermission={
  effective:EffectivePermission;
 };
 export type PaginatedUsers={users:AdminUser[];total:number;page:number;pageSize:number};
+
+export type Draft={
+ version_id:string;
+ document_id:string;
+ title:string;
+ kind:'ARTICLE'|'PDF';
+ version_number:number;
+ status:'DRAFT'|'IN_REVIEW'|'CHANGES_REQUESTED'|'REJECTED';
+ index_status:'READY'|'PENDING'|'FAILED';
+ space_name:string;
+ ingestion_error?:string;
+ review_note?:string;
+};
+export type DraftDetail=Draft&{content:string;space_id:string};
+export type KnowledgeListItem={
+ id:string;
+ title:string;
+ kind:'ARTICLE'|'PDF';
+ space_id:string;
+ space_name:string;
+ version_number:number;
+ updated_at:string;
+ current_version_id?:string;
+};
+export type PaginatedKnowledge={documents:KnowledgeListItem[];total:number;page:number;pageSize:number};
