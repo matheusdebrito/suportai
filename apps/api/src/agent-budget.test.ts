@@ -92,5 +92,19 @@ test('missing provider usage is estimated, never interpreted as zero-cost',()=>{
  const metrics=budget.metrics('answered');
  assert.ok(metrics.promptTokens>0);
  assert.ok(metrics.completionTokens>0);
+ assert.deepEqual(metrics.tokenAccounting,{observedPromptTokens:0,observedCompletionTokens:0,
+  estimatedPromptTokens:metrics.promptTokens,estimatedCompletionTokens:metrics.completionTokens});
  assert.equal(Object.keys(metrics).some(key=>/text|question|document|source/i.test(key)),false);
+});
+test('SA04.2: observed provider usage is separated from local estimates',()=>{
+ const budget=new AgentBudget();
+ assert.ok(budget.startModelTurn());
+ budget.recordModelUsage({prompt_tokens:321,completion_tokens:45},900,300);
+ budget.recordModelUsage({prompt_tokens:null,completion_tokens:null},300,60);
+ const metrics=budget.metrics('answered');
+ assert.deepEqual(metrics.tokenAccounting,{observedPromptTokens:321,observedCompletionTokens:45,
+  estimatedPromptTokens:100,estimatedCompletionTokens:20});
+ assert.equal(metrics.promptTokens,421);
+ assert.equal(metrics.completionTokens,65);
+ assert.equal(JSON.stringify(metrics).includes('observação'),false);
 });

@@ -62,7 +62,8 @@ if(!process.env.TEST_DATABASE_URL){
     const {actor,conversation}=fixture;
     const document=randomUUID();
     const version=randomUUID();
-    const draft:InvestigationDraft={topic:'Conexão',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[version]};
+    const draft:InvestigationDraft={topic:'Conexão',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[version],
+      progress:{pending:{operation:'Inspeção',instruction:'Confira a luz de estado.',question:'A luz está acesa?',versionIds:[version]},reports:[]}};
     try{
       const space=await transaction(async client=>{
         const inserted=await client.query(`INSERT INTO documents(id,space_id,title,kind)
@@ -81,7 +82,7 @@ if(!process.env.TEST_DATABASE_URL){
       assert.deepEqual(await readInvestigationState(actor,conversation,id),created.state);
       await query('UPDATE space_grants SET can_read=false WHERE space_id=$1 AND user_id=$2',[space,actor.id]);
       assert.equal(await readInvestigationState(actor,conversation,id),null);
-      assert.deepEqual(await saveInvestigationState(actor,conversation,{...draft,sourceVersionIds:[]},{id,expectedRevision:1}),
+      assert.deepEqual(await saveInvestigationState(actor,conversation,{...draft,sourceVersionIds:[],progress:undefined},{id,expectedRevision:1}),
         {status:'source_unavailable'});
       await query('UPDATE space_grants SET can_read=true WHERE space_id=$1 AND user_id=$2',[space,actor.id]);
       assert.deepEqual(await readInvestigationState(actor,conversation,id),created.state);
@@ -89,15 +90,15 @@ if(!process.env.TEST_DATABASE_URL){
       assert.equal(await readInvestigationState(actor,conversation,id),null);
       await query('DELETE FROM documents WHERE id=$1',[document]);
       assert.equal(await readInvestigationState(actor,conversation,id),null);
-      assert.deepEqual(await saveInvestigationState(actor,conversation,{...draft,sourceVersionIds:[]},{id,expectedRevision:1}),
+      assert.deepEqual(await saveInvestigationState(actor,conversation,{...draft,sourceVersionIds:[],progress:undefined},{id,expectedRevision:1}),
         {status:'source_unavailable'});
 
-      const noSource=await saveInvestigationState(actor,conversation,{...draft,sourceVersionIds:[]});
+      const noSource=await saveInvestigationState(actor,conversation,{...draft,sourceVersionIds:[],progress:undefined});
       assert.equal(noSource.status,'saved');
       await query('UPDATE users SET auth_revision=1 WHERE id=$1',[actor.id]);
       assert.equal(await readInvestigationState(actor,conversation,noSource.state.id),null);
       assert.equal(await readInvestigationState({...actor,auth_revision:1},conversation,noSource.state.id),null);
-      await assert.rejects(saveInvestigationState(actor,conversation,{...draft,sourceVersionIds:[]}),{statusCode:403});
+      await assert.rejects(saveInvestigationState(actor,conversation,{...draft,sourceVersionIds:[],progress:undefined}),{statusCode:403});
     }finally{
       await query('DELETE FROM documents WHERE id=$1',[document]);
       await fixture.cleanup();

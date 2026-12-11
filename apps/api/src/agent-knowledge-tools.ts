@@ -1,7 +1,7 @@
 import {query} from './db.js';
 import type {Actor} from './security.js';
 import type {Source} from './retrieval.js';
-import {hasSecrets,hasInfrastructureSecrets} from './knowledge.js';
+import {hasKnowledgeSecrets,projectKnowledgeContent} from './credential-policy.js';
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function validDocumentId(value:unknown):value is string{
@@ -30,10 +30,12 @@ export async function getPublishedDocument(actor:Actor,documentId:string):
  AND (s.visibility='SHARED' OR COALESCE(g.can_read,false)) LIMIT 1`,
  [documentId,actor.id,actor.auth_revision,actor.role]);
  const x=r.rows[0];
- if(!x||hasSecrets(x.title)||hasInfrastructureSecrets(x.content))return null;
+ if(!x||hasKnowledgeSecrets(x.title))return null;
+ const content=projectKnowledgeContent(x.content);
+ if(content===null)return null;
  return {id:x.id,title:x.title,kind:x.kind,versionId:x.version_id,
   versionNumber:Number(x.version_number),
-  content:x.content.slice(0,10_000),truncated:x.content.length>10_000};
+  content:content.slice(0,10_000),truncated:content!==x.content||content.length>10_000};
 }
 export async function getVisibleDocumentVersions(actor:Actor,documentId:string):
  Promise<HistoricalVersion[]>{
@@ -49,13 +51,15 @@ export async function getVisibleDocumentVersions(actor:Actor,documentId:string):
  AND v.status IN ('PUBLISHED','ARCHIVED') AND v.index_status='READY'
  AND (s.visibility='SHARED' OR COALESCE(g.can_read,false))
  ORDER BY (v.id=d.current_version_id) DESC,v.version_number DESC LIMIT 6`,[documentId,actor.id,actor.auth_revision,actor.role]);
- return r.rows.filter(x=>!hasInfrastructureSecrets(x.content)&&!hasSecrets(x.title)).map(x=>({
-  id:x.id,number:Number(x.version_number),status:x.status,
-  isCurrent:Boolean(x.is_current),title:x.title,excerpt:x.content.slice(0,2400)
- }));
+ return r.rows.flatMap(x=>{
+  const content=projectKnowledgeContent(x.content);
+  if(hasKnowledgeSecrets(x.title)||content===null)return [];
+  return [{id:x.id,number:Number(x.version_number),status:x.status,
+   isCurrent:Boolean(x.is_current),title:x.title,excerpt:content.slice(0,2400)}];
+ });
 }
 export function documentToSource(document:DocumentDetail):Source{
  return {documentId:document.id,versionId:document.versionId,
   versionNumber:document.versionNumber,ordinal:-1,title:document.title,
-  content:document.content,score:1};
+  content:document.content,score:1,completeDocument:!document.truncated};
 }

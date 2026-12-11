@@ -1,0 +1,30 @@
+# Contrato de prompts do SuportAI
+
+Extração incremental dos templates fixos para `apps/api/src/agent-prompts.ts`. Preserva os textos especializados anteriores, com explicitação da fronteira de confiança na geração.
+
+| Responsabilidade | Templates |
+|---|---|
+| Interpretação, consulta e observações para memória | semanticInterpreter |
+| Investigação, seleção e geração | generation, adaptiveSupport, plannedSupport |
+| Composição fundamentada | evidencePlanning |
+| Revisão de evidências | groundingReview, groundingRecovery, sourceAlignedReview, plannedReview |
+| Entailment textual | entailment |
+| Segurança de perguntas e mensagens sociais | dialogueReview |
+| Intenção editorial | editorialIntent |
+
+A memória continua subordinada à validação semântica e ao backend. Não há uma nova chamada por responsabilidade.
+
+## Montagem e versionamento
+
+`buildInitialAgentMessages` recebe políticas do servidor e contextos previamente autorizados e sanitizados. Preserva a ordem e a janela de oito mensagens. Memória, interpretação, investigação, histórico e objetivo não entram no system. `withAuthorizedEvidenceCatalog` acrescenta a política fixa de composição ao system e envia o catálogo autorizado como JSON de dados. O loop continua podendo consultar ferramentas dentro dos limites vigentes. A montagem não concede acesso nem substitui filtros, revalidação ou proteção de credenciais.
+
+`promptManifest()` gera SHA-256 de cada um dos 12 templates e do manifesto ordenado. `PROMPT_CONTRACT_IDENTITY` acompanha as métricas do agente sem conteúdo de conversas. A identidade cobre templates fixos, não toda a execução, schemas de ferramentas ou configuração do modelo. Políticas dinâmicas e instruções de reparo permanecem nos respectivos componentes. Revisar versão ao alterar comportamento.
+
+## Validação
+
+- `node --import tsx --test apps/api/src/agent-prompts.test.ts` na raiz com dependências existentes.
+- `npm run typecheck`, `npm test`, `npm run build` e CI.
+- Preservar regressões de interpretação, recuperação, grounding, memória, prévias e segurança.
+- Comparação real somente com autorização, corpus sintético, baseline, modelo e orçamento controlados.
+
+Sem alteração de provedor, modelo, thresholds, top-k, estratégia de ingestão, migrations ou permissões.

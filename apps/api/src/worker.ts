@@ -1,8 +1,10 @@
 import './env.js';
 import {extractPdfText} from './pdf-extract.js';
 import {pool,query} from './db.js';
-import {chunks,hasInfrastructureSecrets} from './knowledge.js';
-import {embedText} from './llm.js';
+import {hasKnowledgeSecrets} from './credential-policy.js';
+import {configuredEmbeddingModel,EMBEDDING_DIMENSIONS} from './llm.js';
+import {prepareIngestion,ingestionSettings} from './ingestion-strategy.js';
+import {collectPreparedIndexEmbeddings} from './index-embeddings.js';
 import {safeErrorType,safeWorkerFailure} from './safe-errors.js';
 import {claimJob,renewLease,storeClaimedResult,failClaimedJob,expireStaleJobs} from './worker-jobs.js';
 import {INVESTIGATION_CLEANUP_BATCH_SIZE,purgeExpiredInvestigations} from './investigation-state.js';
@@ -15,7 +17,7 @@ async function processNext():Promise<boolean>{
  const job=await claimJob();
  if(!job)return false;
  try{
-   const r=await query('SELECT content,pdf_bytes FROM document_versions WHERE id=$1',[job.versionId]);
+   const r=await query('SELECT v.content,v.pdf_bytes,d.title FROM document_versions v JOIN documents d ON d.id=v.document_id WHERE v.id=$1',[job.versionId]);
    if(!r.rowCount)throw new Error('Versão inexistente');
    let text=r.rows[0].content as string;
    if(r.rows[0].pdf_bytes){
@@ -23,19 +25,17 @@ async function processNext():Promise<boolean>{
      // PDF bytes are untrusted. Parse in a subprocess with no inherited secrets.
      text=await extractPdfText(bytes);
    }
-   if(hasInfrastructureSecrets(text))throw new Error('Possível credencial detectada; revisão necessária');
+   if(hasKnowledgeSecrets(text))throw new Error('Possível credencial detectada; revisão necessária');
    if(!text.trim())throw new Error('Documento vazio');
    if(text.length>450000)throw new Error('Documento muito extenso; divida-o em arquivos menores');
-   const parts=chunks(text);
-   if(parts.length>500)throw new Error('Quantidade de trechos excede o limite; processamento interrompido');
-   const vectors:(number[]|null)[]=[];
-   for(const part of parts){
-     // Keep lease alive across potentially slow embedding calls.
-     if(!await renewLease(job))return true;
-     try{vectors.push(await embedText(part));}
-     catch{vectors.push(null);}
-   }
-   await storeClaimedResult(job,text,parts,vectors);
+   const prepared=prepareIngestion(r.rows[0].title,text,ingestionSettings(configuredEmbeddingModel(),EMBEDDING_DIMENSIONS));
+   const parts=prepared.chunks.map(chunk=>chunk.content);
+   const index=await collectPreparedIndexEmbeddings(prepared,()=>renewLease(job));
+   if(!index)return true;
+   const stored=await storeClaimedResult(job,text,parts,index.vectors);
+   // Report only committed coverage, never document content, version IDs or
+   // external error strings. READY is compatible with a lexical-only index.
+   if(stored)console.info('Index embedding coverage',JSON.stringify({...index.summary,strategy:prepared.manifest.strategy,configurationHash:prepared.manifest.configurationHash}));
  }catch(e){
    await failClaimedJob(job,safeWorkerFailure(e));
  }

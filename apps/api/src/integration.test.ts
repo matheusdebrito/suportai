@@ -796,7 +796,7 @@ if(!process.env.TEST_DATABASE_URL){
    const comparisonRequests:OpenAI.Chat.Completions.ChatCompletionMessageParam[][]=[];
    const comparisonModel={chat:{completions:{create:async(request:OpenAI.Chat.Completions.ChatCompletionCreateParams)=>{
      comparisonRequests.push([...request.messages]);
-     if(request.response_format?.type==='json_object'){
+     if(request.response_format?.type==='json_schema'){
        const {evidence}=JSON.parse(String(request.messages[1].content)) as {evidence:{evidence:number;versionId:string}[]};
        const old=evidence.find(item=>item.versionId===newPdfVersion.versionId);
        const current=evidence.find(item=>item.versionId===newestDraft.versionId);
@@ -959,7 +959,11 @@ if(!process.env.TEST_DATABASE_URL){
 
    await query('INSERT INTO space_grants(user_id,space_id,can_read,can_edit,can_approve) VALUES($1,$2,true,true,true)',[reviewer.id,restricted]);
    const operationalFixture='fixture-device-'+randomUUID();
-   const privDraft=await app.inject({method:'POST',url:'/knowledge/articles',headers:auth(reviewer.cookie),payload:{spaceId:restricted,title:'Segredo '+id,content:'Instrução de teste restrito: procedimento interno sobre um servidor de laboratório isolado.\nSenha: '+operationalFixture}});
+   const deniedSecretArticle=await app.inject({method:'POST',url:'/knowledge/articles',headers:auth(reviewer.cookie),payload:{spaceId:restricted,title:'Credencial sintética '+id,content:'Instrução de teste do servidor.\nSenha padrão: fixture-short'}});
+   assert.equal(deniedSecretArticle.statusCode,422);
+   assert.doesNotMatch(deniedSecretArticle.body,/fixture-short/);
+   // Keep the authorization regression independent of the credential policy.
+   const privDraft=await app.inject({method:'POST',url:'/knowledge/articles',headers:auth(reviewer.cookie),payload:{spaceId:restricted,title:'Segredo '+id,content:'Instrução de teste restrito: procedimento interno sobre um servidor de laboratório isolado.\nIdentificador do equipamento: '+operationalFixture}});
    assert.equal(privDraft.statusCode,201,privDraft.body);
    const privateDoc=privDraft.json() as {documentId:string;versionId:string};
    const leaked=await app.inject({method:'GET',url:`/knowledge/documents/${privateDoc.documentId}`,headers:auth(reader.cookie)});
