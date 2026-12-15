@@ -117,7 +117,8 @@ export function registerKnowledge(app:FastifyInstance) {
    const a=await requireActor(req);
    const id=(req.params as {id:string}).id;
    const r=await query(`SELECT v.id AS version_id,v.document_id,v.version_number,
-      v.status,v.index_status,v.review_note,v.content,d.title,d.kind,d.space_id,s.name AS space_name
+      v.status,v.index_status,v.review_note,v.content,v.base_version_id,
+      (d.current_version_id IS NOT NULL) AS has_published,d.title,d.kind,d.space_id,s.name AS space_name
      FROM document_versions v
      JOIN documents d ON d.id=v.document_id
      JOIN spaces s ON s.id=d.space_id
@@ -128,6 +129,97 @@ export function registerKnowledge(app:FastifyInstance) {
        AND (s.visibility='SHARED' OR COALESCE(g.can_read,false)) AND COALESCE(g.can_edit,false)`,[id,a.id]);
    if(!r.rowCount) throw Object.assign(new Error('Rascunho não encontrado'),{statusCode:404});
    return r.rows[0];
+ });
+ app.patch('/knowledge/drafts/:id',async(req,reply)=>{
+   const actor=await requireActor(req);
+   const id=(req.params as {id:string}).id;
+   if(!uuid.test(id))return reply.code(404).send({error:'Rascunho não encontrado'});
+   const body=req.body as {content?:unknown;spaceId?:unknown}|undefined;
+   const content=typeof body?.content==='string'?body.content.trim():'';
+   if(content.length<20||content.length>100000)
+     return reply.code(400).send({error:'Rascunho inválido: o texto deve ter entre 20 e 100.000 caracteres'});
+   if(hasKnowledgeSecrets(content))
+     return reply.code(422).send({error:'Possível credencial no conteúdo. Remova-a antes de salvar'});
+   const requestedSpaceId=typeof body?.spaceId==='string'?body.spaceId.trim():undefined;
+   if(requestedSpaceId!==undefined&&!uuid.test(requestedSpaceId))
+     return reply.code(400).send({error:'Espaço inválido'});
+   const result=await transaction(async c=>{
+     await requireCurrentActor(c,actor);
+     const r=await c.query(
+       'SELECT v.id,v.document_id,v.authored_by,v.status,v.superseded_by,v.base_version_id,d.space_id,d.kind,d.current_version_id,d.archived_at '+
+       'FROM document_versions v JOIN documents d ON d.id=v.document_id WHERE v.id=$1 FOR UPDATE OF v,d',[id]);
+     const ver=r.rows[0];
+     if(!ver||ver.authored_by!==actor.id||ver.archived_at)return {error:'NOT_FOUND' as const};
+     const perm=await c.query('SELECT s.visibility,g.can_read,g.can_edit FROM spaces s '+
+       'LEFT JOIN space_grants g ON g.space_id=s.id AND g.user_id=$2 WHERE s.id=$1',[ver.space_id,actor.id]);
+     const p=perm.rows[0];
+     if(!(p&&p.can_edit&&(p.visibility==='SHARED'||p.can_read)))return {error:'FORBIDDEN' as const};
+     if(ver.kind!=='ARTICLE')return {error:'UNSUPPORTED' as const};
+     if(ver.status!=='DRAFT'||ver.superseded_by)return {error:'CONFLICT' as const};
+     const nextSpaceId=requestedSpaceId??ver.space_id;
+     if(nextSpaceId!==ver.space_id){
+       if(ver.base_version_id||ver.current_version_id)return {error:'SPACE_LOCKED' as const};
+       const targetPerm=await c.query('SELECT s.id,s.visibility,g.can_read,g.can_edit FROM spaces s '+
+         'LEFT JOIN space_grants g ON g.space_id=s.id AND g.user_id=$2 WHERE s.id=$1',[nextSpaceId,actor.id]);
+       const tp=targetPerm.rows[0];
+       if(!tp)return {error:'SPACE_NOT_FOUND' as const};
+       if(!(tp.can_edit&&(tp.visibility==='SHARED'||tp.can_read)))return {error:'FORBIDDEN' as const};
+       await c.query('UPDATE documents SET space_id=$2 WHERE id=$1',[ver.document_id,nextSpaceId]);
+     }
+     await c.query("UPDATE document_versions SET content=$2,index_status='PENDING' WHERE id=$1",[id,content]);
+     await c.query('DELETE FROM knowledge_chunks WHERE version_id=$1',[id]);
+     await c.query(
+       "INSERT INTO ingestion_jobs(version_id,status,error,attempts,lease_token,updated_at) VALUES($1,'PENDING',NULL,0,NULL,now()) "+
+       "ON CONFLICT(version_id) DO UPDATE SET status='PENDING',error=NULL,attempts=0,lease_token=NULL,updated_at=now()",[id]);
+     await c.query("INSERT INTO audit_events(actor_id,action,resource_id) VALUES($1,'KNOWLEDGE_DRAFT_UPDATED',$2)",[actor.id,ver.document_id]);
+     return {documentId:ver.document_id as string,versionId:ver.id as string,spaceId:nextSpaceId as string,indexStatus:'PENDING' as const};
+   });
+   if('error' in result){
+     if(result.error==='NOT_FOUND')return reply.code(404).send({error:'Rascunho não encontrado'});
+     if(result.error==='SPACE_NOT_FOUND')return reply.code(404).send({error:'Espaço não encontrado'});
+     if(result.error==='FORBIDDEN')return reply.code(403).send({error:'Permissão de edição revogada ou ausente no espaço'});
+     if(result.error==='UNSUPPORTED')return reply.code(415).send({error:'Apenas rascunhos de artigos podem ser editados'});
+     if(result.error==='SPACE_LOCKED')return reply.code(409).send({error:'Não é possível alterar o espaço de uma revisão de documento publicado'});
+     return reply.code(409).send({error:'Este rascunho não pode mais ser editado'});
+   }
+   return result;
+ });
+ app.delete('/knowledge/drafts/:id',async(req,reply)=>{
+   const actor=await requireActor(req);
+   const id=(req.params as {id:string}).id;
+   if(!uuid.test(id))return reply.code(404).send({error:'Rascunho não encontrado'});
+   const result=await transaction(async c=>{
+     await requireCurrentActor(c,actor);
+     const r=await c.query(
+       'SELECT v.id,v.document_id,v.authored_by,v.status,v.superseded_by,d.space_id,d.current_version_id,d.archived_at '+
+       'FROM document_versions v JOIN documents d ON d.id=v.document_id WHERE v.id=$1 FOR UPDATE OF v,d',[id]);
+     const ver=r.rows[0];
+     if(!ver||ver.authored_by!==actor.id||ver.archived_at)return {error:'NOT_FOUND' as const};
+     const perm=await c.query('SELECT s.visibility,g.can_read,g.can_edit FROM spaces s '+
+       'LEFT JOIN space_grants g ON g.space_id=s.id AND g.user_id=$2 WHERE s.id=$1',[ver.space_id,actor.id]);
+     const p=perm.rows[0];
+     if(!(p&&p.can_edit&&(p.visibility==='SHARED'||p.can_read)))return {error:'FORBIDDEN' as const};
+     if(ver.superseded_by||!['DRAFT','CHANGES_REQUESTED','REJECTED'].includes(ver.status))return {error:'CONFLICT' as const};
+     await c.query('UPDATE document_versions SET superseded_by=NULL WHERE superseded_by=$1',[id]);
+     await c.query('UPDATE pending_actions SET result_version_id=NULL WHERE result_version_id=$1',[id]);
+     await c.query('UPDATE pending_actions SET base_version_id=NULL WHERE base_version_id=$1',[id]);
+     await c.query('DELETE FROM document_versions WHERE id=$1',[id]);
+     if(!ver.current_version_id){
+       const remaining=await c.query('SELECT 1 FROM document_versions WHERE document_id=$1 LIMIT 1',[ver.document_id]);
+       if(!remaining.rowCount){
+         await c.query('UPDATE pending_actions SET document_id=NULL WHERE document_id=$1',[ver.document_id]);
+         await c.query('DELETE FROM documents WHERE id=$1',[ver.document_id]);
+       }
+     }
+     await c.query("INSERT INTO audit_events(actor_id,action,resource_id) VALUES($1,'KNOWLEDGE_DRAFT_DELETED',$2)",[actor.id,ver.document_id]);
+     return {ok:true,deletedVersionId:id};
+   });
+   if('error' in result){
+     if(result.error==='NOT_FOUND')return reply.code(404).send({error:'Rascunho não encontrado'});
+     if(result.error==='FORBIDDEN')return reply.code(403).send({error:'Permissão de edição revogada'});
+     return reply.code(409).send({error:'Não é possível excluir um rascunho em revisão ou já substituído'});
+   }
+   return result;
  });
  app.get('/knowledge/documents/:id',async req=>{
    const a=await requireActor(req);

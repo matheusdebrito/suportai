@@ -37,15 +37,127 @@ type Editing={documentId:string;baseVersionId:string};
 type PdfTarget={kind:'revision'|'correction';id:string;baseVersionId?:string;title:string};
 type Review={version_id:string;document_id:string;title:string;space_name:string;status:string;index_status:string;content:string;base_content?:string|null;ingestion_error?:string};
 type ArchivedDoc={id:string;title:string;kind:'ARTICLE'|'PDF';space_name:string;archived_at:string;current_version_id:string};
-function textDiff(before:string,after:string){
+type DiffSpan={text:string;changed:boolean};
+type SplitDiffRow={
+ type:'equal'|'change';
+ oldNo:number|null;
+ newNo:number|null;
+ oldSpans:DiffSpan[]|null;
+ newSpans:DiffSpan[]|null;
+};
+function lcsPairs<T>(a:T[],b:T[],limit:number):[number,number][]{
+ const m=a.length,n=b.length;
+ if(!m||!n||m*n>limit)return [];
+ const dp=Array.from({length:m+1},()=>new Uint32Array(n+1));
+ for(let i=m-1;i>=0;i--){
+  for(let j=n-1;j>=0;j--){
+   dp[i][j]=a[i]===b[j]?dp[i+1][j+1]+1:Math.max(dp[i+1][j],dp[i][j+1]);
+  }
+ }
+ const pairs:[number,number][]=[];
+ let i=0,j=0;
+ while(i<m&&j<n){
+  if(a[i]===b[j]){pairs.push([i,j]);i++;j++;}
+  else if(dp[i+1][j]>=dp[i][j+1])i++;
+  else j++;
+ }
+ return pairs;
+}
+function inlineWordDiff(before:string,after:string):{oldSpans:DiffSpan[];newSpans:DiffSpan[]}{
+ const a=before.match(/\S+|\s+/g)??[],b=after.match(/\S+|\s+/g)??[];
+ const pairs=lcsPairs(a,b,160000);
+ const oldSpans:DiffSpan[]=[],newSpans:DiffSpan[]=[];
+ const push=(target:DiffSpan[],text:string,changed:boolean)=>{
+  if(!text)return;
+  const last=target[target.length-1];
+  if(last&&last.changed===changed)last.text+=text;
+  else target.push({text,changed});
+ };
+ if(!pairs.length&&a.length&&b.length){
+  push(oldSpans,before,true);push(newSpans,after,true);
+  return {oldSpans,newSpans};
+ }
+ let ai=0,bi=0;
+ for(const [mi,mj] of pairs){
+  if(ai<mi)push(oldSpans,a.slice(ai,mi).join(''),true);
+  if(bi<mj)push(newSpans,b.slice(bi,mj).join(''),true);
+  push(oldSpans,a[mi],false);push(newSpans,b[mj],false);
+  ai=mi+1;bi=mj+1;
+ }
+ if(ai<a.length)push(oldSpans,a.slice(ai).join(''),true);
+ if(bi<b.length)push(newSpans,b.slice(bi).join(''),true);
+ return {oldSpans,newSpans};
+}
+function buildSplitDiff(before:string,after:string){
  const a=before.replace(/\r\n/g,'\n').split('\n'),b=after.replace(/\r\n/g,'\n').split('\n');
+ const rows:SplitDiffRow[]=[];
  let prefix=0;
- while(prefix<a.length&&prefix<b.length&&a[prefix]===b[prefix])prefix++;
+ while(prefix<a.length&&prefix<b.length&&a[prefix]===b[prefix]){
+  rows.push({type:'equal',oldNo:prefix+1,newNo:prefix+1,oldSpans:[{text:a[prefix],changed:false}],newSpans:[{text:b[prefix],changed:false}]});
+  prefix++;
+ }
  let suffix=0;
  while(suffix<a.length-prefix&&suffix<b.length-prefix&&a[a.length-1-suffix]===b[b.length-1-suffix])suffix++;
- const oldText=a.slice(prefix,a.length-suffix).join('\n');
- const newText=b.slice(prefix,b.length-suffix).join('\n');
- return {removed:oldText.slice(0,4000),added:newText.slice(0,4000),unchanged:oldText===newText};
+ const aMid=a.slice(prefix,a.length-suffix),bMid=b.slice(prefix,b.length-suffix);
+ const pairs=lcsPairs(aMid,bMid,250000);
+ const pushChangeBlock=(remStart:number,remEnd:number,addStart:number,addEnd:number)=>{
+  const remCount=remEnd-remStart,addCount=addEnd-addStart,count=Math.max(remCount,addCount);
+  for(let k=0;k<count;k++){
+   const hasOld=k<remCount,hasNew=k<addCount;
+   const oldText=hasOld?aMid[remStart+k]:null,newText=hasNew?bMid[addStart+k]:null;
+   if(oldText!==null&&newText!==null){
+    const inline=inlineWordDiff(oldText,newText);
+    rows.push({type:'change',oldNo:prefix+remStart+k+1,newNo:prefix+addStart+k+1,oldSpans:inline.oldSpans,newSpans:inline.newSpans});
+   }else if(oldText!==null){
+    rows.push({type:'change',oldNo:prefix+remStart+k+1,newNo:null,oldSpans:[{text:oldText,changed:false}],newSpans:null});
+   }else if(newText!==null){
+    rows.push({type:'change',oldNo:null,newNo:prefix+addStart+k+1,oldSpans:null,newSpans:[{text:newText,changed:false}]});
+   }
+  }
+ };
+ let ai=0,bi=0;
+ for(const [mi,mj] of pairs){
+  if(ai<mi||bi<mj)pushChangeBlock(ai,mi,bi,mj);
+  rows.push({type:'equal',oldNo:prefix+mi+1,newNo:prefix+mj+1,oldSpans:[{text:aMid[mi],changed:false}],newSpans:[{text:bMid[mj],changed:false}]});
+  ai=mi+1;bi=mj+1;
+ }
+ if(ai<aMid.length||bi<bMid.length)pushChangeBlock(ai,aMid.length,bi,bMid.length);
+ for(let s=0;s<suffix;s++){
+  const oldIdx=a.length-suffix+s,newIdx=b.length-suffix+s;
+  rows.push({type:'equal',oldNo:oldIdx+1,newNo:newIdx+1,oldSpans:[{text:a[oldIdx],changed:false}],newSpans:[{text:b[newIdx],changed:false}]});
+ }
+ return {rows,unchanged:rows.every(r=>r.type==='equal')};
+}
+function renderDiffSpans(spans:DiffSpan[],kind:'old'|'new'){
+ return spans.map((span,idx)=>span.changed
+  ?<mark key={idx} className={kind==='old'?'diff-word-del':'diff-word-ins'}>{span.text}</mark>
+  :<span key={idx}>{span.text}</span>);
+}
+function DiffPreview({before,after,summary,emptyText,removedLabel='Versão publicada (anterior)',addedLabel='Nova versão (proposta)'}:{before:string;after:string;summary:string;emptyText:string;removedLabel?:string;addedLabel?:string;showBase?:boolean}){
+ const diff=buildSplitDiff(before,after);
+ return <details className="diff-preview">
+  <summary>{summary}</summary>
+  {diff.unchanged?<p className="hint">{emptyText}</p>:<div className="split-diff">
+   <div className="split-diff-head">
+    <div>{removedLabel}</div>
+    <div>{addedLabel}</div>
+   </div>
+   <div className="split-diff-body">
+    {diff.rows.map((row,idx)=><div className="split-diff-row" key={idx}>
+     <div className={'split-diff-cell '+(row.oldSpans===null?'empty':row.type==='change'?'removed diff-removed':'')}>
+      <span className="diff-ln">{row.oldNo??''}</span>
+      <span className="diff-sign">{row.type==='change'&&row.oldSpans!==null?'-':''}</span>
+      <span className="diff-text">{row.oldSpans?renderDiffSpans(row.oldSpans,'old'):''}</span>
+     </div>
+     <div className={'split-diff-cell '+(row.newSpans===null?'empty':row.type==='change'?'added diff-added':'')}>
+      <span className="diff-ln">{row.newNo??''}</span>
+      <span className="diff-sign">{row.type==='change'&&row.newSpans!==null?'+':''}</span>
+      <span className="diff-text">{row.newSpans?renderDiffSpans(row.newSpans,'new'):''}</span>
+     </div>
+    </div>)}
+   </div>
+  </div>}
+ </details>;
 }
 function App(){
  const [user,setUser]=useState<User|null>(null);
@@ -88,6 +200,8 @@ function App(){
  const [editing,setEditing]=useState<Editing|null>(null);
  const [pdfTarget,setPdfTarget]=useState<PdfTarget|null>(null);
  const [correctionOf,setCorrectionOf]=useState<string|null>(null);
+ const [editingDraft,setEditingDraft]=useState<string|null>(null);
+ const [draftCanChangeSpace,setDraftCanChangeSpace]=useState(false);
  const [reviewDecision,setReviewDecision]=useState<{id:string;action:'reject'|'request-changes'}|null>(null);
  const [reviewNote,setReviewNote]=useState('');
  const [departments,setDepartments]=useState<Department[]>([]);
@@ -180,7 +294,7 @@ function App(){
   const doc=source??selectedDoc;
   if(!doc||doc.kind!=='ARTICLE'||doc.isCurrent===false)return;
   if(!spaces.some(s=>s.id===doc.space_id&&s.can_edit))return;
-  setPdfTarget(null);setCorrectionOf(null);
+  setPdfTarget(null);setCorrectionOf(null);setEditingDraft(null);setDraftCanChangeSpace(false);
   setEditing({documentId:doc.id,baseVersionId:doc.version.id});
   setTitle(doc.title);setContent(doc.version.content);setSpaceId(doc.space_id);
   setLastDraft(null);setContentOpen(false);setEditorOpen(true);
@@ -189,14 +303,14 @@ function App(){
    const doc=source??selectedDoc;
    if(!doc||doc.kind!=='PDF'||doc.isCurrent===false
      ||!spaces.some(s=>s.id===doc.space_id&&s.can_edit))return;
-   setEditing(null);setCorrectionOf(null);setLastDraft(null);
+   setEditing(null);setCorrectionOf(null);setEditingDraft(null);setDraftCanChangeSpace(false);setLastDraft(null);
    setSpaceId(doc.space_id);
    setPdfTarget({kind:'revision',id:doc.id,baseVersionId:doc.version.id,title:doc.title});
    setContentOpen(false);setEditorOpen(true);
  }
  function startPdfCorrection(draft:Draft){
    if(draft.kind!=='PDF'||draft.status!=='CHANGES_REQUESTED')return;
-   setEditing(null);setCorrectionOf(null);setLastDraft(null);
+   setEditing(null);setCorrectionOf(null);setEditingDraft(null);setDraftCanChangeSpace(false);setLastDraft(null);
    setPdfTarget({kind:'correction',id:draft.version_id,title:draft.title});
    setDraftOpen(false);setEditorOpen(true);
  }
@@ -205,13 +319,34 @@ function App(){
    try{
      const original=await api<DraftDetail>('/knowledge/drafts/'+versionId);
      if(original.status!=='CHANGES_REQUESTED'||original.kind!=='ARTICLE')throw new Error('Este artigo não está disponível para correção');
-     setPdfTarget(null);setEditing(null);setCorrectionOf(original.version_id);
+     setPdfTarget(null);setEditing(null);setEditingDraft(null);setDraftCanChangeSpace(false);setCorrectionOf(original.version_id);
      setTitle(original.title);setContent(original.content);setSpaceId(original.space_id);
      setTab('knowledge');setLastDraft(null);setDraftOpen(false);setEditorOpen(true);
    }catch(e){failed(e);}
  }
+ async function startDraftEdit(versionId:string){
+   setError('');
+   try{
+     const draft=await api<DraftDetail>(`/knowledge/drafts/${versionId}`);
+     if(draft.status!=='DRAFT'||draft.kind!=='ARTICLE')throw new Error('Este rascunho não está disponível para edição');
+     setPdfTarget(null);setEditing(null);setCorrectionOf(null);setEditingDraft(draft.version_id);
+     setDraftCanChangeSpace(!draft.base_version_id&&!draft.has_published);
+     setTitle(draft.title);setContent(draft.content);setSpaceId(draft.space_id);
+     setDuplicatePrompt(null);setDuplicateReason('');setLastDraft(null);setDraftOpen(false);setEditorOpen(true);
+   }catch(e){failed(e);}
+ }
+ async function deleteDraft(draft:Draft){
+   if(!window.confirm(`Excluir o rascunho "${draft.title}"? Esta ação não pode ser desfeita.`))return;
+   setError('');
+   try{
+     await api(`/knowledge/drafts/${draft.version_id}`,{method:'DELETE'});
+     if(lastDraft===draft.version_id)setLastDraft(null);
+     if(draftView?.version_id===draft.version_id){setDraftOpen(false);setDraftView(null);}
+     await refresh();
+   }catch(e){failed(e);}
+ }
  function openEditor(){
-  setEditing(null);setCorrectionOf(null);setPdfTarget(null);setTitle('');setContent('');
+  setEditing(null);setCorrectionOf(null);setEditingDraft(null);setDraftCanChangeSpace(false);setPdfTarget(null);setTitle('');setContent('');
   setSpaceId(prev=>editable.some(space=>space.id===prev)?prev:editable[0]?.id||'');
   setLastDraft(null);setDuplicatePrompt(null);setDuplicateReason('');setError('');setEditorOpen(true);
  }
@@ -227,7 +362,7 @@ function App(){
    setSelectedDoc(doc);startPdfRevision(doc);
   }catch(e){failed(e);}
  }
- function cancelEditing(){setEditing(null);setCorrectionOf(null);setPdfTarget(null);setTitle('');setContent('');setLastDraft(null);setEditorOpen(false);setDuplicatePrompt(null);setDuplicateReason('');setError('');}
+ function cancelEditing(){setEditing(null);setCorrectionOf(null);setEditingDraft(null);setDraftCanChangeSpace(false);setPdfTarget(null);setTitle('');setContent('');setLastDraft(null);setEditorOpen(false);setDuplicatePrompt(null);setDuplicateReason('');setError('');}
 
  async function login(e:React.FormEvent){e.preventDefault();setError('');try{const r=await api<{user:User}>('/auth/login',{method:'POST',body:JSON.stringify({email,password})});setPassword('');setUser(r.user);}catch(e){failed(e);}}
  async function changePassword(e:React.FormEvent){e.preventDefault();setError('');try{await api('/auth/change-password',{method:'POST',body:JSON.stringify({resetToken,newPassword})});const u=await api<User>('/auth/me');setUser(u);setResetToken('');setNewPassword('');setShowReset(false);}catch(e){failed(e);}}
@@ -304,15 +439,17 @@ function App(){
    if(!duplicateDetected(error,{source:'pending',pendingId:id,title:pendingAction?.title||'Proposta de artigo'}))failed(error);
  }}
  async function saveArticle(e:React.FormEvent){e.preventDefault();setError('');try{
-   const r=correctionOf
-     ? await api<{versionId:string}>('/knowledge/versions/'+correctionOf+'/correct',{method:'POST',body:JSON.stringify({content})})
-     : editing
-       ? await api<{versionId:string}>('/knowledge/documents/'+editing.documentId+'/versions',{method:'POST',body:JSON.stringify({content,baseVersionId:editing.baseVersionId})})
-       : await api<{versionId:string}>('/knowledge/articles',{method:'POST',body:JSON.stringify({spaceId,title,content})});
-   setLastDraft(r.versionId);setEditing(null);setCorrectionOf(null);setTitle('');setContent('');
+   const r=editingDraft
+     ? await api<{versionId:string}>('/knowledge/drafts/'+editingDraft,{method:'PATCH',body:JSON.stringify(draftCanChangeSpace?{content,spaceId}:{content})})
+     : correctionOf
+       ? await api<{versionId:string}>('/knowledge/versions/'+correctionOf+'/correct',{method:'POST',body:JSON.stringify({content})})
+       : editing
+         ? await api<{versionId:string}>('/knowledge/documents/'+editing.documentId+'/versions',{method:'POST',body:JSON.stringify({content,baseVersionId:editing.baseVersionId})})
+         : await api<{versionId:string}>('/knowledge/articles',{method:'POST',body:JSON.stringify({spaceId,title,content})});
+   setLastDraft(r.versionId);setEditing(null);setCorrectionOf(null);setEditingDraft(null);setDraftCanChangeSpace(false);setTitle('');setContent('');
    setEditorOpen(false);setDuplicatePrompt(null);setDuplicateReason('');await refresh();
  }catch(error){
-   if(!editing&&!correctionOf&&duplicateDetected(error,{source:'panel',spaceId,title,content}))return;
+   if(!editing&&!correctionOf&&!editingDraft&&duplicateDetected(error,{source:'panel',spaceId,title,content}))return;
    failed(error);
  }}
  async function uploadPdf(e:React.ChangeEvent<HTMLInputElement>){
@@ -367,8 +504,9 @@ function App(){
  if(!user)return <main className="login-page"><div className="login-card"><div className="logo"><BrainCircuit/> SuportAI</div><h1>Seu conhecimento, mais acessível.</h1><p>Assistente inteligente para o dia a dia da TI.</p>{showReset?<form onSubmit={changePassword}><label>Código temporário<input value={resetToken} onChange={e=>setResetToken(e.target.value)} required/></label><label>Nova senha (12+ caracteres)<input type="password" minLength={12} value={newPassword} onChange={e=>setNewPassword(e.target.value)} required/></label><button>Ativar minha conta / trocar senha</button></form>:<form onSubmit={login}><label>E-mail<input type="email" required value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Senha<input type="password" required value={password} onChange={e=>setPassword(e.target.value)}/></label><button>Entrar</button></form>}<button className="secondary" style={{width:'100%',marginTop:12}} onClick={()=>{setShowReset(!showReset);setError('');}}>{showReset?'Voltar ao login':'Tenho um código temporário'}</button><p className="hint">Contas são criadas pelo administrador.</p>{error&&<p className="error" role="alert">{error}</p>}</div></main>;
  if(user.mustChangePassword)return <main className="login-page"><div className="login-card"><h2>Troca de senha obrigatória</h2><p>Utilize o código temporário fornecido pelo administrador.</p><form onSubmit={changePassword}><label>Código temporário<input value={resetToken} onChange={e=>setResetToken(e.target.value)} required/></label><label>Nova senha (12+ caracteres)<input type="password" minLength={12} value={newPassword} onChange={e=>setNewPassword(e.target.value)} required/></label><button>Alterar senha</button></form>{error&&<p className="error">{error}</p>}</div></main>;
  const editable=spaces.filter(x=>x.can_edit);
- const editorTitle=pdfTarget?'Enviar versão de PDF':correctionOf?'Corrigir proposta':editing?'Propor atualização':'Novo conhecimento';
+ const editorTitle=pdfTarget?'Enviar versão de PDF':editingDraft?'Editar rascunho':correctionOf?'Corrigir proposta':editing?'Propor atualização':'Novo conhecimento';
  const editorHint=pdfTarget?'O novo arquivo será processado como rascunho. O PDF publicado continuará disponível até a aprovação.':
+  editingDraft?'Edite o texto do rascunho. Após salvar, o conteúdo será reprocessado antes do envio para revisão.':
   correctionOf?'A correção será uma nova versão em rascunho.':
   editing?'A revisão só substituirá o artigo publicado após aprovação.':
   'Crie um artigo ou importe um PDF. O conteúdo só ficará público após revisão.';
@@ -399,10 +537,7 @@ function App(){
  </div>)}
   {busy&&<p className="hint"><LoaderCircle className="spin" size={16}/> Consultando conhecimento...</p>}
   {unconfirmedTurn?.conversationId===conversationId&&<div className="pending"><p>O envio anterior ainda precisa ser confirmado. Recuperar não cria uma nova solicitação.</p><button type="button" disabled={busy||conversationLoading} onClick={()=>void recoverTurn()}><RotateCcw size={16}/> Recuperar envio</button></div>}
-  {pending.map(p=><div className="pending" key={p.id}><strong>Prévia: {p.title}</strong><small>Destino: {p.spaceName||'Espaço autorizado'}</small>{p.documentId?<><p>Atualização de artigo existente — a versão publicada permanecerá intacta até a aprovação.</p><details className="diff-preview"><summary>Ver diferenças entre o artigo publicado e a proposta</summary>{(()=>{
-  const changes=textDiff(p.beforeContent||'',p.content);
-  return changes.unchanged?<p className="hint">O conteúdo proposto não apresenta diferenças.</p>:<div className="diff-columns"><div><strong>Anterior</strong><pre className="diff-removed">{changes.removed||'Nenhum trecho removido'}</pre></div><div><strong>Proposto</strong><pre className="diff-added">{changes.added||'Nenhum trecho adicionado'}</pre></div></div>;
- })()}</details><button className="secondary" type="button" onClick={()=>void openDoc(p.documentId!)}>Abrir artigo publicado</button></>:<p>{p.content.slice(0,900)}</p>}<button onClick={()=>confirmPending(p.id)}><Check size={16}/> {p.documentId?'Confirmar proposta de atualização':'Confirmar criação de rascunho'}</button></div>)}
+  {pending.map(p=><div className="pending" key={p.id}><strong>Prévia: {p.title}</strong><small>Destino: {p.spaceName||'Espaço autorizado'}</small>{p.documentId?<><p>Atualização de artigo existente — a versão publicada permanecerá intacta até a aprovação.</p><DiffPreview before={p.beforeContent||''} after={p.content} summary="Ver diferenças entre o artigo publicado e a proposta" emptyText="O conteúdo proposto não apresenta diferenças." removedLabel="Anterior" addedLabel="Proposto" showBase/><button className="secondary" type="button" onClick={()=>void openDoc(p.documentId!)}>Abrir artigo publicado</button></>:<p>{p.content.slice(0,900)}</p>}<button onClick={()=>confirmPending(p.id)}><Check size={16}/> {p.documentId?'Confirmar proposta de atualização':'Confirmar criação de rascunho'}</button></div>)}
   </div><form className="composer" onSubmit={send}><textarea placeholder="Digite sua pergunta..." value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();void send(e as unknown as React.FormEvent);}}}/><button disabled={busy||conversationLoading||!!unconfirmedTurn||!input.trim()} aria-label="Enviar mensagem"><Send size={19}/></button></form></section></div>}
  {tab==='knowledge'&&<div className="knowledge-page">
   <PublishedKnowledge
@@ -420,6 +555,8 @@ function App(){
    onClearNotice={()=>setLastDraft(null)}
    onRefresh={()=>{void refresh().catch(failed);}}
    onView={draft=>{void viewDraft(draft.version_id);}}
+   onEdit={draft=>{void startDraftEdit(draft.version_id);}}
+   onDelete={draft=>{void deleteDraft(draft);}}
    onSubmit={versionId=>{void submitVersion(versionId);}}
    onCorrect={versionId=>{void startCorrection(versionId);}}
    onCorrectPdf={draft=>startPdfCorrection(draft)}
@@ -447,18 +584,20 @@ function App(){
    description={draftView?`v${draftView.version_number} · ${draftView.status}`:undefined} wide>
    {draftView&&<article className="document">
     <div className="formatted">{draftView.content||'Aguardando extração do PDF.'}</div>
+    {draftView.status!=='IN_REVIEW'&&<div className="actions">
+     {draftView.status==='DRAFT'&&draftView.kind==='ARTICLE'&&
+      <button type="button" className="secondary" onClick={()=>void startDraftEdit(draftView.version_id)}>Editar rascunho</button>}
+     <button type="button" className="danger" onClick={()=>void deleteDraft(draftView)}>Excluir rascunho</button>
+    </div>}
    </article>}
   </Modal>
   <Modal open={editorOpen} onOpenChange={open=>{if(!open)cancelEditing();}} title={editorTitle} description={editorHint} wide>
    {editable.length===0?<p>Você não possui permissão de edição.</p>:<>
     {error&&!contentOpen&&<div className="error" role="alert">{error}</div>}
-    <label>Espaço<select value={spaceId} disabled={Boolean(editing||correctionOf||pdfTarget)} onChange={e=>setSpaceId(e.target.value)}>{editable.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}</select></label>
-    {!pdfTarget&&<form onSubmit={saveArticle}><label>Título<input required minLength={3} value={title} readOnly={Boolean(editing||correctionOf)} onChange={e=>setTitle(e.target.value)}/></label><label>Procedimento<textarea required minLength={20} value={content} onChange={e=>setContent(e.target.value)} rows={7}/></label><div className="ui-modal-footer"><button type="button" className="secondary" onClick={cancelEditing}>Cancelar</button><button type="submit"><Plus size={17}/> {correctionOf?'Salvar correção em novo rascunho':editing?'Salvar proposta de revisão':'Criar rascunho'}</button></div></form>}
-    {editing&&<details className="diff-preview"><summary>Comparar alterações com a versão publicada</summary>{(()=>{
-     const changes=textDiff(selectedDoc?.version.content||'',content);
-     return changes.unchanged?<p className="hint">Nenhuma mudança detectada.</p>:<div className="diff-columns"><div><strong>Removido</strong><pre className="diff-removed">{changes.removed||'Nenhum trecho removido'}</pre></div><div><strong>Adicionado</strong><pre className="diff-added">{changes.added||'Nenhum trecho adicionado'}</pre></div></div>;
-    })()}</details>}
-    {!editing&&!correctionOf&&<><label className="upload"><FileUp size={19}/> {pdfTarget?`Selecionar arquivo corrigido: ${pdfTarget.title}`:'Enviar PDF'}<input type="file" accept="application/pdf,.pdf" onChange={uploadPdf}/></label>{pdfTarget&&<button type="button" className="secondary" onClick={()=>setPdfTarget(null)}>Cancelar envio</button>}</>}
+    <label>Espaço<select value={spaceId} disabled={Boolean(editing||correctionOf||pdfTarget||(editingDraft&&!draftCanChangeSpace))} onChange={e=>setSpaceId(e.target.value)}>{editable.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}</select></label>
+    {!pdfTarget&&<form onSubmit={saveArticle}><label>Título<input required minLength={3} value={title} readOnly={Boolean(editing||correctionOf||editingDraft)} onChange={e=>setTitle(e.target.value)}/></label><label>Procedimento<textarea required minLength={20} value={content} onChange={e=>setContent(e.target.value)} rows={editingDraft?12:7}/></label><div className="ui-modal-footer"><button type="button" className="secondary" onClick={cancelEditing}>Cancelar</button><button type="submit"><Plus size={17}/> {editingDraft?'Salvar rascunho':correctionOf?'Salvar correção em novo rascunho':editing?'Salvar proposta de revisão':'Criar rascunho'}</button></div></form>}
+    {editing&&<DiffPreview before={selectedDoc?.version.content||''} after={content} summary="Comparar alterações com a versão publicada" emptyText="Nenhuma mudança detectada." showBase/>}
+    {!editing&&!correctionOf&&!editingDraft&&<><label className="upload"><FileUp size={19}/> {pdfTarget?`Selecionar arquivo corrigido: ${pdfTarget.title}`:'Enviar PDF'}<input type="file" accept="application/pdf,.pdf" onChange={uploadPdf}/></label>{pdfTarget&&<button type="button" className="secondary" onClick={()=>setPdfTarget(null)}>Cancelar envio</button>}</>}
     {duplicatePrompt&&<section className="panel duplicate-panel" aria-label="Possíveis artigos duplicados">
      <h3>Encontramos artigos semelhantes a “{duplicatePrompt.title}”</h3>
      <p className="hint">Evite criar um procedimento duplicado. Você pode abrir o conteúdo existente e propor uma atualização, ou justificar a criação de um artigo diferente.</p>
@@ -480,10 +619,7 @@ function App(){
   <h3>{r.title}</h3><small>{r.space_name} · {r.status} · Indexação: {r.index_status}</small>
   {r.ingestion_error&&<p className="error">{r.ingestion_error}</p>}
   <div className="formatted">{r.content.slice(0,4000)}</div>
-  {r.base_content!=null&&<details className="diff-preview"><summary>O que mudou em relação à versão publicada?</summary>{(()=>{
-   const changes=textDiff(r.base_content||'',r.content);
-   return changes.unchanged?<p className="hint">Nenhuma mudança de texto detectada.</p>:<div className="diff-columns"><div><strong>Removido</strong><pre className="diff-removed">{changes.removed||'Nenhum trecho removido'}</pre></div><div><strong>Adicionado</strong><pre className="diff-added">{changes.added||'Nenhum trecho adicionado'}</pre></div></div>;
-  })()}</details>}
+  {r.base_content!=null&&<DiffPreview before={r.base_content||''} after={r.content} summary="O que mudou em relação à versão publicada?" emptyText="Nenhuma mudança de texto detectada." showBase/>}
   <div className="actions">
    <button disabled={r.status!=='IN_REVIEW'||r.index_status!=='READY'} onClick={()=>void publishVersion(r.version_id)}><Check size={16}/> Publicar</button>
    <button className="secondary" onClick={()=>{setReviewDecision({id:r.version_id,action:'request-changes'});setReviewNote('');}}>Solicitar ajustes</button>
