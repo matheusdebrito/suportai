@@ -106,8 +106,8 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  const effectiveMode=focused?'direct':preference;
  const planResolutionOptions={guided:effectiveMode==='guided',progressRequired:!!semantic&&responseGoalOf(semantic)==='guided',omitClosingQuestion:!!semantic&&effectiveMode!=='guided'};
  const responseContract=(requirePlannedReply?plannedSupportPolicy:SUPPORT_POLICY)+'\nMODO ATUAL: '+effectiveMode+focusedAnswerPolicy+
-  (effectiveMode==='guided'?'\nCONTINUIDADE: comece pela próxima etapa útil e pergunte pelo resultado concreto, não por uma oferta genérica de ajuda. Em resposta afirmativa a uma oferta de ajuda, comece a orientação; em confirmação de uma etapa, avance somente quando o relato confirmar o resultado. Não repita o manual ou a pergunta anterior.':'')+
-  (preference==='complete'&&!focused?'\nMODO COMPLETO: entregue os passos documentados com suas condições, em ordem. Evite introduções e encerramentos genéricos, promessas de ajuda ou perguntas de progresso. Não acrescente ações implícitas; se faltar uma condição de aplicabilidade ou parte do procedimento, indique a lacuna em vez de apresentar a resposta como completa.':'');
+  (effectiveMode==='guided'?'\nCONTINUIDADE: entregue apenas UMA etapa por vez (a próxima etapa útil) e pergunte pelo resultado concreto, não por uma oferta genérica de ajuda; nunca entregue todas as etapas do procedimento de uma vez. Em resposta afirmativa a uma oferta de ajuda, comece a orientação; em confirmação de uma etapa, avance somente quando o relato confirmar o resultado. Não repita o manual ou a pergunta anterior.':'')+
+  (effectiveMode==='complete'?'\nMODO COMPLETO: entregue os passos documentados com suas condições, parâmetros, locais, tempos e negações exatos, em ordem. Não transforme valores fixos em exemplos ("por exemplo") nem negações ou ausências em opções condicionais ("se quiser", "se não quiser"). Evite introduções e encerramentos genéricos, promessas de ajuda ou perguntas de progresso. Não acrescente ações implícitas; se faltar uma condição de aplicabilidade ou parte do procedimento, indique a lacuna em vez de apresentar a resposta como completa.':'');
  const priorAssistant=options.continuesActiveSubject!==false&&history.at(-1)?.role==='assistant'?history.at(-1)?.content:undefined;
  const storedProgress=options.investigation?.progress;
  const previousProgress=storedProgress&&pendingMatchesReply(storedProgress,priorAssistant)?storedProgress:
@@ -344,9 +344,9 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  // Tool selection no longer depends on a regex-based intention classifier.
  const messages=buildInitialAgentMessages({
   responseContract,
-  supportContext:supportContext(userMessage,history,contextInvestigation,preference,requirePlannedReply),
+  supportContext:supportContext(userMessage,history,contextInvestigation,effectiveMode,requirePlannedReply),
   semanticContext:semantic?semanticContext(semantic)+(options.subjectCandidates?.length?'\nAssuntos visíveis para esclarecer (rótulos, não evidência): '+JSON.stringify(options.subjectCandidates):''):undefined,
-  investigationContext:contextInvestigation?investigationContextMessage(contextInvestigation):undefined,
+  investigationContext:contextInvestigation?investigationContextMessage(contextInvestigation,effectiveMode):undefined,
   memoryContext:olderMemory?memoryMessage(olderMemory):undefined,
   history,objective:plan.objective
  });

@@ -563,3 +563,24 @@ test('concept mismatch between scanning and printing is rejected by planned revi
  assert.match(out.answer,/No scanner, abra Captura/);
  assert.doesNotMatch(out.answer,/impressão/);
 });
+
+test('direct follow-up after complete investigation does not leak complete mode into generator contexts',async()=>{
+ const doc=source('Configurar VPN','Use o servidor 192.0.2.44 e ative a autenticação mútua.');
+ const calls:any[]=[];
+ const investigation={id:'inv-vpn',topic:'configurar VPN',supportPreference:'complete' as const,status:'open' as const,reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[]};
+ const out=await respond(actor,randomUUID(),'Qual endereço mesmo?',[{role:'user',content:'Me passe o procedimento completo da VPN'},{role:'assistant',content:'Conecte-se ao servidor 192.0.2.44 e ative a autenticação mútua.'}],scripted([
+  req=>{
+   const supportMsg=req.messages.find((m:any)=>typeof m.content==='string'&&m.content.startsWith('CONTEXTO DE ATENDIMENTO:'))?.content??'';
+   const invMsg=req.messages.find((m:any)=>typeof m.content==='string'&&m.content.startsWith('ESTADO DA INVESTIGAÇÃO ATUAL.'))?.content??'';
+   assert.match(supportMsg,/"preference":"direct"/);
+   assert.match(supportMsg,/Modo efetivo direct/);
+   assert.doesNotMatch(supportMsg,/Decida entre/);
+   assert.match(invMsg,/"modo":"direct"/);
+   return plan('O endereço do servidor é 192.0.2.44.',[catalog(req)[0].spans[0].id]);
+  },
+  req=>review(req),
+  ()=>assistant({u1:'entailed'})
+ ],calls),async()=>[doc],{investigation,semantic:decision({route:'existing',investigationId:'inv-vpn',mode:'inherit',focused:true,query:'endereço servidor VPN',currentObjective:'informar endereço do servidor VPN'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.effectiveResponseMode,'direct');
+ assert.equal(out.answer,'O endereço do servidor é 192.0.2.44. [1]');
+});
