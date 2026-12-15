@@ -569,7 +569,19 @@ test('named resume with grammatical connectors rejects a contradictory descripti
 test('structured relation cannot link an independent objective to an existing investigation or fabricate a dependency',()=>{
  const base=providerTurn(semantic());
  assert.deepEqual(validateProviderSemanticTurn({...base,subjectRelation:'new_operation'},input),{ok:false,reason:'invalid_subject_relation'});
- assert.deepEqual(validateProviderSemanticTurn({...base,subjectRelation:'related_dependency',relationQuote:'Vínculo inventado'},input),{ok:false,reason:'invalid_subject_relation'});
+ // An unsupported auxiliary relationship is quarantined, never promoted
+ // to a proven dependency; an already validated route can still proceed.
+ for(const relationQuote of [null,'Vínculo inventado']){
+  const result=validateProviderSemanticTurn({...base,subjectRelation:'related_dependency',relationQuote},input);
+  assert.ok(result.ok);assert.equal(result.decision.route,'existing');
+  assert.equal(result.decision.investigationId,base.investigationId);
+  assert.equal(result.decision.subjectRelation,undefined);assert.equal(result.decision.relationQuote,undefined);
+  assert.ok(result.auxiliaryDiagnostics?.discardedContextFields);
+ }
+ const excess=validateProviderSemanticTurn({...base,relationQuote:input.message},input);
+ assert.ok(excess.ok);assert.equal(excess.decision.subjectRelation,'same_operation');assert.equal(excess.decision.relationQuote,null);
+ assert.equal(excess.auxiliaryDiagnostics?.discardedContextFields,1);
+ assert.deepEqual(validateProviderSemanticTurn({...base,investigationId:randomUUID(),relationQuote:input.message},input),{ok:false,reason:'unknown_subject'});
  const followUp={...input,message:'A emissão falhou porque o leitor desse acesso não reconheceu o código.'};
  const related=validateProviderSemanticTurn({...base,subjectRelation:'related_dependency',relationQuote:followUp.message},followUp);
  assert.ok(related.ok);assert.equal(related.decision.relationQuote,followUp.message);
