@@ -144,12 +144,12 @@ function DiffPreview({before,after,summary,emptyText,removedLabel='Versão publi
    </div>
    <div className="split-diff-body">
     {diff.rows.map((row,idx)=><div className="split-diff-row" key={idx}>
-     <div className={'split-diff-cell '+(row.oldSpans===null?'empty':row.type==='change'?'removed':'')}>
+     <div className={'split-diff-cell '+(row.oldSpans===null?'empty':row.type==='change'?'removed diff-removed':'')}>
       <span className="diff-ln">{row.oldNo??''}</span>
       <span className="diff-sign">{row.type==='change'&&row.oldSpans!==null?'-':''}</span>
       <span className="diff-text">{row.oldSpans?renderDiffSpans(row.oldSpans,'old'):''}</span>
      </div>
-     <div className={'split-diff-cell '+(row.newSpans===null?'empty':row.type==='change'?'added':'')}>
+     <div className={'split-diff-cell '+(row.newSpans===null?'empty':row.type==='change'?'added diff-added':'')}>
       <span className="diff-ln">{row.newNo??''}</span>
       <span className="diff-sign">{row.type==='change'&&row.newSpans!==null?'+':''}</span>
       <span className="diff-text">{row.newSpans?renderDiffSpans(row.newSpans,'new'):''}</span>
