@@ -104,9 +104,9 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
   : '';
  const plannedSupportPolicy=PROMPTS.plannedSupport;
  const effectiveMode=focused?'direct':preference;
- const planResolutionOptions={guided:preference==='guided',progressRequired:!!semantic&&responseGoalOf(semantic)==='guided'};
+ const planResolutionOptions={guided:effectiveMode==='guided',progressRequired:!!semantic&&responseGoalOf(semantic)==='guided',omitClosingQuestion:!!semantic&&effectiveMode!=='guided'};
  const responseContract=(requirePlannedReply?plannedSupportPolicy:SUPPORT_POLICY)+'\nMODO ATUAL: '+effectiveMode+focusedAnswerPolicy+
-  (preference!=='complete'&&!focused?'\nCONTINUIDADE: em pedido aberto de ajuda com configuração, comece pela primeira etapa útil e pergunte pelo resultado concreto, não por uma oferta genérica de ajuda. Em resposta afirmativa a uma oferta de ajuda, comece a orientação; em confirmação de uma etapa, avance somente quando o relato confirmar o resultado. Não repita o manual ou a pergunta anterior.':'')+
+  (effectiveMode==='guided'?'\nCONTINUIDADE: comece pela próxima etapa útil e pergunte pelo resultado concreto, não por uma oferta genérica de ajuda. Em resposta afirmativa a uma oferta de ajuda, comece a orientação; em confirmação de uma etapa, avance somente quando o relato confirmar o resultado. Não repita o manual ou a pergunta anterior.':'')+
   (preference==='complete'&&!focused?'\nMODO COMPLETO: entregue os passos documentados com suas condições, em ordem. Evite introduções e encerramentos genéricos, promessas de ajuda ou perguntas de progresso. Não acrescente ações implícitas; se faltar uma condição de aplicabilidade ou parte do procedimento, indique a lacuna em vez de apresentar a resposta como completa.':'');
  const priorAssistant=options.continuesActiveSubject!==false&&history.at(-1)?.role==='assistant'?history.at(-1)?.content:undefined;
  const storedProgress=options.investigation?.progress;

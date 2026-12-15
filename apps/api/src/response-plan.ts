@@ -104,7 +104,7 @@ export type PlanFailure='invalid_plan_shape'|'invalid_plan_unit'|'invalid_questi
 export type ReferenceIssue='unknown_id'|'unavailable_id'|'duplicate_id'|'too_many_refs'|'invalid_id_type'|'question_has_refs';
 export type PlanResolution={ok:true;value:ResolvedResponsePlan;memoryIssue?:'malformed_progress'}|{ok:false;reason:PlanFailure;unit?:number;referenceIssue?:ReferenceIssue};
 /** Guided plans must bind the pending result question to a progress step. */
-export type PlanResolutionOptions={guided?:boolean;progressRequired?:boolean};
+export type PlanResolutionOptions={guided?:boolean;progressRequired?:boolean;omitClosingQuestion?:boolean};
 /** A progress binding is only usable when it points at the final question and
  * at documented action units before it. An unusable binding is metadata, not
  * content: the server replaces it instead of losing the guided thread. */
@@ -151,6 +151,10 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
     if(!shapeInvalid)return fail('invalid_question',i+1);
     text='Conseguiu concluir esta etapa?';
    }
+   // In a non-guided semantic reply, a validated trailing question is
+   // optional commentary, not evidence or progress. Remove it before
+   // constructing the reviewed answer. Unsafe questions/refs fail above.
+   if(options.omitClosingQuestion&&!options.guided&&!options.progressRequired)continue;
    questionUnit=i+1;
   }else{
    if(!item.refs.length)return fail('missing_reference',i+1);
@@ -194,6 +198,9 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
  // server completes the metadata it omitted: the binding is still validated
  // structurally and judged by the independent reviewer.
  let progressValue=parsedProgress??null;
+ if(options.omitClosingQuestion&&!options.guided&&!options.progressRequired&&progressValue?.next){
+  progressValue=progressValue.previousResult?{previousResult:progressValue.previousResult,next:null}:null;
+ }
  if(options.guided&&questionUnit&&facts>0&&!validNextStep(progressValue?.next,units)){
   const instructionUnits=unitKinds.map((kind,index)=>['current','instruction'].includes(kind)?index+1:0).filter(index=>index>0);
   if(instructionUnits.length)progressValue={previousResult:progressValue?.previousResult??null,next:{instructionUnits,questionUnit}};

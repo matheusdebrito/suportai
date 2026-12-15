@@ -426,3 +426,49 @@ test('the gap tool cannot mask a failed lookup or be combined with another actio
   assert.deepEqual(out.sources,[]);assert.deepEqual(out.pendingActions,[]);
  }
 });
+
+
+test('a non-guided optional closing question with missing progress is omitted before independent review',async()=>{
+ const doc=source('Configuração fictícia','Selecione o modo silencioso e salve.');
+ for(const mode of ['adaptive','inherit'] as const){
+  const calls:any[]=[];
+  const out=await respond(actor,randomUUID(),'Qual modo eu seleciono?',[],scripted([
+   req=>tool('compose_grounded_answer',{operation:'Configuração',coverage:'sufficient',units:[
+    {kind:'current',text:'Selecione o modo silencioso.',refs:[catalog(req)[0].spans[0].id]},
+    {kind:'question',text:'Você conseguiu selecionar o modo?',refs:[]}
+   ],progress:null}),
+   req=>{const data=JSON.parse(req.messages[1].content);assert.equal(data.units.length,1);
+     assert.equal(data.progress,null);return review(req);},
+   ()=>assistant({u1:'entailed'})
+  ],calls),async()=>[doc],{semantic:decision({mode,focused:mode==='inherit'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+  assert.equal(out.answer,'Selecione o modo silencioso. [1]');
+  assert.equal(out.metrics?.plannedResponseAccepted,1);
+  assert.equal(out.metrics?.plannedResponseRejections,0);assert.equal(out.progress,undefined);
+ }
+});
+
+test('a focused follow-up in a previously guided investigation does not create new progress',async()=>{
+ const doc=source('Configuração fictícia','O intervalo é 15 minutos.');
+ const investigation={topic:'Configuração',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[doc.versionId],supportPreference:'guided' as const};
+ const out=await respond(actor,randomUUID(),'Qual intervalo mesmo?',[],scripted([
+  req=>tool('compose_grounded_answer',{operation:'Configuração',coverage:'sufficient',units:[
+   {kind:'current',text:'O intervalo é 15 minutos.',refs:[catalog(req)[0].spans[0].id]},
+   {kind:'question',text:'O intervalo apareceu?',refs:[]}
+  ],progress:{previousResult:null,next:{instructionUnits:[1],questionUnit:2}}}),
+  req=>{const data=JSON.parse(req.messages[1].content);assert.equal(data.units.length,1);assert.equal(data.progress,null);return review(req);}
+ ]),async()=>[doc],{semantic:decision({route:'existing',investigationId:randomUUID(),mode:'inherit',focused:true}),investigation,executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.answer,'O intervalo é 15 minutos. [1]');assert.equal(out.progress,undefined);
+});
+
+test('discarding an optional question never bypasses policy checks on unsafe questions or invalid sources',async()=>{
+ const doc=source('Configuração fictícia','Selecione o modo silencioso.');
+ for(const defect of ['secret_question','unknown_ref'] as const){
+  const out=await respond(actor,randomUUID(),'Qual modo?',[],scripted([
+   req=>tool('compose_grounded_answer',{operation:'Configuração',coverage:'sufficient',units:[
+    {kind:'current',text:'Selecione o modo silencioso.',refs:[defect==='unknown_ref'?'fabricated':catalog(req)[0].spans[0].id]},
+    {kind:'question',text:defect==='secret_question'?'Qual é sua senha?':'Conseguiu selecionar?',refs:[]}
+   ],progress:null})
+  ]),async()=>[doc],{semantic:decision({focused:true,mode:'inherit'}),executeInterpretedLookup:true,budget:interpretedBudget(4),verifyEvidence:true});
+  assert.equal(out.metrics?.plannedResponseAccepted,0);assert.deepEqual(out.sources,[]);
+ }
+});
