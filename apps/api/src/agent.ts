@@ -44,7 +44,7 @@ const tools:OpenAI.Chat.Completions.ChatCompletionTool[]=[
 // successful lookup. The model decides insufficiency; the server emits no
 // technical claims, citations or side effects.
 const knowledgeGapTool:OpenAI.Chat.Completions.ChatCompletionTool={type:'function',function:{
- name:'report_no_evidence',description:'Conclua quando o objetivo é claro mas as fontes autorizadas consultadas não documentam a operação, causa ou dado solicitado. Não esclareça detalhes inúteis nem use um sistema semelhante como substituto. Nenhuma instrução ou citação será entregue.',
+ name:'report_no_evidence',description:'Conclua quando o objetivo é claro mas as fontes autorizadas consultadas não documentam a operação, causa ou dado solicitado. Uma fonte sobre o mesmo objeto mas outra operação ou apenas funcionamento normal não responde a uma causa desconhecida. Não esclareça detalhes inúteis nem use um sistema semelhante como substituto. Nenhuma instrução ou citação será entregue.',
  parameters:{type:'object',properties:{},additionalProperties:false}
 }};
 /** Recovery uses categorical failures, never invents source references. */
@@ -54,7 +54,7 @@ export function plannedRecoveryInstruction(reason:GroundingFailure,issue?:Ground
  if(reason==='invalid_plan_shape'||reason==='invalid_plan_unit'||reason==='invalid_json'||reason==='plan_required')return 'Refaça a proposta no schema da ferramenta, com unidades de uma linha e campos obrigatórios; use progress null se não houver relato elegível.'+end;
  if(reason==='invalid_reference'||reason==='missing_reference'||reason==='fabricated_citation')return 'Use o catálogo atual: para cada ação ou afirmação com suas condições, uma unidade sem numeração e até três IDs de spans distintos. Para um roteiro, emita várias unidades; não trunque os IDs de uma afirmação nem omita restrições. Nunca use ID de documento, versão ou span antigo.'+end;
  if(reason==='invalid_question')return 'Em modo guiado formule uma pergunta final neutra e vinculada à ação recomendada; fora dele omita a pergunta de progresso. Nunca solicite dados secretos nem apresente instruções como pergunta.'+end;
- if(issue==='wrong_scope'||reason==='conflicting_evidence')return 'Reavalie objetivo, modo e aplicabilidade. Corrija especificamente as unidades indicadas em unitReviewRepair; não combine operações independentes. Se alternativas forem incompatíveis e faltar contexto, pergunte somente o detalhe discriminante; não repita procedimentos de alternativas.'+end;
+ if(issue==='wrong_scope'||reason==='conflicting_evidence')return 'Reavalie objetivo, modo e aplicabilidade. Corrija especificamente as unidades indicadas em unitReviewRepair; em wrong_depth retire etapas e parâmetros que não atendam ao pedido atual, mantendo apenas a resposta e suas condições indispensáveis. Se a fonte não cobre o objetivo, use report_no_evidence quando disponível. Não combine operações independentes. Se alternativas forem incompatíveis e faltar contexto, pergunte somente o detalhe discriminante; não repita procedimentos de alternativas.'+end;
  if(reason==='incomplete_procedure')return 'Delimite a operação realmente documentada e pertinente ao pedido, nomeie-a na proposta e inclua seus passos e pré-condições. Não prometa cobertura de todo o sistema. Abra a fonte vigente integral se necessário ou informe a lacuna real; não invente etapas.'+end;
  if(reason==='entailment_rejected'||reason==='unsupported_literal'||issue==='unsupported_content')return 'Corrija as unidades indicadas em entailmentRepair, quando presentes, segundo categoria e refs: procure suporte adicional no catálogo autorizado, divida afirmações compostas ou remova inferências. Preserve condições, estados e valores; mantenha unidades pertinentes somente após nova validação integral. Se faltar suporte, proponha parte útil sem omitir pré-condição necessária, com cobertura parcial. Não repita a afirmação rejeitada sob outra redação. Use somente fatos demonstrados pelos spans; para ficha accessOnly use documented_value, text vazio e o ID do campo, nunca ação de acesso.'+end;
  return 'Reavalie escopo e evidências atuais, produza outra proposta materialmente melhor ou esclareça a dúvida indispensável.'+end;
@@ -165,7 +165,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      reason='unsafe_answer';
    }else result={...result,sources:safeSources.filter((s):s is Source=>s!==null)};
    return ({
-   ...result,metrics:{...budget.metrics(reason),...plan.metrics(),promptContract:PROMPT_CONTRACT_IDENTITY,chatModel:configuredChatModel(),...(retrievalDiagnostics.length?{retrievalDiagnostics:[...retrievalDiagnostics]}:{}),verifierChecks,verifierRejections,verifierRepairs,sourceAlignedReviews,entailmentChecks,entailmentRejections,plannedResponses,plannedResponseRejections,plannedResponseAccepted,interpretedLookups,memoryProposalsDiscarded,completeProcedureVerified,recoverySearches,literalFallbacks,adaptiveRewrites,nonclaimsRemoved,unsupportedUnits,supportPreference:preference,
+   ...result,metrics:{...budget.metrics(reason),...plan.metrics(),promptContract:PROMPT_CONTRACT_IDENTITY,chatModel:configuredChatModel(),...(retrievalDiagnostics.length?{retrievalDiagnostics:[...retrievalDiagnostics]}:{}),verifierChecks,verifierRejections,verifierRepairs,sourceAlignedReviews,entailmentChecks,entailmentRejections,plannedResponses,plannedResponseRejections,plannedResponseAccepted,interpretedLookups,memoryProposalsDiscarded,completeProcedureVerified,recoverySearches,literalFallbacks,adaptiveRewrites,nonclaimsRemoved,unsupportedUnits,supportPreference:preference,effectiveResponseMode:effectiveMode,
      ...(options.semanticTurnStatus?{semanticTurnStatus:options.semanticTurnStatus}:{}),...(semantic?{semanticRoute:semantic.route,semanticIntent:semantic.intent,semanticObservations:semantic.observations.length,semanticResponseGoal:responseGoalOf(semantic),...(semantic.subjectRelation?{semanticSubjectRelation:semantic.subjectRelation}:{})}:{}),
      selectionRequired,conflictRecoveries,clarificationChecks,
      knowledgeSelectionAttempts,knowledgeSelections,knowledgeSelectionRejections,knowledgeSelectionInvalidations,
@@ -528,7 +528,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
                let diagnostic:VerificationTrace={};
                review=await verifyPlannedGrounding(provider,userMessage,proposed,reviewSnapshot,local,
                  Math.min(10_000,allocation.timeoutMs),allocation.maxTokens,u=>{usage=u;},verificationContext??userMessage,requireComplete,
-                 trace=>{diagnostic={...diagnostic,...trace};},previousProgress,progress.valid?progress.state:undefined);
+                 trace=>{diagnostic={...diagnostic,...trace};},previousProgress,progress.valid?progress.state:undefined,effectiveMode);
                if(review.verdict!=='supported'&&diagnostic.scope==='mismatch')scopeMismatchSeen=true;
                 if(diagnostic.unitReviewDiagnostics?.length){
                   unitReviewDiagnostics.push({attempt:plannedResponses,units:diagnostic.unitReviewDiagnostics});

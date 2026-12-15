@@ -262,9 +262,11 @@ export function registerChat(app:FastifyInstance,runAgent:typeof respond=respond
    const topic=investigation?.topic??(route?.kind==='new'?route.topic:null);
    const draft=topic?(semantic?applySemanticMemory(topic,semantic,investigation??undefined,userMessage)
      :updateInvestigationFromMessage(topic,userMessage,investigation??undefined,investigation?.id===legacyActiveId?lastAssistant:undefined)):null;
-   // Unrelated subjects never become the selected agent's working history.
-   // The semantic query can carry a short clarification across a new route.
-   const scopedHistory=semantic&&!investigationId?previous.rows.slice(0,8).filter((m,index,rows)=>m.investigation_id===null&&rows.slice(0,index).every(prior=>prior.investigation_id===null)):previous.rows.filter(message=>message.investigation_id===investigationId);
+   // Unrelated registered subjects never enter the selected working history.
+   // A model-selected new subject may use bounded, consecutive unscoped
+   // context (already reauthorized above); no old message is rebound and
+   // only current user observations may enter the new investigation state.
+   const scopedHistory=semantic&&(!investigationId||route?.kind==='new')?previous.rows.slice(0,8).filter((m,index,rows)=>m.investigation_id===null&&rows.slice(0,index).every(prior=>prior.investigation_id===null)):previous.rows.filter(message=>message.investigation_id===investigationId);
    const history=scopedHistory.reverse()
      .map(({role,content})=>({role,content}));
    const userMessageId=await transaction(async c=>{

@@ -39,7 +39,7 @@ export type AgentMetrics={
  semanticSubjectRelation?:import('./semantic-turn.js').SubjectRelation;
   semanticRoute?:'new'|'existing'|'standalone'|'uncertain';semanticIntent?:'knowledge'|'social'|'write'|'clarify';
  unresolvedScope?:boolean;semanticObservations?:number;semanticResponseGoal?:import('./semantic-turn.js').ResponseGoal;selectionRequired?:number;conflictRecoveries?:number;clarificationChecks?:number;
- adaptiveRewrites?:number;nonclaimsRemoved?:number;unsupportedUnits?:number;supportPreference?:'adaptive'|'guided'|'complete';
+ adaptiveRewrites?:number;nonclaimsRemoved?:number;unsupportedUnits?:number;supportPreference?:'adaptive'|'guided'|'complete';effectiveResponseMode?:'direct'|'adaptive'|'guided'|'complete';
 };
 
 /** Limits are deliberately bounded; operators cannot configure unlimited agent calls. */

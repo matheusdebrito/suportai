@@ -317,7 +317,7 @@ export function validatePlannedGrounding(resolved:ResolvedResponsePlan,snapshot:
 }
 export async function verifyPlannedGrounding(provider:OpenAI,question:string,resolved:ResolvedResponsePlan,snapshot:EvidenceSnapshot,
  local:ReturnType<typeof validatePlannedGrounding>,timeoutMs:number,maxTokens:number,
- onUsage:(usage:{prompt_tokens?:number|null;completion_tokens?:number|null}|undefined)=>void,context:string,requireComplete:boolean,onTrace?:(trace:VerificationTrace)=>void,previousProgress?:import('./investigation-progress.js').InvestigationProgress,nextProgress?:import('./investigation-progress.js').InvestigationProgress):Promise<GroundingResult>{
+ onUsage:(usage:{prompt_tokens?:number|null;completion_tokens?:number|null}|undefined)=>void,context:string,requireComplete:boolean,onTrace?:(trace:VerificationTrace)=>void,previousProgress?:import('./investigation-progress.js').InvestigationProgress,nextProgress?:import('./investigation-progress.js').InvestigationProgress,responseMode?:import('./support-dialogue.js').SupportPreference|'direct'):Promise<GroundingResult>{
  if(local.result.verdict!=='supported')return local.result;
  const format=plannedReviewFormat(resolved.plan.units.length);
  onTrace?.({contract:format.json_schema.name});
@@ -332,7 +332,7 @@ export async function verifyPlannedGrounding(provider:OpenAI,question:string,res
  // Include short lines omitted by indexing for full-document review.
  const evidence=snapshot.catalog.map((entry,index)=>entry.completeDocument?
   {...entry,fullText:snapshot.passages[index].text}:entry);
- const data=JSON.stringify({question,context:context.slice(0,9000),requireComplete,operation:resolved.plan.operation,proposedCoverage:resolved.plan.coverage,
+ const data=JSON.stringify({question,responseMode,context:context.slice(0,9000),requireComplete,operation:resolved.plan.operation,proposedCoverage:resolved.plan.coverage,
   citedVersionIds:resolved.versionIds,...(requireComplete?{allFullDocumentsRead:fullEvidence,allFullDocumentsCited:fullCitations}:{}),
   units:resolved.plan.units,progress:resolved.plan.progress,previousProgress:previousProgress??null,nextProgress:nextProgress??null,evidence});
  try{

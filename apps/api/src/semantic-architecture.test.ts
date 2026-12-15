@@ -602,3 +602,31 @@ test('an informal follow-up with unusable auxiliary relation text reaches the au
   }
  }
 });
+
+
+test('an unregistered conversational subject cannot be selected as an existing investigation; the model repairs with context',async()=>{
+ const calls:any[]=[];
+ const request:SemanticTurnInput={message:'E qual valor eu seleciono?',subjects:[],activeId:null,history:[
+  {role:'user',content:'Como configuro a unidade Delta?'},
+  {role:'assistant',content:'Abra Ajustes e selecione a opção indicada.'}
+ ]};
+ const impossible=providerTurn(semantic({investigationId:null,query:'valor da unidade Delta',mode:'inherit',focused:true}));
+ const repaired=providerTurn(semantic({route:'new',investigationId:null,topic:'Configuração da unidade Delta',query:'valor da unidade Delta',mode:'inherit',focused:true}));
+ const result=await interpretSemanticTurn(scripted([assistant(JSON.stringify(impossible)),assistant(JSON.stringify(repaired))],calls),request,new AgentBudget());
+ assert.equal(calls.length,2);
+ assert.deepEqual(calls[0].response_format.json_schema.schema.properties.route.enum,['new','standalone','uncertain']);
+ assert.equal(calls[0].response_format.json_schema.schema.properties.investigationId.type,'null');
+ assert.deepEqual(calls[0].response_format.json_schema.schema.properties.subjectRelation.enum,['new_operation','independent','ambiguous']);
+ assert.deepEqual(JSON.parse(calls[1].messages[1].content).history,request.history);
+ assert.match(calls[1].messages[0].content,/missing_subject/);
+ assert.match(calls[1].messages[0].content,/histórico recente/);
+ assert.equal(result.status,'accepted');
+ if(result.status!=='accepted')throw Error('Expected model repair');
+ assert.equal(result.decision.route,'new');assert.equal(result.decision.investigationId,null);
+ assert.equal(responseGoalOf(result.decision),'direct');
+ assert.equal(result.decision.query,'valor da unidade Delta');
+ // A genuinely ambiguous request remains eligible for clarification.
+ const ambiguous=providerTurn(semantic({route:'uncertain',investigationId:null,topic:null,intent:'clarify',query:'',mode:'adaptive'}));
+ const unresolved=await interpretSemanticTurn(scripted([assistant(JSON.stringify(ambiguous))]),{...request,message:'Qual deles?',history:[]},new AgentBudget());
+ assert.equal(unresolved.status,'accepted');if(unresolved.status==='accepted')assert.equal(unresolved.decision.route,'uncertain');
+});

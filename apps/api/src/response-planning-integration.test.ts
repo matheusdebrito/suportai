@@ -472,3 +472,47 @@ test('discarding an optional question never bypasses policy checks on unsafe que
   assert.equal(out.metrics?.plannedResponseAccepted,0);assert.deepEqual(out.sources,[]);
  }
 });
+
+
+test('focused follow-up keeps prior preference but repairs a mixed relevant and excessive unit using existing review',async()=>{
+ const doc=source('Configuração','O intervalo é 15 minutos.\nAbra o painel.');
+ const investigation={topic:'Configuração',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[doc.versionId],supportPreference:'complete' as const};
+ const calls:any[]=[];
+ const out=await respond(actor,randomUUID(),'Qual intervalo mesmo?',[],scripted([
+  req=>{assert.match(req.messages[0].content,/MODO ATUAL: direct/);
+   const spans=catalog(req)[0].spans;
+   return plan('O intervalo é 15 minutos. Abra o painel.',spans.map(s=>s.id));},
+  req=>{const data=JSON.parse(req.messages[1].content);assert.equal(data.responseMode,'direct');assert.equal(data.requireComplete,false);
+   assert.match(req.messages[0].content,/wrong_depth/);
+   return review(req,'accepted',{u1:'wrong_depth'});},
+  req=>{assert.ok(req.messages.some((m:any)=>typeof m.content==='string'&&m.content.includes('wrong_depth')&&m.content.includes('unitReviewRepair')));
+   return plan('O intervalo é 15 minutos.',[catalog(req)[0].spans[0].id]);},
+  req=>review(req)
+ ],calls),async()=>[doc],{semantic:decision({route:'existing',investigationId:randomUUID(),mode:'inherit',focused:true}),investigation,executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.answer,'O intervalo é 15 minutos. [1]');
+ assert.equal(out.metrics?.supportPreference,'complete');assert.equal(out.metrics?.effectiveResponseMode,'direct');
+ assert.equal(out.metrics?.plannedResponseRejections,1);assert.equal(out.metrics?.plannedResponseAccepted,1);
+ assert.equal(out.metrics?.unresolvedScope,undefined);assert.equal(out.progress,undefined);
+ assert.equal(calls.length,4);
+});
+
+test('a supported normal procedure that does not answer the cause can be rejected and conclude a knowledge gap',async()=>{
+ const doc=source('Ajuste de painel','Abra Configurações.');
+ const calls:any[]=[];
+ const out=await respond(actor,randomUUID(),'Por que o painel emite um aviso?',[],scripted([
+  req=>plan(doc.content,[catalog(req)[0].spans[0].id]),
+  req=>{assert.match(req.messages[0].content,/causa, diagnóstico ou erro/);return review(req,'wrong_scope');},
+  req=>{assert.ok(req.tools.some((t:any)=>t.function.name==='report_no_evidence'));return tool('report_no_evidence',{});}
+ ],calls),async()=>[doc],{semantic:decision({query:'causa do aviso do painel',currentObjective:'identificar causa do aviso',mode:'inherit',focused:true}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.plannedResponseRejections,1);assert.equal(out.metrics?.stopReason,'no_evidence');
+ assert.match(out.answer,/informações suficientes/);assert.doesNotMatch(out.answer,/Configurações/);
+ assert.deepEqual(out.sources,[]);assert.deepEqual(out.pendingActions,[]);assert.equal(calls.length,3);
+});
+
+test('unresolved ambiguity does not authorize the knowledge gap terminal tool',async()=>{
+ const doc=source('Painel','Abra Configurações.');
+ const out=await respond(actor,randomUUID(),'Qual deles?',[],scripted([
+  req=>{assert.ok(!req.tools.some((t:any)=>t.function.name==='report_no_evidence'));return tool('report_no_evidence',{});}
+ ]),async()=>[doc],{semantic:decision({route:'uncertain',intent:'clarify',query:'',currentObjective:null}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.notEqual(out.metrics?.stopReason,'no_evidence');assert.deepEqual(out.sources,[]);
+});

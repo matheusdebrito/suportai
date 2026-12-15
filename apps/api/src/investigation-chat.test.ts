@@ -686,6 +686,63 @@ if(!process.env.TEST_DATABASE_URL){
     }finally{await app.close();await query('DELETE FROM users WHERE id=$1',[actor.id]);}
   });
 
+  test('a model-selected new subject receives bounded unscoped context without rebinding prior messages',async()=>{
+    const {actor,headers}=await createSession();
+    const doc=await createPublishedSource(actor.id,'SHARED');
+    await query('UPDATE document_versions SET content=$2 WHERE id=$1',[doc.version,'Abra Ajustes. Consulte o valor publicado.']);
+    const seen:{history:string[];continues?:boolean}[]=[];
+    const app=await buildApp({
+      turnInterpreter:async(input,budget)=>{
+        budget.startModelTurn();
+        if(input.message==='Como configuro a unidade Delta?')return {status:'accepted',decision:{
+          route:'uncertain',investigationId:null,topic:null,intent:'clarify',mode:'inherit',focused:false,query:'',
+          equipment:null,environment:null,observations:[],currentObjective:null,subjectRelation:'ambiguous',relationQuote:null}};
+        assert.equal(input.activeId,null);
+        assert.ok(input.history.some(m=>m.content==='Como configuro a unidade Delta?'));
+        assert.ok(input.history.every(m=>!m.content.includes('assunto anterior isolado')));
+        return {status:'accepted',decision:{route:'new',investigationId:null,topic:'Configuração da unidade Delta',
+          intent:'knowledge',mode:'inherit',focused:true,query:'valor da unidade Delta',equipment:null,environment:null,
+          observations:[],currentObjective:'identificar valor da unidade Delta',subjectRelation:'new_operation',relationQuote:null}};
+      },
+      agentResponder:async(a,_c,message,history,_p,_s,options)=>{
+        seen.push({history:history.map(m=>m.content),continues:options?.continuesActiveSubject});
+        const material=await getPublishedDocument(a,doc.document);
+        if(!material)return {answer:'Fonte indisponível.',sources:[],pendingActions:[]};
+        return {answer:message.startsWith('Como')?'Abra Ajustes. [1]':'Consulte o valor publicado. [1]',
+          sources:[documentToSource(material)],pendingActions:[]};
+      }
+    });
+    try{
+      const conversation=await openConversation(app,headers);
+      // A prior registered subject must never be swept into unscoped context.
+      const old=await saveInvestigationState(actor,conversation,emptyDraft('Outro objetivo'));
+      assert.equal(old.status,'saved');if(old.status!=='saved')throw Error('Missing fixture');
+      await query("INSERT INTO messages(conversation_id,role,content,auth_revision,investigation_id) VALUES($1,'user','assunto anterior isolado',$2,$3)",[conversation,actor.auth_revision,old.state.id]);
+      const first=await postTurn(app,headers,conversation,'Como configuro a unidade Delta?');assert.equal(first.statusCode,200,first.body);
+      const second=await postTurn(app,headers,conversation,'E qual valor eu seleciono?');assert.equal(second.statusCode,200,second.body);
+      assert.deepEqual(seen[0].history,[]);
+      assert.deepEqual(seen[1].history,['Como configuro a unidade Delta?','Abra Ajustes. [1]']);
+      assert.equal(seen[1].continues,false);
+      const states=await query('SELECT id,topic FROM investigations WHERE conversation_id=$1',[conversation]);
+      assert.equal(states.rowCount,2);
+      const newId=states.rows.find(row=>row.topic==='Configuração da unidade Delta')?.id;assert.ok(newId);
+      const stored=await readInvestigationState(actor,conversation,newId);
+      assert.deepEqual(stored?.reportedFacts,[]);assert.equal(stored?.progress,undefined);
+      const messages=await query("SELECT content,investigation_id FROM messages WHERE conversation_id=$1",[conversation]);
+      assert.ok(messages.rows.filter(row=>['Como configuro a unidade Delta?','Abra Ajustes. [1]'].includes(row.content)).every(row=>row.investigation_id===null));
+      assert.equal(messages.rows.find(row=>row.content==='E qual valor eu seleciono?')?.investigation_id,newId);
+      const revokedConversation=await openConversation(app,headers);
+      const beforeRevocation=await postTurn(app,headers,revokedConversation,'Como configuro a unidade Delta?');
+      assert.equal(beforeRevocation.statusCode,200,beforeRevocation.body);
+      await query('UPDATE documents SET archived_at=now() WHERE id=$1',[doc.document]);
+      const afterRevocation=await postTurn(app,headers,revokedConversation,'E qual valor eu seleciono?');
+      assert.equal(afterRevocation.statusCode,200,afterRevocation.body);
+      assert.ok(seen[3].history.includes('Como configuro a unidade Delta?'));
+      assert.ok(seen[3].history.every(m=>!m.includes('Abra Ajustes.')));
+
+    }finally{await app.close();await query('DELETE FROM documents WHERE id=$1',[doc.document]);await query('DELETE FROM users WHERE id=$1',[actor.id]);}
+  });
+
   test('unresolved independent scope mismatch cannot contaminate an existing investigation',async()=>{
     const {actor,headers}=await createSession();
     const doc=await createPublishedSource(actor.id,'SHARED');
