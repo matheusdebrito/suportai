@@ -16,7 +16,8 @@ param(
     [string]$BaselineReport,
     [string]$SpendMission,
     [string]$SpendLimitNanoUsd,
-    [string]$SpendLedger
+    [string]$SpendLedger,
+    [ValidateSet('gpt-4.1-mini','gpt-6-luna')][string]$ChatModel = 'gpt-4.1-mini'
 )
 $ErrorActionPreference = 'Stop'
 # Native nonzero exit codes are handled explicitly, including on PowerShell 7.
@@ -60,7 +61,7 @@ $summary = [ordered]@{
     schemaVersion = 1
     mode = $(if ($DatabaseSmoke) { 'database_smoke' } elseif ($KnowledgeOnly) { 'informal_knowledge_only' } elseif ($ConversationOnly) { 'conversations_only' } else { 'real' })
     commit = $null
-    chatModel = 'gpt-4.1-mini'
+    chatModel = $ChatModel
     embeddingModel = 'text-embedding-3-small'
     stages = [ordered]@{}
     coverage = $null
