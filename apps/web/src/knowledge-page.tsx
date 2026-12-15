@@ -140,12 +140,14 @@ export function PublishedKnowledge({spaces,refreshKey,onCreate,onView,onEdit,onP
  </section>;
 }
 
-export function MyDrafts({drafts,lastDraft,onClearNotice,onRefresh,onView,onSubmit,onCorrect,onCorrectPdf,onRetry}:{
+export function MyDrafts({drafts,lastDraft,onClearNotice,onRefresh,onView,onEdit,onDelete,onSubmit,onCorrect,onCorrectPdf,onRetry}:{
  drafts:Draft[];
  lastDraft:string|null;
  onClearNotice:()=>void;
  onRefresh:()=>void;
  onView:(draft:Draft)=>void;
+ onEdit:(draft:Draft)=>void;
+ onDelete:(draft:Draft)=>void;
  onSubmit:(versionId:string)=>void;
  onCorrect:(versionId:string)=>void;
  onCorrectPdf:(draft:Draft)=>void;
@@ -197,6 +199,8 @@ export function MyDrafts({drafts,lastDraft,onClearNotice,onRefresh,onView,onSubm
        <td className="row-actions">
         <ActionMenu label={'Ações de '+draft.title}>
          <MenuItem onSelect={()=>onView(draft)}>Ver texto</MenuItem>
+         {draft.status==='DRAFT'&&draft.kind==='ARTICLE'&&
+          <MenuItem onSelect={()=>onEdit(draft)}>Editar rascunho</MenuItem>}
          {draft.status==='DRAFT'&&draft.index_status==='READY'&&
           <MenuItem onSelect={()=>onSubmit(draft.version_id)}>Enviar para revisão</MenuItem>}
          {draft.status==='CHANGES_REQUESTED'&&draft.kind==='ARTICLE'&&
@@ -205,6 +209,10 @@ export function MyDrafts({drafts,lastDraft,onClearNotice,onRefresh,onView,onSubm
           <MenuItem onSelect={()=>onCorrectPdf(draft)}>Enviar PDF corrigido</MenuItem>}
          {draft.index_status==='FAILED'&&draft.status!=='REJECTED'&&draft.status!=='CHANGES_REQUESTED'&&
           <MenuItem onSelect={()=>onRetry(draft.version_id)}>Reprocessar</MenuItem>}
+         {draft.status!=='IN_REVIEW'&&<>
+          <MenuSeparator/>
+          <MenuItem danger onSelect={()=>onDelete(draft)}>Excluir rascunho</MenuItem>
+         </>}
         </ActionMenu>
        </td>
       </tr>)}

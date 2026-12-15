@@ -685,6 +685,71 @@ if(!process.env.TEST_DATABASE_URL){
    assert.equal(rejectedInfo.json().status,'REJECTED');
    assert.match(rejectedInfo.json().review_note,/não informa como validar/);
 
+   // Author can edit an active ARTICLE draft in-place; editing resets indexing and blocks invalid states.
+   const shortDraftEdit=await app.inject({method:'PATCH',url:'/knowledge/drafts/'+correctedId,
+     headers:auth(reader.cookie),payload:{content:'curto demais'}});
+   assert.equal(shortDraftEdit.statusCode,400);
+   const secretDraftEdit=await app.inject({method:'PATCH',url:'/knowledge/drafts/'+correctedId,
+     headers:auth(reader.cookie),payload:{content:'Use a chave sk-proj-1234567890abcdef1234567890abcdef para autenticar no serviço.'}});
+   assert.equal(secretDraftEdit.statusCode,422);
+   const otherAuthorDraftEdit=await app.inject({method:'PATCH',url:'/knowledge/drafts/'+correctedId,
+     headers:auth(reviewer.cookie),payload:{content:'Tentativa de outro usuário alterar o rascunho em edição.'}});
+   assert.equal(otherAuthorDraftEdit.statusCode,404);
+   const rejectedDraftEdit=await app.inject({method:'PATCH',url:'/knowledge/drafts/'+rejectedId,
+     headers:auth(reader.cookie),payload:{content:'Não é permitido editar uma proposta já rejeitada diretamente.'}});
+   assert.equal(rejectedDraftEdit.statusCode,409);
+   const updatedDraftContent='Procedimento revisado em rascunho: executar dig no servidor DNS, validar TTL e registrar o resultado.';
+   const validDraftEdit=await app.inject({method:'PATCH',url:'/knowledge/drafts/'+correctedId,
+     headers:auth(reader.cookie),payload:{content:updatedDraftContent}});
+   assert.equal(validDraftEdit.statusCode,200,validDraftEdit.body);
+   assert.equal(validDraftEdit.json().indexStatus,'PENDING');
+   const reloadedDraft=await app.inject({method:'GET',url:'/knowledge/drafts/'+correctedId,headers:auth(reader.cookie)});
+   assert.equal(reloadedDraft.statusCode,200);
+   assert.equal(reloadedDraft.json().content,updatedDraftContent);
+   assert.equal(reloadedDraft.json().index_status,'PENDING');
+   const draftEditAudit=await query("SELECT count(*)::int AS count FROM audit_events WHERE action='KNOWLEDGE_DRAFT_UPDATED' AND resource_id=$1",[sharedDoc.documentId]);
+   assert.equal(draftEditAudit.rows[0].count,1);
+   let draftReindexed=false;
+   for(let i=0;i<30;i++){
+     const state=await query('SELECT index_status FROM document_versions WHERE id=$1',[correctedId]);
+     if(state.rows[0].index_status==='READY'){draftReindexed=true;break;}
+     await new Promise(r=>setTimeout(r,200));
+   }
+   assert.equal(draftReindexed,true);
+   const reindexedDraft=await app.inject({method:'GET',url:'/knowledge/drafts/'+correctedId,headers:auth(reader.cookie)});
+   assert.equal(reindexedDraft.json().index_status,'READY');
+   const lockedSpaceEdit=await app.inject({method:'PATCH',url:'/knowledge/drafts/'+correctedId,
+     headers:auth(reader.cookie),payload:{content:updatedDraftContent,spaceId:restricted}});
+   assert.equal(lockedSpaceEdit.statusCode,409);
+
+   // New unpublished drafts can change space (when authorized) and be deleted by their author.
+   const movableDraft=await app.inject({method:'POST',url:'/knowledge/articles',headers:auth(reviewer.cookie),
+     payload:{spaceId:shared,title:'Guia temporário de impressão',content:'Passos iniciais para configurar a fila de impressão na rede interna.'}});
+   assert.equal(movableDraft.statusCode,201,movableDraft.body);
+   const movable=movableDraft.json() as {documentId:string;versionId:string};
+   const deniedMove=await app.inject({method:'PATCH',url:'/knowledge/drafts/'+movable.versionId,
+     headers:auth(reviewer.cookie),payload:{spaceId:restricted,content:'Passos atualizados para configurar a fila de impressão restrita da equipe.'}});
+   assert.equal(deniedMove.statusCode,403);
+   const extraSpace=(await query("INSERT INTO spaces(name,visibility) VALUES('Setor QA','SHARED') RETURNING id")).rows[0].id as string;
+   await query('INSERT INTO space_grants(user_id,space_id,can_read,can_edit,can_approve) VALUES($1,$2,true,true,false)',[reviewer.id,extraSpace]);
+   const movedDraft=await app.inject({method:'PATCH',url:'/knowledge/drafts/'+movable.versionId,
+     headers:auth(reviewer.cookie),payload:{spaceId:extraSpace,content:'Passos atualizados para configurar a fila de impressão da equipe de QA.'}});
+   assert.equal(movedDraft.statusCode,200,movedDraft.body);
+   assert.equal(movedDraft.json().spaceId,extraSpace);
+   const movedDetail=await app.inject({method:'GET',url:'/knowledge/drafts/'+movable.versionId,headers:auth(reviewer.cookie)});
+   assert.equal(movedDetail.statusCode,200);
+   assert.equal(movedDetail.json().space_id,extraSpace);
+   const deleteByOther=await app.inject({method:'DELETE',url:'/knowledge/drafts/'+movable.versionId,headers:auth(reader.cookie)});
+   assert.equal(deleteByOther.statusCode,404);
+   const deletedDraft=await app.inject({method:'DELETE',url:'/knowledge/drafts/'+movable.versionId,headers:auth(reviewer.cookie)});
+   assert.equal(deletedDraft.statusCode,200,deletedDraft.body);
+   const afterDelete=await app.inject({method:'GET',url:'/knowledge/drafts/'+movable.versionId,headers:auth(reviewer.cookie)});
+   assert.equal(afterDelete.statusCode,404);
+   const deleteAudit=await query("SELECT count(*)::int AS count FROM audit_events WHERE action='KNOWLEDGE_DRAFT_DELETED' AND resource_id=$1",[movable.documentId]);
+   assert.equal(deleteAudit.rows[0].count,1);
+   await query('DELETE FROM space_grants WHERE space_id=$1',[extraSpace]);
+   await query('DELETE FROM spaces WHERE id=$1',[extraSpace]);
+
    // An unpublished revision must never be retrievable through source links.
    const revision=await app.inject({method:'POST',url:`/knowledge/documents/${sharedDoc.documentId}/versions`,headers:auth(reader.cookie),payload:{content:'Nova revisão: verificar o DNS usando dig, validar respostas e documentar os testes executados no servidor.',baseVersionId:sharedDoc.versionId}});
    assert.equal(revision.statusCode,201,revision.body);

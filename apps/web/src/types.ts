@@ -32,7 +32,7 @@ export type Draft={
  ingestion_error?:string;
  review_note?:string;
 };
-export type DraftDetail=Draft&{content:string;space_id:string};
+export type DraftDetail=Draft&{content:string;space_id:string;base_version_id?:string|null;has_published?:boolean};
 export type KnowledgeListItem={
  id:string;
  title:string;
