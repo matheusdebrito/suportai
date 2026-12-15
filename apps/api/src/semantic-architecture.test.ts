@@ -587,3 +587,18 @@ test('structured relation cannot link an independent objective to an existing in
  assert.ok(related.ok);assert.equal(related.decision.relationQuote,followUp.message);
  assert.deepEqual(validateProviderSemanticTurn({...base,currentObjective:null},input),{ok:false,reason:'invalid_objective'});
 });
+
+test('an informal follow-up with unusable auxiliary relation text reaches the authorized route on the first interpretation',async()=>{
+ const followUp={...input,message:'por quanto tempo?'};
+ const base=providerTurn(semantic({mode:'inherit',focused:true,query:'duração do acesso temporário'}));
+ for(const raw of [{...base,relationQuote:followUp.message},{...base,subjectRelation:'related_dependency',relationQuote:null}]){
+  const calls:any[]=[];
+  const budget=new AgentBudget();
+  const result=await interpretSemanticTurn(scripted([assistant(JSON.stringify(raw))],calls),followUp,budget);
+  assert.equal(result.status,'accepted');assert.equal(calls.length,1);
+  if(result.status==='accepted'){
+   assert.equal(result.decision.investigationId,caseId);assert.equal(responseGoalOf(result.decision),'direct');
+   assert.ok(result.auxiliaryDiagnostics?.discardedContextFields);
+  }
+ }
+});
