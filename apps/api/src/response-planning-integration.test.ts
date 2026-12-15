@@ -60,7 +60,7 @@ test('an accepted primary plan still fails closed on an invented cause',async()=
 });
 test('last three calls are reserved for proposal, review and independent audit, not another tool loop',async()=>{
  const doc=source('Inspeção','Confira a luz de estado.');
- const model=scripted([req=>{assert.equal(req.tool_choice,'required');assert.deepEqual(req.tools.map((t:any)=>t.function.name),['ask_clarification','compose_grounded_answer']);return plan('Verifique a luz indicadora.',[catalog(req)[0].spans[0].id]);},
+ const model=scripted([req=>{assert.equal(req.tool_choice,'required');assert.deepEqual(req.tools.map((t:any)=>t.function.name),['ask_clarification','compose_grounded_answer','report_no_evidence']);return plan('Verifique a luz indicadora.',[catalog(req)[0].spans[0].id]);},
   req=>review(req),()=>assistant({u1:'entailed'})]);
  const out=await respond(actor,randomUUID(),'Como inspeciono?',[],model,async()=>[doc],
  {semantic:decision(),executeInterpretedLookup:true,budget:interpretedBudget(4),verifyEvidence:true});
@@ -397,4 +397,32 @@ test('a guided plan without a closing question receives a neutral question and p
  assert.match(out.answer,/Conseguiu concluir esta etapa\?/);
  assert.equal(out.progress?.pending?.question,'Conseguiu concluir esta etapa?');
  assert.equal(out.metrics?.plannedResponseAccepted,1);
+});
+
+
+test('an interpreted knowledge gap after a successful lookup ends without invented procedures, citations or extra reviewer calls',async()=>{
+ const doc=source('Ajustar painel fictício','Abra Configurações e escolha o tema escuro.');
+ const calls:any[]=[];
+ const out=await respond(actor,randomUUID(),'Como exporto os dados desse painel?',[],scripted([
+  req=>{assert.ok(req.tools.some((t:any)=>t.function.name==='report_no_evidence'));return tool('report_no_evidence',{});}
+ ],calls),async()=>[doc],{semantic:decision({query:'exportar dados do painel'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.stopReason,'no_evidence');assert.equal(calls.length,1);
+ assert.match(out.answer,/informações suficientes/);assert.doesNotMatch(out.answer,/Configurações|tema escuro/);
+ assert.deepEqual(out.sources,[]);assert.deepEqual(out.pendingActions,[]);
+});
+
+test('the gap tool cannot mask a failed lookup or be combined with another action',async()=>{
+ const doc=source('Painel','Abra Configurações.');
+ for(const failure of ['search','mixed','bad_arguments']){
+  const out=await respond(actor,randomUUID(),'Como exporto os dados?',[],scripted([
+   req=>{
+    assert.equal(req.tools.some((t:any)=>t.function.name==='report_no_evidence'),failure!=='search');
+    const gap=tool('report_no_evidence',failure==='bad_arguments'?{text:'Ação inventada'}:{});
+    return failure==='mixed'?{...gap,tool_calls:[...gap.tool_calls,...tool('prepare_article',{spaceId:'x',title:'Mudança',content:'x'}).tool_calls]}:gap;
+   }
+  ]),async()=>{if(failure==='search')throw Error('unavailable');return [doc];},
+  {semantic:decision({query:'exportar dados'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+  assert.notEqual(out.metrics?.stopReason,'no_evidence');
+  assert.deepEqual(out.sources,[]);assert.deepEqual(out.pendingActions,[]);
+ }
 });

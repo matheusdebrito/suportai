@@ -40,13 +40,20 @@ const tools:OpenAI.Chat.Completions.ChatCompletionTool[]=[
  {type:'function',function:{name:'list_writable_spaces',description:'Lista espaços autorizados para preparar propostas de conhecimento; não altera nada.',parameters:{type:'object',properties:{},additionalProperties:false}}},
  {type:'function',function:{name:'prepare_article',description:'Prepara prévia de artigo solicitado explicitamente pelo usuário; requer confirmação humana posterior antes de criar rascunho.',parameters:{type:'object',properties:{spaceId:{type:'string'},title:{type:'string'},content:{type:'string'},documentId:{type:'string',description:'Documento a atualizar se aplicável'}},required:['spaceId','title','content'],additionalProperties:false}}}
 ];
+// Only available on the authorized, interpreted knowledge path after a
+// successful lookup. The model decides insufficiency; the server emits no
+// technical claims, citations or side effects.
+const knowledgeGapTool:OpenAI.Chat.Completions.ChatCompletionTool={type:'function',function:{
+ name:'report_no_evidence',description:'Conclua quando o objetivo é claro mas as fontes autorizadas consultadas não documentam a operação, causa ou dado solicitado. Não esclareça detalhes inúteis nem use um sistema semelhante como substituto. Nenhuma instrução ou citação será entregue.',
+ parameters:{type:'object',properties:{},additionalProperties:false}
+}};
 /** Recovery uses categorical failures, never invents source references. */
 export function plannedRecoveryInstruction(reason:GroundingFailure,issue?:GroundingReviewIssue):string{
- const end=' Faça somente leitura ou esclarecimento; não execute escrita.';
+ const end=' Faça somente leitura, esclarecimento ou declaração de lacuna; não execute escrita.';
  if(reason==='mixed_terminal_calls')return 'Use apenas uma chamada terminal isolada; não misture composição com outras ferramentas.'+end;
  if(reason==='invalid_plan_shape'||reason==='invalid_plan_unit'||reason==='invalid_json'||reason==='plan_required')return 'Refaça a proposta no schema da ferramenta, com unidades de uma linha e campos obrigatórios; use progress null se não houver relato elegível.'+end;
  if(reason==='invalid_reference'||reason==='missing_reference'||reason==='fabricated_citation')return 'Use o catálogo atual: para cada ação ou afirmação com suas condições, uma unidade sem numeração e até três IDs de spans distintos. Para um roteiro, emita várias unidades; não trunque os IDs de uma afirmação nem omita restrições. Nunca use ID de documento, versão ou span antigo.'+end;
- if(reason==='invalid_question')return 'Formule no máximo uma pergunta final neutra, pertinente e separada, sem solicitar dados secretos nem apresentar instruções como pergunta.'+end;
+ if(reason==='invalid_question')return 'Em modo guiado formule uma pergunta final neutra e vinculada à ação recomendada; fora dele omita a pergunta de progresso. Nunca solicite dados secretos nem apresente instruções como pergunta.'+end;
  if(issue==='wrong_scope'||reason==='conflicting_evidence')return 'Reavalie objetivo, modo e aplicabilidade. Corrija especificamente as unidades indicadas em unitReviewRepair; não combine operações independentes. Se alternativas forem incompatíveis e faltar contexto, pergunte somente o detalhe discriminante; não repita procedimentos de alternativas.'+end;
  if(reason==='incomplete_procedure')return 'Delimite a operação realmente documentada e pertinente ao pedido, nomeie-a na proposta e inclua seus passos e pré-condições. Não prometa cobertura de todo o sistema. Abra a fonte vigente integral se necessário ou informe a lacuna real; não invente etapas.'+end;
  if(reason==='entailment_rejected'||reason==='unsupported_literal'||issue==='unsupported_content')return 'Corrija as unidades indicadas em entailmentRepair, quando presentes, segundo categoria e refs: procure suporte adicional no catálogo autorizado, divida afirmações compostas ou remova inferências. Preserve condições, estados e valores; mantenha unidades pertinentes somente após nova validação integral. Se faltar suporte, proponha parte útil sem omitir pré-condição necessária, com cobertura parcial. Não repita a afirmação rejeitada sob outra redação. Use somente fatos demonstrados pelos spans; para ficha accessOnly use documented_value, text vazio e o ID do campo, nunca ação de acesso.'+end;
@@ -369,9 +376,11 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      : turn===0&&semanticLookupRequired&&budget.searches===0 ? {type:'function' as const,function:{name:'search_knowledge'}}
      : turn===0&&forceLookup&&budget.searches===0 ? ('required' as const) : ('auto' as const);
    const snapshot=evidenceIndex.snapshot([...sources,...historicalSources]);
-   const candidateTools=sources.length?[...tools,...(requirePlannedReply?[]:[knowledgeSelectionTool]),...(planningAvailable?[composeGroundedAnswerToolFor(snapshot)]:[])]:tools;
-   const readOnlyTools=new Set(['search_knowledge','get_knowledge_document','list_document_versions',...(requirePlannedReply?[]:['select_knowledge']),'ask_clarification','compose_grounded_answer']);
-   const availableTools=closing?candidateTools.filter(t=>t.type==='function'&&['compose_grounded_answer','ask_clarification'].includes(t.function.name)):
+   const canDeclareGap=requirePlannedReply&&planningAvailable&&semantic?.intent==='knowledge'&&
+     budget.searches>0&&plan.readIssue()===null&&!plan.metrics().conflicts;
+   const candidateTools=sources.length?[...tools,...(requirePlannedReply?[]:[knowledgeSelectionTool]),...(planningAvailable?[composeGroundedAnswerToolFor(snapshot)]:[]),...(canDeclareGap?[knowledgeGapTool]:[])]:tools;
+   const readOnlyTools=new Set(['search_knowledge','get_knowledge_document','list_document_versions',...(requirePlannedReply?[]:['select_knowledge']),'ask_clarification','compose_grounded_answer','report_no_evidence']);
+   const availableTools=closing?candidateTools.filter(t=>t.type==='function'&&['compose_grounded_answer','ask_clarification','report_no_evidence'].includes(t.function.name)):
      recoveryReadOnly||requirePlannedReply&&semanticKnowledge?candidateTools.filter(t=>t.type==='function'&&readOnlyTools.has(t.function.name)):candidateTools;
    const requestMessages=planningAvailable?withAuthorizedEvidenceCatalog(messages,snapshot.catalog):messages;
    let completion:OpenAI.Chat.Completions.ChatCompletion;
@@ -400,7 +409,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    const message=choice?.message;
    if(!message)return tryFallback('provider_failure')??done({answer:'O modelo não retornou uma resposta. Tente novamente.',sources:[],pendingActions},'provider_failure');
    if(message.refusal)return tryFallback('model_refusal')??done({answer:'Não foi possível obter uma resposta aplicável da IA.',sources:[],pendingActions},'provider_failure');
-   if(turnBudget.finalTurn&&message.tool_calls?.length&&!(closing&&budget.steps<budget.limits.maxSteps&&message.tool_calls.length===1&&message.tool_calls.every(c=>c.type==='function'&&['compose_grounded_answer','ask_clarification'].includes(c.function.name)))){
+   if(turnBudget.finalTurn&&message.tool_calls?.length&&!(closing&&budget.steps<budget.limits.maxSteps&&message.tool_calls.length===1&&message.tool_calls.every(c=>c.type==='function'&&['compose_grounded_answer','ask_clarification','report_no_evidence'].includes(c.function.name)))){
      if(planningAvailable&&message.tool_calls.some(c=>c.type==='function'&&c.function.name==='compose_grounded_answer')&&message.tool_calls.length!==1){
        plannedResponses++;plannedResponseRejections++;recordVerifierFailure('mixed_terminal_calls');
        if(process.env.NODE_ENV==='test')options.evaluationPlanObserver?.({phase:'local_rejected',reason:'mixed_terminal_calls'});
@@ -423,6 +432,18 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      for(const call of message.tool_calls)messages.push({role:'tool',tool_call_id:call.id,content:JSON.stringify({error:'Durante recuperação, somente leituras e esclarecimentos são permitidos.'})});
      finalAnswerNext=true;continue;
    }
+    if(message.tool_calls?.some(call=>call.type==='function'&&call.function.name==='report_no_evidence')){
+      const call=message.tool_calls[0];
+      let args:unknown;
+      try{if(call.type==='function')args=JSON.parse(call.function.arguments);}catch{}
+      // No untrusted text or source data is rendered. Never let a gap claim
+      // mask a failed lookup or execute other tools in the same batch.
+      if(!canDeclareGap||message.tool_calls.length!==1||!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).length)
+        return unresolvedReply()??fallbackReply();
+      budget.recordTool();
+      return done({answer:'Não encontrei, nas fontes publicadas e autorizadas consultadas, informações suficientes para responder a esse pedido.',sources:[],pendingActions},'no_evidence');
+    }
+
    const proposedAnswer=message.tool_calls?.find(call=>call.type==='function'&&call.function.name==='compose_grounded_answer');
    if(proposedAnswer){
      // A terminal proposal is not a mutation. Mixed batches never execute.
