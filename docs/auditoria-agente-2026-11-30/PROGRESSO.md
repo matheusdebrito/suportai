@@ -246,3 +246,15 @@ Decisões documentais desta sessão: roadmap oficial mantém detalhes SA delegad
 - **Ajuste aplicado:** restaurados `semanticInterpreter` e `plannedReview` de `8bf4a1d` (estáveis, `0` falhas de interpretação), mantendo `plannedSupport`, `entailment` e `evidencePlanning` simplificados e sem priming negativo de `"por exemplo"`.
 - **Financeiro (`suportai-ki01-20261215-ext1`):** acumulado comprometido **`US$ 0,885224800`**; **saldo disponível: `US$ 0,314775200`**.
 - **Parecer:** **KI05 reprovada** — PR #91 mantido aberto sem merge e sem KI06. Para ganho estrutural real sem regressões no `gpt-4.1-mini`, recomenda-se refatoração dedicada do pipeline (reduzindo as 4 camadas em série para 1 agente + 1 verificador leve) ou validação com modelo de maior capacidade (`gpt-4.1`) usando o saldo restante.
+
+### Avaliação comparativa com `gpt-6-luna` (`4077242` e `ee15495`) — 15/12/2026
+
+- **Alteração no runner:** adicionado parâmetro opcional `-ChatModel` (`gpt-4.1-mini` padrão, ou `gpt-6-luna`) em `scripts/evaluate-support.ps1`.
+- **Rodada 1 com `gpt-6-luna` (`4077242`, `support-eval-20261215-175726-4077242-2ee074a9.zip`):**
+  - Custo: **`US$ 0,020777220`** (~4x mais barato que `gpt-4.1-mini`).
+  - **16/20 aprovados semanticamente (80,0%)** (`15/20` checks automáticos). Pela primeira vez passaram juntos `ergo-3` (`no_evidence`), `vpn-2` (`"O endereço do servidor é 192.0.2.44."`), `alerts-1` (valores fixos sem `"por exemplo"`), `alerts-2`, `alerts-3`, `export-2` e `badge-2`. Falharam `scan-1`/`scan-2` (intérprete inferiu `"impressão"`), `badge-3` (`wrong_depth` em 1 etapa) e `vpn-3` (`entailment` rejeitou por `sourceContext`).
+- **Ajustes pontuais de prompt (`ee15495`) + Rodada 2 com `gpt-6-luna` (`support-eval-20261215-180134-ee15495-df690692.zip`):**
+  - Custo: **`US$ 0,020607540`**.
+  - **17/20 aprovados semanticamente (85,0%)** (`17/20` checks automáticos; `badge-3` e `scan-2` corrigidos e aprovados). Permaneceram 3 falhas: `scan-1` (intérprete ainda inferiu `"impressão"` em `"só pega um lado da folha"`), `vpn-3` (`repeated_rejected_plan` após `wrong_depth` na 1ª tentativa `guided`) e `badge-2` (`model_uncertain: 2` em `applicability`).
+- **Financeiro (`suportai-ki01-20261215-ext1`):** acumulado comprometido **`US$ 0,926609560`**; **saldo disponível: `US$ 0,273390440`**.
+- **Parecer:** **KI05 ainda reprovada (17/20)** — não avançar para KI06 nem realizar merge do PR #91. O `gpt-6-luna` superou o `gpt-4.1-mini` em fidelidade, recorte pontual (`vpn-2`), lacuna causal (`ergo-3`) e custo (~4x menor).
