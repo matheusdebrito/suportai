@@ -516,3 +516,50 @@ test('unresolved ambiguity does not authorize the knowledge gap terminal tool',a
  ]),async()=>[doc],{semantic:decision({route:'uncertain',intent:'clarify',query:'',currentObjective:null}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
  assert.notEqual(out.metrics?.stopReason,'no_evidence');assert.deepEqual(out.sources,[]);
 });
+
+test('confirmation question after complete procedure rejects verbose recap and switches depth cleanly',async()=>{
+ const doc=source('Exportação de tabela','Acesse Exportar, selecione Ativos, escolha ODS e clique em Gerar.');
+ const investigation={topic:'Exportação de tabela',reportedFacts:[],hypotheses:[],openQuestions:[],tests:[],sourceVersionIds:[doc.versionId],supportPreference:'complete' as const};
+ const calls:any[]=[];
+ const out=await respond(actor,randomUUID(),'É CSV?',[{role:'user',content:'Como exporto?'},{role:'assistant',content:doc.content}],scripted([
+  req=>{assert.match(req.messages[0].content,/MODO ATUAL: direct/);
+   return plan('Acesse Exportar, selecione Ativos, escolha ODS e clique em Gerar.',[catalog(req)[0].spans[0].id]);},
+  req=>review(req,'accepted',{u1:'wrong_depth'}),
+  req=>plan('Não. O formato é ODS.',[catalog(req)[0].spans[0].id]),
+  req=>review(req),
+  ()=>assistant({u1:'entailed'})
+ ],calls),async()=>[doc],{semantic:decision({route:'existing',investigationId:randomUUID(),mode:'inherit',focused:true}),investigation,executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.answer,'Não. O formato é ODS. [1]');
+ assert.equal(out.metrics?.effectiveResponseMode,'direct');
+ assert.equal(out.metrics?.plannedResponseRejections,1);
+ assert.equal(out.metrics?.plannedResponseAccepted,1);
+});
+
+test('unsupported causal claim from normal operation is rejected by entailment and never delivered',async()=>{
+ const doc=source('Envio de relatório','Esse módulo não envia o relatório direto para o arquivo Lume.');
+ const calls:any[]=[];
+ const out=await respond(actor,randomUUID(),'Por que aparece um erro ao anexar?',[],scripted([
+  req=>plan('O erro ao anexar ocorre porque o módulo não envia o relatório direto para o arquivo Lume.',[catalog(req)[0].spans[0].id]),
+  req=>review(req),
+  req=>{assert.match(req.messages[0].content,/Afirmações causais/);return assistant({u1:'unsupported'});},
+  req=>tool('report_no_evidence',{})
+ ],calls),async()=>[doc],{semantic:decision({query:'erro ao anexar relatório',currentObjective:'identificar causa do erro'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.entailmentRejections,1);
+ assert.equal(out.metrics?.stopReason,'no_evidence');
+ assert.deepEqual(out.sources,[]);
+});
+
+test('concept mismatch between scanning and printing is rejected by planned review',async()=>{
+ const doc=source('Digitalização no equipamento','No scanner, abra Captura, marque Duplex e escolha PDF-A.');
+ const calls:any[]=[];
+ const out=await respond(actor,randomUUID(),'Como configuro frente e verso?',[],scripted([
+  req=>plan('No equipamento, ative a impressão frente e verso no menu Captura.',[catalog(req)[0].spans[0].id]),
+  req=>{assert.match(req.messages[0].content,/digitalização|impressão/);return review(req,'wrong_scope');},
+  req=>plan('No scanner, abra Captura, marque Duplex e escolha PDF-A.',[catalog(req)[0].spans[0].id]),
+  req=>review(req),
+  ()=>assistant({u1:'entailed'})
+ ],calls),async()=>[doc],{semantic:decision({query:'frente e verso equipamento',currentObjective:'configurar frente e verso'}),executeInterpretedLookup:true,budget:interpretedBudget(),verifyEvidence:true});
+ assert.equal(out.metrics?.plannedResponseRejections,1);
+ assert.match(out.answer,/No scanner, abra Captura/);
+ assert.doesNotMatch(out.answer,/impressão/);
+});

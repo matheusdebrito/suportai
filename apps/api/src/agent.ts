@@ -100,7 +100,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  const explicitComplete=semantic?semantic.mode==='complete':requestsSupportMode(userMessage)&&localPreference==='complete';
  const focused=!explicitComplete&&(semantic?semantic.focused:isFocusedKnowledgeQuestion(userMessage));
  const focusedAnswerPolicy=focused
-  ? '\nPEDIDO PONTUAL: responda apenas ao dado solicitado na mensagem mais recente, em uma ou duas frases naturais. Não recapitule o artigo ou o procedimento, não use títulos, não acrescente ofertas genéricas de ajuda ou perguntas de progresso e não explique que consultou uma fonte.'
+  ? '\nPEDIDO PONTUAL: responda exclusivamente ao dado, valor ou confirmação sim/não solicitado na mensagem mais recente. Não recapitule o procedimento anterior nem inclua passos, menus ou parâmetros não solicitados na pergunta atual, mesmo em uma frase resumida. Inclua uma condição ou negação adicional apenas se ela for indispensável para evitar erro sobre o dado pedido.'
   : '';
  const plannedSupportPolicy=PROMPTS.plannedSupport;
  const effectiveMode=focused?'direct':preference;
