@@ -228,3 +228,8 @@ docker compose --env-file .env logs --tail=60 api
 ```
 
 Com artigos sintéticos aprovados/publicados e indexados, testar: configuração com checkbox desmarcado sem inferir opcionalidade; procedimento curto com passo fundamentado; pedido de operação não documentada com limitação; pergunta pontual com valor exato; pedido integral versus modo guiado; confirmar e negar etapa e verificar próxima pergunta; trocar assunto, inclusive mesmo local, e retomar o primeiro; documento em revisão ou revogado; solicitação de senha versus referência ao canal autorizado. A resposta não precisa copiar o texto, mas toda ação e condição precisam estar apoiadas. Não publicar artigos com credenciais. Não enviar informações corporativas ao provedor sem autorização. Caso ocorram falhas, preservar ZIP e logs categóricos, não alterar thresholds/modelo para mascará-las. Somente após melhora sustentada executar três rodadas integrais sem `-ConversationOnly` e revisão humana.
+
+
+## Diagnóstico independente de conhecimento informal (KI01)
+
+Use o corpus de relatos informais e o modo opt-in `-KnowledgeOnly` descritos em [avaliação diagnóstica de conhecimento informal](avaliacao-conhecimento-informal.md). A missão é independente da matriz histórica e exige autorização de custo, ledger acumulado e banco descartável. O piloto tem 18 consultas sobre seis artigos e dois controles; o holdout reservado tem 12 consultas sobre quatro artigos e dois controles. Revisão semântica por IA e humana são registradas separadamente. Não alterar o agente durante o diagnóstico.

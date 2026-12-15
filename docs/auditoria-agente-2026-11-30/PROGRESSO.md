@@ -168,3 +168,11 @@ Decisões documentais desta sessão: roadmap oficial mantém detalhes SA delegad
 - **Integração:** `agent.ts` passa as opções nos dois pontos de resolução (inicial e após leitura integral); a fixture de `investigation-chat.test.ts` foi atualizada para revisar todas as unidades do plano guiado (u1/u2).
 - **Evidência:** `npm run typecheck` e `npm run build` aprovados; suíte completa em PostgreSQL 17 descartável: 539 testes, 523 aprovados, 6 skips e 10 falhas exclusivamente de ambiente Windows (sockets Unix/Bash). CI do PR pendente.
 - **Limites:** sem mudança de modelo, prompt, thresholds, ACL, RAG, embeddings, schema ou dependência; sem chamadas pagas. A A/B real de três rodadas continua pendente de autorização.
+
+
+## KI01 — Diagnóstico de conhecimento informal (missão complementar)
+
+- Base: `main` em `e632a09cc77ee51e9422f9114cc70d90e6b3081d` (merge #90). Escopo solicitado: preparar reprodução/diagnóstico independente, não corrigir o agente. Referência: [protocolo KI01](../avaliacao-conhecimento-informal.md).
+- Corpus congelado piloto/holdout, testes offline e opt-in HTTP com criação/revisão/publicação sintética, helpers reais de ingestão e guard financeiro; captura das propostas e revisão. Nova opção `-KnowledgeOnly`, sem alterar gates históricos. Sem alteração em produção, modelo, prompts, ranking, migrations ou dependências.
+- Evidência local limitada: teste de integridade do corpus executado com Node 24 em cópia temporária com imports TypeScript ajustados (`1 pass`, `1 skip` real por opt-in). Checkout local completo, typecheck, PowerShell, Docker, CI do candidato e fluxo real não verificados nesta preparação; acesso git direto indisponível. Verificar CI do PR e executar localmente com Antigravity antes de usar resultados.
+- Estado: preparação implementada, avaliação real/diagnóstico e revisão semântica pendentes; a rodada piloto exige autorização do provedor, modelo e teto acumulado. Não marcar SA00.3/5, SA02 ou SA05 concluídas. Não usar o holdout para ajustar a solução; não iniciar correções sem decisão posterior.
