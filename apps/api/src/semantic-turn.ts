@@ -49,13 +49,13 @@ const providerKeys=keys.filter(key=>key!=='mode'&&key!=='focused').concat('respo
 const stringOrNull={type:['string','null']};
 export const SEMANTIC_TURN_FORMAT={type:'json_schema' as const,json_schema:{name:'semantic_turn_v3',strict:true,schema:{
  type:'object',additionalProperties:false,required:providerKeys,properties:{
-  route:{type:'string',enum:[...routes],description:'existing usa um investigationId fornecido; new cria assunto; standalone não persiste assunto; uncertain pede desambiguação.'},
+  route:{type:'string',enum:[...routes],description:'existing exige ID registrado e visível; new cria assunto identificável, inclusive continuação de contexto recente sem ID; standalone não persiste assunto; uncertain apenas quando objeto/objetivo não identificáveis pelo contexto.'},
   investigationId:{...stringOrNull,description:'ID exato fornecido somente para route existing; null nas demais rotas.'},
   topic:{...stringOrNull,description:'Assunto curto somente para route new; null em existing, standalone e uncertain.'},
-  intent:{type:'string',enum:[...intents],description:'knowledge para consultar, confirmar ou explicar conhecimento, inclusive perguntas pontuais e seguimentos; social apenas conversa; write apenas pedido editorial explícito; clarify somente se o agente precisar de um detalhe essencial para identificar o objetivo, não quando o usuário pede esclarecimento técnico.'},
-  responseGoal:{type:'string',enum:[...responseGoals],description:'Decisão sobre a resposta a ESTA mensagem, independente da profundidade anterior. direct: somente valor, menu, explicação ou confirmação pontual; complete: todas as instruções juntas, inclusive pedido informal ou elíptico de tudo; guided: próxima ação útil em atendimento passo a passo ou diagnóstico; continue: usuário relata resultado ou retoma assunto sem mudar profundidade; adaptive: consulta independente aberta sem acompanhamento. Pedido explícito mais recente prevalece; considere negações.'},query:{type:'string',description:'Termos de busca, não um novo objetivo. Use objeto e detalhe conhecidos; para troca elíptica, use o assunto informado, não invente funcionalidades. Não vazia para knowledge.'},
+  intent:{type:'string',enum:[...intents],description:'knowledge para consultar, confirmar ou explicar conhecimento, inclusive perguntas pontuais e seguimentos; social apenas conversa; write apenas pedido editorial explícito; clarify somente se faltar detalhe essencial para identificar objeto ou objetivo; se a pergunta técnica é clara mas a resposta pode não estar documentada, use knowledge e pesquise.'},
+  responseGoal:{type:'string',enum:[...responseGoals],description:'Decisão sobre a resposta a ESTA mensagem, independente da profundidade anterior. direct: somente um dado, valor, confirmação sim/não ou explicação pontual, nunca um pedido de procedimento; complete: pedido de como executar, qual configuração fazer, o que ajustar ou como ativar/preparar uma operação, inclusive informal, mesmo sem pedir todas as etapas explicitamente; guided: acompanhamento solicitado etapa por etapa ou investigação interativa de falha; continue: usuário relata resultado ou retoma assunto sem mudar profundidade; adaptive: consulta independente aberta sem acompanhamento. Pedido explícito mais recente prevalece; considere negações.'},query:{type:'string',description:'Termos de busca, não um novo objetivo. Use objeto e detalhe conhecidos; para troca elíptica, use o assunto informado, não invente funcionalidades nem suponha categoria de aparelho/operação ausente. Não vazia para knowledge.'},
   currentObjective:{...stringOrNull,description:'Objetivo técnico específico desta mensagem, incluindo a operação, não os termos de busca. Use o contexto autorizado para referências elípticas. Não invente ação ou escopo. Null para social ou objetivo ainda indeterminado.'},
-  subjectRelation:{type:'string',enum:[...subjectRelations],description:'same_operation: continuação ou retomada do mesmo objetivo, route existing; related_dependency: usuário afirmou vínculo operacional/causal com objetivo anterior, route existing; new_operation: objetivo independente novo, route new; independent: consulta isolada/social/editorial, route standalone; ambiguous: objetivo/identidade não resolvidos, route uncertain.'},
+  subjectRelation:{type:'string',enum:[...subjectRelations],description:'same_operation: continuação ou retomada do mesmo objetivo, route existing; related_dependency: usuário afirmou vínculo operacional/causal com objetivo anterior, route existing; new_operation: objetivo que abre assunto registrado novo (inclui continuação de conversa sem ID), route new; independent: consulta isolada/social/editorial, route standalone; ambiguous: objetivo/identidade não resolvidos, route uncertain.'},
   relationQuote:{...stringOrNull,description:'Para related_dependency, trecho literal da mensagem atual que afirma o vínculo. Uma localização, também ou menção incidental não estabelece vínculo por si só. Null para as demais relações.'},
   equipment:{...stringOrNull,description:'Substring literal da mensagem atual ou null; nunca copie do histórico.'},
   environment:{...stringOrNull,description:'Substring literal da mensagem atual ou null; nunca copie do histórico.'},
@@ -63,6 +63,14 @@ export const SEMANTIC_TURN_FORMAT={type:'json_schema' as const,json_schema:{name
    properties:{kind:{type:'string',enum:['fact','hypothesis','question','test']},quote:{type:'string'},result:stringOrNull}}}
  }
 }}};
+// With no registered subject, existing is structurally impossible. The model
+// still chooses between new, standalone and uncertain using the same context.
+const noExistingSubjectFormat={...SEMANTIC_TURN_FORMAT,json_schema:{...SEMANTIC_TURN_FORMAT.json_schema,
+ schema:{...SEMANTIC_TURN_FORMAT.json_schema.schema,properties:{...SEMANTIC_TURN_FORMAT.json_schema.schema.properties,
+  route:{...SEMANTIC_TURN_FORMAT.json_schema.schema.properties.route,enum:routes.filter(route=>route!=='existing')},
+  investigationId:{type:'null',description:'Nenhum assunto registrado está disponível; use null.'},
+  subjectRelation:{...SEMANTIC_TURN_FORMAT.json_schema.schema.properties.subjectRelation,enum:subjectRelations.filter(relation=>relation!=='same_operation'&&relation!=='related_dependency')}
+ }}}};
 function exact(value:unknown,fields:string[]):value is Record<string,unknown>{
  return !!value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===fields.length&&fields.every(k=>Object.hasOwn(value,k));
 }
@@ -148,10 +156,19 @@ export function validateProviderSemanticTurn(value:unknown,input:SemanticTurnInp
     (base.decision.route==='existing'&&!['same_operation','related_dependency'].includes(relation))||
     (base.decision.route==='new'&&relation!=='new_operation')||
     (base.decision.route==='standalone'&&relation!=='independent')||
-    (base.decision.route==='uncertain'&&relation!=='ambiguous')||
-    (relation==='related_dependency'?(!userQuote(relationQuote,input.message,200)||bareAcknowledgment(relationQuote)):relationQuote!==null))
+    (base.decision.route==='uncertain'&&relation!=='ambiguous'))
   return {ok:false,reason:'invalid_subject_relation'};
- return {...base,decision:{...base.decision,currentObjective:currentObjective as string|null,subjectRelation:relation,relationQuote:relationQuote as string|null}};
+ // A quote is auxiliary evidence about the model's interpretation, not
+ // authorization. A missing/nonliteral dependency quote cannot establish a
+ // relationship, but must not invalidate an otherwise valid route.
+ const dependencyUnsupported=relation==='related_dependency'&&
+  (!userQuote(relationQuote,input.message,200)||bareAcknowledgment(relationQuote));
+ const discardQuote=relationQuote!==null&&(relation!=='related_dependency'||dependencyUnsupported);
+ const discardedContextFields=(base.auxiliaryDiagnostics?.discardedContextFields??0)+Number(dependencyUnsupported)+Number(discardQuote);
+ const decision:SemanticTurn={...base.decision,currentObjective:currentObjective as string|null,
+  ...(!dependencyUnsupported?{subjectRelation:relation,relationQuote:discardQuote?null:relationQuote as string|null}:{})};
+ return {...base,decision,...(discardedContextFields?{auxiliaryDiagnostics:{
+  discardedObservations:base.auxiliaryDiagnostics?.discardedObservations??0,discardedContextFields}}:{})};
 }
 export function parseProviderSemanticTurn(value:unknown,input:SemanticTurnInput):SemanticTurn|null{
  const result=validateProviderSemanticTurn(value,input);
@@ -205,14 +222,14 @@ export async function interpretSemanticTurn(provider:OpenAI|null,input:SemanticT
  for(let attempt=0;attempt<2;attempt++){
   const allocation=budget.startModelTurn();
   if(!allocation)return {status:'budget',reason:'budget'};
-  const instructions=system+(attempt?' A decisão anterior foi rejeitada pelo contrato local ('+lastFailure+'). Refaça a interpretação, usando somente IDs da lista, topic nulo para existing, responseGoal único para a mensagem atual e campos nulos quando não se aplicarem. Consulte repairHint quando fornecido: ele indica uma correspondência nominal única entre os assuntos visíveis; reavalie o pedido original e use existing com esse ID se for a retomada explicitamente solicitada. Se o assunto continuar incerto, use uncertain/clarify; não invente assunto, fatos ou IDs.':'');
+  const instructions=system+(attempt?' A decisão anterior foi rejeitada pelo contrato local ('+lastFailure+'). Refaça a interpretação, usando somente IDs da lista, topic nulo para existing, responseGoal único para a mensagem atual. Se não houver ID correspondente, nunca use existing: recupere objeto e objetivo do histórico recente e escolha new com topic e query pertinentes, standalone se isolado ou uncertain apenas se realmente ambíguo. Em existing, um detalhe ou confirmação do assunto é same_operation com relationQuote nulo; related_dependency exige vínculo explícito e literal da mensagem. Em new use new_operation, standalone independent, uncertain ambiguous; relationQuote nulo nesses casos. Consulte repairHint quando fornecido: ele indica uma correspondência nominal única entre os assuntos visíveis; reavalie o pedido original e use existing com esse ID se for a retomada explicitamente solicitada. Se o assunto continuar incerto, use uncertain/clarify; não invente assunto, fatos ou IDs.':'');
   const candidate=attempt&&lastFailure==='named_resume_conflict'?explicitResumeCandidate({...input,subjects:input.subjects.slice(0,40)}):undefined;
   const payload=candidate?JSON.stringify({...JSON.parse(data),repairHint:{kind:'unique_named_resume',investigationId:candidate.id}}):data;
   const signal=AbortSignal.timeout(allocation.timeoutMs);
   try{
    const response=await provider.chat.completions.create({
     ...chatModelParameters(configuredChatModel(),Math.min(allocation.maxTokens,850),0),
-    response_format:SEMANTIC_TURN_FORMAT,messages:[{role:'system',content:instructions},{role:'user',content:payload}]},
+    response_format:input.subjects.length?SEMANTIC_TURN_FORMAT:noExistingSubjectFormat,messages:[{role:'system',content:instructions},{role:'user',content:payload}]},
     {...evalCall({timeout:allocation.timeoutMs,maxRetries:0,signal,evalOperation:'semantic_interpretation'})});
    const choice=response.choices[0];
    budget.recordModelUsage(response.usage,instructions.length+payload.length,choice?.message?.content?.length??0);

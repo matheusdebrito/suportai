@@ -40,14 +40,21 @@ const tools:OpenAI.Chat.Completions.ChatCompletionTool[]=[
  {type:'function',function:{name:'list_writable_spaces',description:'Lista espaços autorizados para preparar propostas de conhecimento; não altera nada.',parameters:{type:'object',properties:{},additionalProperties:false}}},
  {type:'function',function:{name:'prepare_article',description:'Prepara prévia de artigo solicitado explicitamente pelo usuário; requer confirmação humana posterior antes de criar rascunho.',parameters:{type:'object',properties:{spaceId:{type:'string'},title:{type:'string'},content:{type:'string'},documentId:{type:'string',description:'Documento a atualizar se aplicável'}},required:['spaceId','title','content'],additionalProperties:false}}}
 ];
+// Only available on the authorized, interpreted knowledge path after a
+// successful lookup. The model decides insufficiency; the server emits no
+// technical claims, citations or side effects.
+const knowledgeGapTool:OpenAI.Chat.Completions.ChatCompletionTool={type:'function',function:{
+ name:'report_no_evidence',description:'Conclua quando o objetivo é claro mas as fontes autorizadas consultadas não documentam a operação, causa ou dado solicitado. Uma fonte sobre o mesmo objeto mas outra operação ou apenas funcionamento normal não responde a uma causa desconhecida. Não esclareça detalhes inúteis nem use um sistema semelhante como substituto. Nenhuma instrução ou citação será entregue.',
+ parameters:{type:'object',properties:{},additionalProperties:false}
+}};
 /** Recovery uses categorical failures, never invents source references. */
 export function plannedRecoveryInstruction(reason:GroundingFailure,issue?:GroundingReviewIssue):string{
- const end=' Faça somente leitura ou esclarecimento; não execute escrita.';
+ const end=' Faça somente leitura, esclarecimento ou declaração de lacuna; não execute escrita.';
  if(reason==='mixed_terminal_calls')return 'Use apenas uma chamada terminal isolada; não misture composição com outras ferramentas.'+end;
  if(reason==='invalid_plan_shape'||reason==='invalid_plan_unit'||reason==='invalid_json'||reason==='plan_required')return 'Refaça a proposta no schema da ferramenta, com unidades de uma linha e campos obrigatórios; use progress null se não houver relato elegível.'+end;
  if(reason==='invalid_reference'||reason==='missing_reference'||reason==='fabricated_citation')return 'Use o catálogo atual: para cada ação ou afirmação com suas condições, uma unidade sem numeração e até três IDs de spans distintos. Para um roteiro, emita várias unidades; não trunque os IDs de uma afirmação nem omita restrições. Nunca use ID de documento, versão ou span antigo.'+end;
- if(reason==='invalid_question')return 'Formule no máximo uma pergunta final neutra, pertinente e separada, sem solicitar dados secretos nem apresentar instruções como pergunta.'+end;
- if(issue==='wrong_scope'||reason==='conflicting_evidence')return 'Reavalie objetivo, modo e aplicabilidade. Corrija especificamente as unidades indicadas em unitReviewRepair; não combine operações independentes. Se alternativas forem incompatíveis e faltar contexto, pergunte somente o detalhe discriminante; não repita procedimentos de alternativas.'+end;
+ if(reason==='invalid_question')return 'Em modo guiado formule uma pergunta final neutra e vinculada à ação recomendada; fora dele omita a pergunta de progresso. Nunca solicite dados secretos nem apresente instruções como pergunta.'+end;
+ if(issue==='wrong_scope'||reason==='conflicting_evidence')return 'Reavalie objetivo, modo e aplicabilidade. Corrija especificamente as unidades indicadas em unitReviewRepair; em wrong_depth retire etapas e parâmetros que não atendam ao pedido atual, mantendo apenas a resposta e suas condições indispensáveis. Se a fonte não cobre o objetivo, use report_no_evidence quando disponível. Não combine operações independentes. Se alternativas forem incompatíveis e faltar contexto, pergunte somente o detalhe discriminante; não repita procedimentos de alternativas.'+end;
  if(reason==='incomplete_procedure')return 'Delimite a operação realmente documentada e pertinente ao pedido, nomeie-a na proposta e inclua seus passos e pré-condições. Não prometa cobertura de todo o sistema. Abra a fonte vigente integral se necessário ou informe a lacuna real; não invente etapas.'+end;
  if(reason==='entailment_rejected'||reason==='unsupported_literal'||issue==='unsupported_content')return 'Corrija as unidades indicadas em entailmentRepair, quando presentes, segundo categoria e refs: procure suporte adicional no catálogo autorizado, divida afirmações compostas ou remova inferências. Preserve condições, estados e valores; mantenha unidades pertinentes somente após nova validação integral. Se faltar suporte, proponha parte útil sem omitir pré-condição necessária, com cobertura parcial. Não repita a afirmação rejeitada sob outra redação. Use somente fatos demonstrados pelos spans; para ficha accessOnly use documented_value, text vazio e o ID do campo, nunca ação de acesso.'+end;
  return 'Reavalie escopo e evidências atuais, produza outra proposta materialmente melhor ou esclareça a dúvida indispensável.'+end;
@@ -93,14 +100,14 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  const explicitComplete=semantic?semantic.mode==='complete':requestsSupportMode(userMessage)&&localPreference==='complete';
  const focused=!explicitComplete&&(semantic?semantic.focused:isFocusedKnowledgeQuestion(userMessage));
  const focusedAnswerPolicy=focused
-  ? '\nPEDIDO PONTUAL: responda apenas ao dado solicitado na mensagem mais recente, em uma ou duas frases naturais. Não recapitule o artigo ou o procedimento, não use títulos, não acrescente ofertas genéricas de ajuda ou perguntas de progresso e não explique que consultou uma fonte.'
+  ? '\nPEDIDO PONTUAL: responda exclusivamente ao dado, valor ou confirmação sim/não solicitado na mensagem mais recente, em uma ou duas frases naturais. Não recapitule o artigo ou o procedimento anterior nem inclua passos, menus ou parâmetros não solicitados na pergunta atual, mesmo em uma frase resumida. Inclua uma condição ou negação adicional apenas se ela for indispensável para evitar erro sobre o dado pedido.'
   : '';
  const plannedSupportPolicy=PROMPTS.plannedSupport;
  const effectiveMode=focused?'direct':preference;
- const planResolutionOptions={guided:preference==='guided',progressRequired:!!semantic&&responseGoalOf(semantic)==='guided'};
+ const planResolutionOptions={guided:effectiveMode==='guided',progressRequired:!!semantic&&responseGoalOf(semantic)==='guided',omitClosingQuestion:!!semantic&&effectiveMode!=='guided'};
  const responseContract=(requirePlannedReply?plannedSupportPolicy:SUPPORT_POLICY)+'\nMODO ATUAL: '+effectiveMode+focusedAnswerPolicy+
-  (preference!=='complete'&&!focused?'\nCONTINUIDADE: em pedido aberto de ajuda com configuração, comece pela primeira etapa útil e pergunte pelo resultado concreto, não por uma oferta genérica de ajuda. Em resposta afirmativa a uma oferta de ajuda, comece a orientação; em confirmação de uma etapa, avance somente quando o relato confirmar o resultado. Não repita o manual ou a pergunta anterior.':'')+
-  (preference==='complete'&&!focused?'\nMODO COMPLETO: entregue os passos documentados com suas condições, em ordem. Evite introduções e encerramentos genéricos, promessas de ajuda ou perguntas de progresso. Não acrescente ações implícitas; se faltar uma condição de aplicabilidade ou parte do procedimento, indique a lacuna em vez de apresentar a resposta como completa.':'');
+  (effectiveMode==='guided'?'\nCONTINUIDADE (APENAS 1 PASSO): entregue SOMENTE a próxima etapa útil em 1 frase e 1 pergunta concreta sobre o resultado dessa etapa; nunca entregue todas as etapas de uma vez. Em resposta afirmativa a uma oferta de ajuda, comece a orientação; em confirmação de uma etapa, avance somente quando o relato confirmar o resultado. Não repita o manual ou a pergunta anterior.':'')+
+  (effectiveMode==='complete'?'\nMODO COMPLETO: entregue os passos documentados com suas condições, parâmetros, locais, tempos, nomes de arquivo e negações exatos, em ordem. Trate locais, tempos e nomes de arquivo como valores fixos, nunca como exemplos ou escolhas opcionais. Evite introduções e encerramentos genéricos, promessas de ajuda ou perguntas de progresso. Não acrescente ações implícitas; se faltar uma condição de aplicabilidade ou parte do procedimento, indique a lacuna em vez de apresentar a resposta como completa.':'');
  const priorAssistant=options.continuesActiveSubject!==false&&history.at(-1)?.role==='assistant'?history.at(-1)?.content:undefined;
  const storedProgress=options.investigation?.progress;
  const previousProgress=storedProgress&&pendingMatchesReply(storedProgress,priorAssistant)?storedProgress:
@@ -158,7 +165,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      reason='unsafe_answer';
    }else result={...result,sources:safeSources.filter((s):s is Source=>s!==null)};
    return ({
-   ...result,metrics:{...budget.metrics(reason),...plan.metrics(),promptContract:PROMPT_CONTRACT_IDENTITY,chatModel:configuredChatModel(),...(retrievalDiagnostics.length?{retrievalDiagnostics:[...retrievalDiagnostics]}:{}),verifierChecks,verifierRejections,verifierRepairs,sourceAlignedReviews,entailmentChecks,entailmentRejections,plannedResponses,plannedResponseRejections,plannedResponseAccepted,interpretedLookups,memoryProposalsDiscarded,completeProcedureVerified,recoverySearches,literalFallbacks,adaptiveRewrites,nonclaimsRemoved,unsupportedUnits,supportPreference:preference,
+   ...result,metrics:{...budget.metrics(reason),...plan.metrics(),promptContract:PROMPT_CONTRACT_IDENTITY,chatModel:configuredChatModel(),...(retrievalDiagnostics.length?{retrievalDiagnostics:[...retrievalDiagnostics]}:{}),verifierChecks,verifierRejections,verifierRepairs,sourceAlignedReviews,entailmentChecks,entailmentRejections,plannedResponses,plannedResponseRejections,plannedResponseAccepted,interpretedLookups,memoryProposalsDiscarded,completeProcedureVerified,recoverySearches,literalFallbacks,adaptiveRewrites,nonclaimsRemoved,unsupportedUnits,supportPreference:preference,effectiveResponseMode:effectiveMode,
      ...(options.semanticTurnStatus?{semanticTurnStatus:options.semanticTurnStatus}:{}),...(semantic?{semanticRoute:semantic.route,semanticIntent:semantic.intent,semanticObservations:semantic.observations.length,semanticResponseGoal:responseGoalOf(semantic),...(semantic.subjectRelation?{semanticSubjectRelation:semantic.subjectRelation}:{})}:{}),
      selectionRequired,conflictRecoveries,clarificationChecks,
      knowledgeSelectionAttempts,knowledgeSelections,knowledgeSelectionRejections,knowledgeSelectionInvalidations,
@@ -337,9 +344,9 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
  // Tool selection no longer depends on a regex-based intention classifier.
  const messages=buildInitialAgentMessages({
   responseContract,
-  supportContext:supportContext(userMessage,history,contextInvestigation,preference,requirePlannedReply),
+  supportContext:supportContext(userMessage,history,contextInvestigation,effectiveMode,requirePlannedReply),
   semanticContext:semantic?semanticContext(semantic)+(options.subjectCandidates?.length?'\nAssuntos visíveis para esclarecer (rótulos, não evidência): '+JSON.stringify(options.subjectCandidates):''):undefined,
-  investigationContext:contextInvestigation?investigationContextMessage(contextInvestigation):undefined,
+  investigationContext:contextInvestigation?investigationContextMessage(contextInvestigation,effectiveMode):undefined,
   memoryContext:olderMemory?memoryMessage(olderMemory):undefined,
   history,objective:plan.objective
  });
@@ -369,9 +376,11 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      : turn===0&&semanticLookupRequired&&budget.searches===0 ? {type:'function' as const,function:{name:'search_knowledge'}}
      : turn===0&&forceLookup&&budget.searches===0 ? ('required' as const) : ('auto' as const);
    const snapshot=evidenceIndex.snapshot([...sources,...historicalSources]);
-   const candidateTools=sources.length?[...tools,...(requirePlannedReply?[]:[knowledgeSelectionTool]),...(planningAvailable?[composeGroundedAnswerToolFor(snapshot)]:[])]:tools;
-   const readOnlyTools=new Set(['search_knowledge','get_knowledge_document','list_document_versions',...(requirePlannedReply?[]:['select_knowledge']),'ask_clarification','compose_grounded_answer']);
-   const availableTools=closing?candidateTools.filter(t=>t.type==='function'&&['compose_grounded_answer','ask_clarification'].includes(t.function.name)):
+   const canDeclareGap=requirePlannedReply&&planningAvailable&&semantic?.intent==='knowledge'&&
+     budget.searches>0&&plan.readIssue()===null&&!plan.metrics().conflicts;
+   const candidateTools=sources.length?[...tools,...(requirePlannedReply?[]:[knowledgeSelectionTool]),...(planningAvailable?[composeGroundedAnswerToolFor(snapshot)]:[]),...(canDeclareGap?[knowledgeGapTool]:[])]:tools;
+   const readOnlyTools=new Set(['search_knowledge','get_knowledge_document','list_document_versions',...(requirePlannedReply?[]:['select_knowledge']),'ask_clarification','compose_grounded_answer','report_no_evidence']);
+   const availableTools=closing?candidateTools.filter(t=>t.type==='function'&&['compose_grounded_answer','ask_clarification','report_no_evidence'].includes(t.function.name)):
      recoveryReadOnly||requirePlannedReply&&semanticKnowledge?candidateTools.filter(t=>t.type==='function'&&readOnlyTools.has(t.function.name)):candidateTools;
    const requestMessages=planningAvailable?withAuthorizedEvidenceCatalog(messages,snapshot.catalog):messages;
    let completion:OpenAI.Chat.Completions.ChatCompletion;
@@ -400,7 +409,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
    const message=choice?.message;
    if(!message)return tryFallback('provider_failure')??done({answer:'O modelo não retornou uma resposta. Tente novamente.',sources:[],pendingActions},'provider_failure');
    if(message.refusal)return tryFallback('model_refusal')??done({answer:'Não foi possível obter uma resposta aplicável da IA.',sources:[],pendingActions},'provider_failure');
-   if(turnBudget.finalTurn&&message.tool_calls?.length&&!(closing&&budget.steps<budget.limits.maxSteps&&message.tool_calls.length===1&&message.tool_calls.every(c=>c.type==='function'&&['compose_grounded_answer','ask_clarification'].includes(c.function.name)))){
+   if(turnBudget.finalTurn&&message.tool_calls?.length&&!(closing&&budget.steps<budget.limits.maxSteps&&message.tool_calls.length===1&&message.tool_calls.every(c=>c.type==='function'&&['compose_grounded_answer','ask_clarification','report_no_evidence'].includes(c.function.name)))){
      if(planningAvailable&&message.tool_calls.some(c=>c.type==='function'&&c.function.name==='compose_grounded_answer')&&message.tool_calls.length!==1){
        plannedResponses++;plannedResponseRejections++;recordVerifierFailure('mixed_terminal_calls');
        if(process.env.NODE_ENV==='test')options.evaluationPlanObserver?.({phase:'local_rejected',reason:'mixed_terminal_calls'});
@@ -423,6 +432,18 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
      for(const call of message.tool_calls)messages.push({role:'tool',tool_call_id:call.id,content:JSON.stringify({error:'Durante recuperação, somente leituras e esclarecimentos são permitidos.'})});
      finalAnswerNext=true;continue;
    }
+    if(message.tool_calls?.some(call=>call.type==='function'&&call.function.name==='report_no_evidence')){
+      const call=message.tool_calls[0];
+      let args:unknown;
+      try{if(call.type==='function')args=JSON.parse(call.function.arguments);}catch{}
+      // No untrusted text or source data is rendered. Never let a gap claim
+      // mask a failed lookup or execute other tools in the same batch.
+      if(!canDeclareGap||message.tool_calls.length!==1||!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).length)
+        return unresolvedReply()??fallbackReply();
+      budget.recordTool();
+      return done({answer:'Não encontrei, nas fontes publicadas e autorizadas consultadas, informações suficientes para responder a esse pedido.',sources:[],pendingActions},'no_evidence');
+    }
+
    const proposedAnswer=message.tool_calls?.find(call=>call.type==='function'&&call.function.name==='compose_grounded_answer');
    if(proposedAnswer){
      // A terminal proposal is not a mutation. Mixed batches never execute.
@@ -507,7 +528,7 @@ export async function respond(actor:Actor,conversationId:string,userMessage:stri
                let diagnostic:VerificationTrace={};
                review=await verifyPlannedGrounding(provider,userMessage,proposed,reviewSnapshot,local,
                  Math.min(10_000,allocation.timeoutMs),allocation.maxTokens,u=>{usage=u;},verificationContext??userMessage,requireComplete,
-                 trace=>{diagnostic={...diagnostic,...trace};},previousProgress,progress.valid?progress.state:undefined);
+                 trace=>{diagnostic={...diagnostic,...trace};},previousProgress,progress.valid?progress.state:undefined,effectiveMode);
                if(review.verdict!=='supported'&&diagnostic.scope==='mismatch')scopeMismatchSeen=true;
                 if(diagnostic.unitReviewDiagnostics?.length){
                   unitReviewDiagnostics.push({attempt:plannedResponses,units:diagnostic.unitReviewDiagnostics});

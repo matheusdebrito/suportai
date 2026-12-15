@@ -569,9 +569,64 @@ test('named resume with grammatical connectors rejects a contradictory descripti
 test('structured relation cannot link an independent objective to an existing investigation or fabricate a dependency',()=>{
  const base=providerTurn(semantic());
  assert.deepEqual(validateProviderSemanticTurn({...base,subjectRelation:'new_operation'},input),{ok:false,reason:'invalid_subject_relation'});
- assert.deepEqual(validateProviderSemanticTurn({...base,subjectRelation:'related_dependency',relationQuote:'Vínculo inventado'},input),{ok:false,reason:'invalid_subject_relation'});
+ // An unsupported auxiliary relationship is quarantined, never promoted
+ // to a proven dependency; an already validated route can still proceed.
+ for(const relationQuote of [null,'Vínculo inventado']){
+  const result=validateProviderSemanticTurn({...base,subjectRelation:'related_dependency',relationQuote},input);
+  assert.ok(result.ok);assert.equal(result.decision.route,'existing');
+  assert.equal(result.decision.investigationId,base.investigationId);
+  assert.equal(result.decision.subjectRelation,undefined);assert.equal(result.decision.relationQuote,undefined);
+  assert.ok(result.auxiliaryDiagnostics?.discardedContextFields);
+ }
+ const excess=validateProviderSemanticTurn({...base,relationQuote:input.message},input);
+ assert.ok(excess.ok);assert.equal(excess.decision.subjectRelation,'same_operation');assert.equal(excess.decision.relationQuote,null);
+ assert.equal(excess.auxiliaryDiagnostics?.discardedContextFields,1);
+ assert.deepEqual(validateProviderSemanticTurn({...base,investigationId:randomUUID(),relationQuote:input.message},input),{ok:false,reason:'unknown_subject'});
  const followUp={...input,message:'A emissão falhou porque o leitor desse acesso não reconheceu o código.'};
  const related=validateProviderSemanticTurn({...base,subjectRelation:'related_dependency',relationQuote:followUp.message},followUp);
  assert.ok(related.ok);assert.equal(related.decision.relationQuote,followUp.message);
  assert.deepEqual(validateProviderSemanticTurn({...base,currentObjective:null},input),{ok:false,reason:'invalid_objective'});
+});
+
+test('an informal follow-up with unusable auxiliary relation text reaches the authorized route on the first interpretation',async()=>{
+ const followUp={...input,message:'por quanto tempo?'};
+ const base=providerTurn(semantic({mode:'inherit',focused:true,query:'duração do acesso temporário'}));
+ for(const raw of [{...base,relationQuote:followUp.message},{...base,subjectRelation:'related_dependency',relationQuote:null}]){
+  const calls:any[]=[];
+  const budget=new AgentBudget();
+  const result=await interpretSemanticTurn(scripted([assistant(JSON.stringify(raw))],calls),followUp,budget);
+  assert.equal(result.status,'accepted');assert.equal(calls.length,1);
+  if(result.status==='accepted'){
+   assert.equal(result.decision.investigationId,caseId);assert.equal(responseGoalOf(result.decision),'direct');
+   assert.ok(result.auxiliaryDiagnostics?.discardedContextFields);
+  }
+ }
+});
+
+
+test('an unregistered conversational subject cannot be selected as an existing investigation; the model repairs with context',async()=>{
+ const calls:any[]=[];
+ const request:SemanticTurnInput={message:'E qual valor eu seleciono?',subjects:[],activeId:null,history:[
+  {role:'user',content:'Como configuro a unidade Delta?'},
+  {role:'assistant',content:'Abra Ajustes e selecione a opção indicada.'}
+ ]};
+ const impossible=providerTurn(semantic({investigationId:null,query:'valor da unidade Delta',mode:'inherit',focused:true}));
+ const repaired=providerTurn(semantic({route:'new',investigationId:null,topic:'Configuração da unidade Delta',query:'valor da unidade Delta',mode:'inherit',focused:true}));
+ const result=await interpretSemanticTurn(scripted([assistant(JSON.stringify(impossible)),assistant(JSON.stringify(repaired))],calls),request,new AgentBudget());
+ assert.equal(calls.length,2);
+ assert.deepEqual(calls[0].response_format.json_schema.schema.properties.route.enum,['new','standalone','uncertain']);
+ assert.equal(calls[0].response_format.json_schema.schema.properties.investigationId.type,'null');
+ assert.deepEqual(calls[0].response_format.json_schema.schema.properties.subjectRelation.enum,['new_operation','independent','ambiguous']);
+ assert.deepEqual(JSON.parse(calls[1].messages[1].content).history,request.history);
+ assert.match(calls[1].messages[0].content,/missing_subject/);
+ assert.match(calls[1].messages[0].content,/histórico recente/);
+ assert.equal(result.status,'accepted');
+ if(result.status!=='accepted')throw Error('Expected model repair');
+ assert.equal(result.decision.route,'new');assert.equal(result.decision.investigationId,null);
+ assert.equal(responseGoalOf(result.decision),'direct');
+ assert.equal(result.decision.query,'valor da unidade Delta');
+ // A genuinely ambiguous request remains eligible for clarification.
+ const ambiguous=providerTurn(semantic({route:'uncertain',investigationId:null,topic:null,intent:'clarify',query:'',mode:'adaptive'}));
+ const unresolved=await interpretSemanticTurn(scripted([assistant(JSON.stringify(ambiguous))]),{...request,message:'Qual deles?',history:[]},new AgentBudget());
+ assert.equal(unresolved.status,'accepted');if(unresolved.status==='accepted')assert.equal(unresolved.decision.route,'uncertain');
 });

@@ -11,15 +11,18 @@ param(
     [switch]$SkipInstall,
     [switch]$DatabaseSmoke,
     [switch]$ConversationOnly,
+    [switch]$KnowledgeOnly,
+    [ValidateSet('pilot','holdout')][string]$KnowledgeSplit = 'pilot',
     [string]$BaselineReport,
     [string]$SpendMission,
     [string]$SpendLimitNanoUsd,
-    [string]$SpendLedger
+    [string]$SpendLedger,
+    [ValidateSet('gpt-4.1-mini','gpt-6-luna')][string]$ChatModel = 'gpt-4.1-mini'
 )
 $ErrorActionPreference = 'Stop'
 # Native nonzero exit codes are handled explicitly, including on PowerShell 7.
 $PSNativeCommandUseErrorActionPreference = $false
-if ($DatabaseSmoke -and ($ApproveExternalAI -or $ConversationOnly)) {
+if ($DatabaseSmoke -and ($ApproveExternalAI -or $ConversationOnly -or $KnowledgeOnly)) {
     Write-Host 'Escolha -ApproveExternalAI para avaliacao real ou -DatabaseSmoke para preparar bancos sem IA.'
     exit 2
 }
@@ -37,6 +40,18 @@ if ($SpendLimitNanoUsd -and $SpendLimitNanoUsd -notmatch '^[0-9]+$') {
 }
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+if ($KnowledgeOnly) {
+    if ($ConversationOnly -or $BaselineReport -or -not $SpendMission -or -not $SpendLimitNanoUsd -or -not $SpendLedger -or -not [System.IO.Path]::IsPathRooted($SpendLedger)) {
+        Write-Host 'KnowledgeOnly exige -ApproveExternalAI, missao, teto e caminho absoluto de ledger compartilhado. Nao combine com ConversationOnly/BaselineReport.'
+        exit 2
+    }
+    $ledgerFull = [System.IO.Path]::GetFullPath($SpendLedger)
+    $rootPrefix = $root.TrimEnd([char[]]@('/','\')) + [System.IO.Path]::DirectorySeparatorChar
+    if ($ledgerFull.StartsWith($rootPrefix,[StringComparison]::OrdinalIgnoreCase)) {
+        Write-Host 'Mantenha o ledger de KnowledgeOnly fora do checkout, compartilhado entre rodadas.'
+        exit 2
+    }
+}
 $containerId = $null
 $reportDir = $null
 $apiKey = $null
@@ -44,9 +59,9 @@ $dbPassword = $null
 $savedEnv = @{}
 $summary = [ordered]@{
     schemaVersion = 1
-    mode = $(if ($DatabaseSmoke) { 'database_smoke' } elseif ($ConversationOnly) { 'conversations_only' } else { 'real' })
+    mode = $(if ($DatabaseSmoke) { 'database_smoke' } elseif ($KnowledgeOnly) { 'informal_knowledge_only' } elseif ($ConversationOnly) { 'conversations_only' } else { 'real' })
     commit = $null
-    chatModel = 'gpt-4.1-mini'
+    chatModel = $ChatModel
     embeddingModel = 'text-embedding-3-small'
     stages = [ordered]@{}
     coverage = $null
@@ -257,6 +272,7 @@ try {
         & node --import tsx (Join-Path $root 'apps/api/src/eval-spend-cli.ts') --init-mission --mission $SpendMission --limit-nano $SpendLimitNanoUsd --ledger $spendLedgerPath | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Falha ao inicializar o ledger financeiro da avaliacao.' }
         $settings.EVAL_SPEND_GUARD = 'true'
+        $settings.EVAL_SPEND_CREATE_LEDGER = 'false'
         $settings.EVAL_SPEND_MISSION_ID = $SpendMission
         $settings.EVAL_SPEND_LIMIT_NANO_USD = $SpendLimitNanoUsd
         $settings.EVAL_SPEND_LEDGER = $spendLedgerPath
@@ -281,6 +297,41 @@ try {
         $summary.status = 'database_smoke_passed'
         $exitCode = 0
         Write-Host 'Preparacao dos dois bancos aprovada. Nenhuma avaliacao de IA executada.'
+    } elseif ($KnowledgeOnly) {
+        # Independent diagnostic; never alter the historic episode/corpus gates.
+        Set-EvalEnv 'RUN_REAL_EPISODES' '0'
+        Set-EvalEnv 'RUN_INFORMAL_KNOWLEDGE_EVAL' '1'
+        Set-EvalEnv 'INFORMAL_KNOWLEDGE_SPLIT' $KnowledgeSplit
+        Set-EvalEnv 'INFORMAL_KNOWLEDGE_REPORT_PATH' (Join-Path $reportDir 'informal-knowledge-report.json')
+        Write-Host "3/5 - Avaliando conhecimento informal ($KnowledgeSplit) com o modelo real..."
+        Push-Location (Join-Path $root 'apps/api')
+        try {
+            $summary.stages.informalKnowledge = Invoke-Logged 'node' @('--import','tsx','--test','src/informal-knowledge.test.ts') 'informal-execution.log'
+        } finally { Pop-Location }
+        $knowledge = Read-Report 'informal-knowledge-report.json'
+        $expectedTurns = if ($KnowledgeSplit -eq 'pilot') { 20 } else { 14 }
+        $expectedDocuments = if ($KnowledgeSplit -eq 'pilot') { 7 } else { 5 }
+        $diagnosticComplete = ($null -ne $knowledge -and $knowledge.mode -eq 'real-http-informal-knowledge-v1' -and
+            $knowledge.commit -eq $commit -and $knowledge.split -eq $KnowledgeSplit -and
+            $knowledge.model -eq $summary.chatModel -and $knowledge.embeddingModel -eq $summary.embeddingModel -and
+            $knowledge.complete -eq $true -and $knowledge.expectedTurns -eq $expectedTurns -and
+            @($knowledge.rows).Count -eq $expectedTurns -and @($knowledge.indexed).Count -eq $expectedDocuments)
+        $summary.knowledge = [ordered]@{
+            split = $KnowledgeSplit
+            turns = @($knowledge.rows | Where-Object { $null -ne $_ }).Count
+            expectedTurns = $expectedTurns
+            complete = $diagnosticComplete
+            automatedChecksPassed = ($diagnosticComplete -and $summary.stages.informalKnowledge -eq 0 -and $knowledge.automatedChecksPassed -eq $true)
+            semanticReview = 'pending'
+        }
+        $summary.stages.rag = 'skipped_independent_diagnostic'
+        $summary.status = 'informal_diagnostic_requires_review'
+        # Record the actual shared ledger status without exposing secrets or resetting it.
+        $summary.stages.spendStatus = Invoke-Logged 'node' @('--import','tsx',(Join-Path $root 'apps/api/src/eval-spend-cli.ts'),'--status','--mission',$SpendMission,'--limit-nano',$SpendLimitNanoUsd,'--ledger',$SpendLedger) 'spend-status.log'
+        if ($summary.knowledge.automatedChecksPassed -and $summary.stages.spendStatus -eq 0) {
+            $summary.status = 'informal_checks_passed_semantic_review_pending'
+            $exitCode = 0
+        }
     } else {
         Write-Host '3/5 - Avaliando os episodios HTTP com o modelo real...'
         Push-Location (Join-Path $root 'apps/api')

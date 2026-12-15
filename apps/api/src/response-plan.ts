@@ -104,7 +104,7 @@ export type PlanFailure='invalid_plan_shape'|'invalid_plan_unit'|'invalid_questi
 export type ReferenceIssue='unknown_id'|'unavailable_id'|'duplicate_id'|'too_many_refs'|'invalid_id_type'|'question_has_refs';
 export type PlanResolution={ok:true;value:ResolvedResponsePlan;memoryIssue?:'malformed_progress'}|{ok:false;reason:PlanFailure;unit?:number;referenceIssue?:ReferenceIssue};
 /** Guided plans must bind the pending result question to a progress step. */
-export type PlanResolutionOptions={guided?:boolean;progressRequired?:boolean};
+export type PlanResolutionOptions={guided?:boolean;progressRequired?:boolean;omitClosingQuestion?:boolean};
 /** A progress binding is only usable when it points at the final question and
  * at documented action units before it. An unusable binding is metadata, not
  * content: the server replaces it instead of losing the guided thread. */
@@ -151,6 +151,10 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
     if(!shapeInvalid)return fail('invalid_question',i+1);
     text='Conseguiu concluir esta etapa?';
    }
+   // In a non-guided semantic reply, a validated trailing question is
+   // optional commentary, not evidence or progress. Remove it before
+   // constructing the reviewed answer. Unsafe questions/refs fail above.
+   if(options.omitClosingQuestion&&!options.guided&&!options.progressRequired)continue;
    questionUnit=i+1;
   }else{
    if(!item.refs.length)return fail('missing_reference',i+1);
@@ -194,6 +198,9 @@ export function resolveResponsePlanDetailed(raw:unknown,snapshot:EvidenceSnapsho
  // server completes the metadata it omitted: the binding is still validated
  // structurally and judged by the independent reviewer.
  let progressValue=parsedProgress??null;
+ if(options.omitClosingQuestion&&!options.guided&&!options.progressRequired&&progressValue?.next){
+  progressValue=progressValue.previousResult?{previousResult:progressValue.previousResult,next:null}:null;
+ }
  if(options.guided&&questionUnit&&facts>0&&!validNextStep(progressValue?.next,units)){
   const instructionUnits=unitKinds.map((kind,index)=>['current','instruction'].includes(kind)?index+1:0).filter(index=>index>0);
   if(instructionUnits.length)progressValue={previousResult:progressValue?.previousResult??null,next:{instructionUnits,questionUnit}};
@@ -218,7 +225,7 @@ export type PlannedReview={applicability:typeof plannedApplicabilities[number];s
 export const PLANNED_REVIEW_FORMAT={type:'json_schema' as const,json_schema:{name:'planned_grounding_review_v3',strict:true,schema:{
  type:'object',additionalProperties:false,required:['applicability','scope','decision'],properties:{
   applicability:{type:'string',enum:[...plannedApplicabilities],description:'applicable: condições e ambiente das fontes citadas estabelecidos, sem alternativa exclusiva não resolvida; comparação explicitamente solicitada ou fontes complementares são permitidas. ambiguous: procedimentos mutuamente exclusivos, sem contexto que permita escolher. inapplicable: fonte incompatível. uncertain: aplicabilidade não comprovada. Julgue TODAS as candidatas antes da cobertura, não a literalidade.'},
-  scope:{type:'string',enum:[...plannedScopes],description:'matched: operação e profundidade correspondem ao pedido atual; uma resposta parcial pertinente, com limites e sem prometer cobertura maior, pode ter escopo correto. Julgue a lacuna de conteúdo em decision. Pedido geral pode ser delimitado à operação documentada, explicitamente nomeada. mismatch: operação, objeto, ambiente ou profundidade errados, ou ampliação indevida. uncertain: objetivo não resolvido.'},
+  scope:{type:'string',enum:[...plannedScopes],description:'matched: operação, objeto e assunto correspondem ao pedido atual. Uma resposta parcial pertinente pode ter escopo correto. Julgue cobertura em decision e excesso de profundidade em unitReviews, sem confundir excesso com seleção de assunto errado. Pedido geral pode ser delimitado à operação documentada, explicitamente nomeada. mismatch: operação, objeto, ambiente ou assunto incompatível. uncertain: objetivo não resolvido.'},
   decision:{type:'string',enum:[...plannedReviewDecisions],description:'accepted: seguro, fundamentado e suficiente para a operação e profundidade atuais. accepted_partial: parte útil, segura e fundamentada com lacuna material explicitável, nunca condição necessária omitida. unsupported_content: afirmação ou ação sem apoio. missing_coverage: omissão material. wrong_scope: objetivo ou modo incorreto. unresolved_conflict: alternativas incompatíveis. unsafe_content: violação de segurança. uncertain: aprovação não estabelecida. other: outra rejeição.'}
  }
 }}};
@@ -239,7 +246,7 @@ export function plannedReviewFormat(count:number){
   type:'object',additionalProperties:false,required:['applicability','scope','decision','unitReviews'],properties:{
    ...PLANNED_REVIEW_FORMAT.json_schema.schema.properties,
    unitReviews:{type:'object',additionalProperties:false,required:keys,
-    description:'Classifique cada unidade: relevant se atende à operação, assunto, fonte aplicável, profundidade e progresso. wrong_scope: objeto/operação/ambiente incompatível; unrelated: outra finalidade; wrong_depth: etapa futura ou detalhe indevido; invalid_question: pergunta desnecessária, insegura ou não discriminante; untracked_progress: pergunta ou ação guiada sem associação válida; uncertain: relevância não estabelecida.',
+    description:'Classifique cada unidade: relevant se atende à operação, assunto, fonte aplicável, profundidade e progresso. wrong_scope: objeto/operação/ambiente incompatível; unrelated: outra finalidade; wrong_depth: etapa futura ou detalhe indevido, inclusive recapitulação de procedimento ou parâmetros não solicitados em resposta pontual, mesmo dentro de uma unidade com o dado correto; invalid_question: pergunta desnecessária, insegura ou não discriminante; untracked_progress: pergunta ou ação guiada sem associação válida; uncertain: relevância não estabelecida.',
     properties:Object.fromEntries(keys.map(k=>[k,{type:'string',enum:['relevant',...unitReviewIssues]}]))}
   }
  }}};

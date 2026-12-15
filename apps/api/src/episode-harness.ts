@@ -25,8 +25,8 @@ export function createEpisodeCapture(expected:()=>string[],allowed:()=>ReadonlyS
   let violation=false;
   const review:TurnCapture['review']=[];
   const plans:EvaluationPlan[]=[];
-  const output=await respond(actor,conversation,message,history,provider,async(a,q,limit)=>{
-   const sources:Source[]=await search(a,q,limit);
+  const output=await respond(actor,conversation,message,history,provider,async(a,q,limit,observe,embed)=>{
+   const sources:Source[]=await search(a,q,limit,observe,embed);
    if(sources.some(s=>!allowed().has(s.versionId))){violation=true;throw new Error('Non-fixture retrieval encountered');}
    retrieval.push({...(hasKnowledgeSecrets(q)?{}:{query:q}),ranked:sources.map(s=>({versionId:s.versionId,ordinal:s.ordinal,score:s.score})),metrics:retrievalMetrics(expected(),sources.map(s=>s.versionId)),chunkMetrics:retrievalMetrics(expectedChunks(),sources.map(s=>s.versionId+':'+s.ordinal))});
    return sources;
